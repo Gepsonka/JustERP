@@ -35,12 +35,12 @@ class DefinitionLimits:
         """What ``CUSTOM_ENTITY_MAX_*`` say; a value that is no positive number counts as unset."""
         given = os.environ if env is None else env
         return cls(
-            entities=_positive(given, "CUSTOM_ENTITY_MAX_COUNT", _ENTITIES),
-            characters=_positive(given, "CUSTOM_ENTITY_MAX_CHARACTERS", _CHARACTERS),
-            choices=_positive(given, "CUSTOM_ENTITY_MAX_CHOICES", _CHOICES),
+            entities=_env_number("CUSTOM_ENTITY_MAX_COUNT", _ENTITIES, given),
+            characters=_env_number("CUSTOM_ENTITY_MAX_CHARACTERS", _CHARACTERS, given),
+            choices=_env_number("CUSTOM_ENTITY_MAX_CHOICES", _CHOICES, given),
         )
 
 
-def _positive(env: Mapping[str, str], name: str, default: int) -> int:
+def _env_number(name: str, default: int, env: Mapping[str, str]) -> int:
     text = env.get(name, "").strip()
     return int(text) if text.isdecimal() and int(text) > 0 else default
