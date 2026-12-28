@@ -28,7 +28,12 @@ from uuid import UUID
 
 from erp_core import errors
 from erp_core.deps import CurrentContext, TransactionContext
-from erp_core.sdk import EngineHandle, EngineRegistries, get_engine_registries
+from erp_core.sdk import (
+    EngineHandle,
+    EngineRegistries,
+    get_engine_registries,
+    read_document,
+)
 from erp_core.sdk.http import problem_response
 from erp_core.storage import (
     S3Settings,
@@ -194,14 +199,20 @@ async def _owned_export(
     "/exports",
     status_code=201,
     summary="Create an export job (Tenant Admin only)",
-    responses={403: {"description": "Missing the Tenant Admin role."}},
+    responses={
+        403: {"description": "Missing the Tenant Admin role."},
+        404: {"description": "No record the caller may read (subject exports)."},
+    },
 )
 async def create_export(
-    body: ExportCreate, ctx: CurrentContext, tx: TransactionContext
+    body: ExportCreate, ctx: CurrentContext, tx: TransactionContext, registries: RegistriesContext
 ) -> dict[str, Any]:
     """Stage an export job; ``POST /exports/{id}/run`` executes it inline."""
     _require_compliance_permission(ctx)
     params = _export_params(body)
+    if body.entity is not None and body.document_id is not None:
+        # Ordered only for a record the run can read: the same read.
+        await read_document(_engine(ctx, tx, registries), body.entity, body.document_id)
     return await compliance_tables.create_export_job(
         tx.connection,
         tenant_id=UUID(ctx.tenant_id),

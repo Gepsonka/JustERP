@@ -495,9 +495,7 @@ async def prepare_new_values(
     if user_rows:
         # Empty link fields take the caller's default permitted value (#92).
         user_permission_link_defaults(compiled, validated, rows=user_rows)
-    await _validate_link_values(
-        engine, entity_key=entity_key, compiled=compiled, spec=spec, values=validated
-    )
+    await _validate_link_values(engine, entity_key=entity_key, compiled=compiled, values=validated)
     children = await _prepare_child_rows(
         engine,
         entity_key=entity_key,
@@ -512,7 +510,6 @@ async def prepare_new_values(
                     engine,
                     entity_key=child.entity.key,
                     compiled=child.entity,
-                    spec=child.spec,
                     values=row,
                 )
     await check_line_links(engine, spec=spec, values=validated, children=children)
@@ -833,7 +830,6 @@ async def patch_document(
         engine,
         entity_key=entity_key,
         compiled=compiled,
-        spec=spec,
         values=validated,
         existing=current,
         emptied=emptied,
@@ -849,7 +845,6 @@ async def patch_document(
                     engine,
                     entity_key=child_bundle.entity.key,
                     compiled=child_bundle.entity,
-                    spec=child_bundle.spec,
                     # Somebody given the document may send its rows back, though
                     # the items they name are not open to them: only new links count.
                     values=_changed_values(row_values, stored or {}) if shared else row_values,

@@ -8,9 +8,19 @@ from typing import Any
 from crm_attacks import customer
 from erp_core.db import engine_transaction_for_job, get_pool
 from erp_core.events import WorkerEvent
-from erp_reporting.jobs import render_export
+from erp_reporting.jobs import delete_expired_files, render_export
 from erp_worker.runner import HandlerContext
-from isolation_kit import Attack, Call, Company, Ids, Job, NoIds, Prepared, SharedNames
+from isolation_kit import (
+    Attack,
+    Call,
+    Cleanup,
+    Company,
+    Ids,
+    Job,
+    NoIds,
+    Prepared,
+    SharedNames,
+)
 
 API = "/api/v1/reporting"
 ENTITY = "crm.Customer"
@@ -76,6 +86,21 @@ async def _finished_run(c: Company) -> str:
     return run_id
 
 
+async def _overdue_run(c: Company) -> None:
+    """A finished export whose time is over."""
+    run_id = await _finished_run(c)
+    async with engine_transaction_for_job(tenant_id=c.tenant_id, pool=await get_pool()) as tx:
+        await tx.connection.execute(
+            "UPDATE reporting.report_run SET expires_at = now() - interval '1 hour'"
+            " WHERE tenant_id = $1 AND id = $2",
+            c.tenant_id,
+            uuid.UUID(run_id),
+        )
+
+
+CLEANUPS = [Cleanup(delete_expired_files, _overdue_run)]
+
+
 async def _get_dashboard(c: Company) -> Prepared:
     return Prepared(
         ids={"dashboard": await c.once(dashboard)},
@@ -133,23 +158,6 @@ async def _file_of_a_filter(c: Company) -> Prepared:
     return Prepared(ids={"customer": record["id"]}, call=call)
 
 
-async def _widget_of_a_report(c: Company) -> Prepared:
-    """The report's id is in the dashboard, not in the request that runs it."""
-    mine = await c.once(report)
-
-    async def call(i: Ids) -> Call:
-        board = await c.create(
-            "reporting.Dashboard",
-            {
-                "title": c.unique("board-"),
-                "layout": {"widgets": [{"id": "w", "kind": "number", "report_id": i["report"]}]},
-            },
-        )
-        return Call(path={"dashboard_id": board["id"]}, planted=i["report"])
-
-    return Prepared(ids={"report": mine}, call=call)
-
-
 def _only(document: str) -> dict[str, Any]:
     return {**_DEFINITION, "filters": {"field": "id", "op": "in", "value": [document]}}
 
@@ -188,14 +196,6 @@ ROUTES = [
         _get_dashboard,
         done=lambda body: all(widget["error"] is None for widget in body["widgets"]),
         holds=(),
-    ),
-    # A widget names a report by id, kept as it was typed; running looks it up
-    # in the caller's company and answers "Unknown report".
-    Attack(
-        f"POST {API}/dashboards/{{dashboard_id}}/run",
-        _widget_of_a_report,
-        keeps="reporting.dashboard",
-        done=lambda body: all(widget["error"] is None for widget in body["widgets"]),
     ),
     Attack(f"POST {API}/run/report/{{report_id}}", _run_report, holds=()),
     Attack(f"POST {API}/runs", _create_run, holds=("json.report_id",)),

@@ -73,7 +73,8 @@ Subject request** exports the document, its child rows,
 and the rows that link to it (one hop through the metadata link graph)
 as JSON. The root loads through the single read path and linked rows
 page through the list endpoint, so what you may not read reads as not
-found — even for a Tenant Admin. Child rows come from tenant-scoped raw SQL
+found — even for a Tenant Admin. This is checked when the export is ordered
+(a 404, and nothing is queued) and again when it is made. Child rows come from tenant-scoped raw SQL
 (like the full export): field permission levels apply to the root
 document and to the linked rows, but not to children; rows of a table
 the document hides from you are left out. `deleted_fields` lists the values

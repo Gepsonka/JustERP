@@ -74,6 +74,16 @@ layer. A workflow that is invalid in the target, for example because it locks
 a field that does not exist there, fails the layer: skipping it would leave
 the documents without their approvals.
 
+A link in a settings document, the `default` of a custom link field and a
+`default` override on a link field are held to the rule of a saved form: the
+record exists in the target company, is not deleted, and whoever applies may
+read it. `erp config apply` runs as the operator, so there only the first two
+are checked. `config plan` names the setting that fails, before anything is
+written. A configuration carries no records, and their ids differ from one
+company to the next: create the record first and put its id in the file. A
+link field and the settings value for it may come in the same file. Values that
+the apply does not change are not judged again.
+
 User assignments are never exported: `core.user_role`,
 `core.user_role_profile`, `core.user_module_profile`,
 `core.user_permission`, `core.doc_share` and `core."user"` rows.
