@@ -83,15 +83,16 @@ registerIcons({ Tractor });
 
 ## Adding a module
 
-A module is a folder in `modules/` with a `module.yaml` manifest, entity/view
-YAML in `metadata/`, SQL `migrations/`, optional Python (controllers, hooks,
+A module is a folder in `modules/` with a `module.yaml` manifest, its entities and
+tables as Python classes in `src/<package>/definitions/` ([guide](/authoring/entities)), views and
+permissions as YAML in `metadata/`, SQL `migrations/`, optional Python (controllers, hooks,
 routes, jobs), and an optional frontend package. Follow
 [`ARCHITECTURE.md` §9](/root/ARCHITECTURE#9-module-system) for the layout and
 §25 for the end-to-end worked example (a `quality` module extending
 `inventory` without touching it); use the [modules runbook](../runbooks/modules.md)
 for install/upgrade operations and the [migrations runbook](../runbooks/migrations.md)
 for the migration rules. There is no `erp module new` scaffolding in this
-repo's CLI yet (planned under §9.10); copy `modules/core/` as the starting
+repo's CLI yet (planned under §9.10); copy a small module such as `modules/webhooks/` as the starting
 point and validate with:
 
 ```bash

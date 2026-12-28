@@ -9,12 +9,18 @@
  * internal API (`ENGINE_INTERNAL_URL`).
  */
 import { createAuth, engineClaims, engineServiceAccounts } from "./auth.ts";
-import { loadSettings } from "./config.ts";
+import { exampleSecrets, loadSettings } from "./config.ts";
 import { createIdentityPool } from "./database.ts";
 import { createMailer } from "./mailer.ts";
 import { createInternalServer, createPublicServer } from "./server.ts";
 
 const settings = loadSettings();
+const examples = exampleSecrets(process.env);
+if (examples.length > 0) {
+  console.warn(
+    `secrets from .env.example, which everybody can read, are in use: ${examples.join(", ")}. Set your own before others can reach this server.`,
+  );
+}
 const pool = createIdentityPool(settings.databaseUrl);
 const mailer = createMailer(settings.smtp);
 const claims = engineClaims(settings.engineInternalUrl, settings.internalSecret);

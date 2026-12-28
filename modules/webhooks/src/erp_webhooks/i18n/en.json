@@ -1,0 +1,19 @@
+{
+  "_meta": {
+    "language": "en",
+    "source": "en",
+    "provenance": "Source language: authored with the module, reviewed in pull requests.",
+    "completeness": "complete",
+    "namespace": "webhooks",
+    "cldr": "47"
+  },
+  "webhooks.nav.section.core": "Core",
+  "webhooks.WebhookSubscription.label": "Webhook subscription",
+  "webhooks.WebhookSubscription.fields.title.label": "Subscription title",
+  "webhooks.WebhookSubscription.fields.target_url.label": "Target URL",
+  "webhooks.WebhookSubscription.fields.event_types.label": "Event types",
+  "webhooks.WebhookSubscription.fields.active.label": "Active",
+  "webhooks.error.key_missing": "This server cannot sign webhooks: JUSTERP_WEBHOOK_SECRET_KEY is not set. Whoever runs the server has to set it.",
+  "webhooks.error.key_invalid": "This server cannot sign webhooks: JUSTERP_WEBHOOK_SECRET_KEY is not a valid key. Whoever runs the server has to correct it.",
+  "webhooks.error.secret_unreadable": "The signing secret was stored with another server key and cannot be read any more. Rotate the secret and give the new one to the receiver."
+}

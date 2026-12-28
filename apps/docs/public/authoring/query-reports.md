@@ -113,7 +113,7 @@ rejected outright), then checks the `sqlglot` AST (Postgres dialect):
   (`generate_series`/`unnest` in `FROM`, `LATERAL`) all resolve to the
   same call and are rejected unless listed,
 - every table reference resolves to a declared entity's real table
-  (from the entities' YAML) or a same-statement CTE; the `meta`,
+  (from the entities' definitions) or a same-statement CTE; the `meta`,
   `core`, `audit` and `auth` schemas are refused in any quoting or
   case,
 - placeholders are rewritten from the token stream, so a `:name`

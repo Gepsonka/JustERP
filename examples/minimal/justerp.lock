@@ -1,0 +1,67 @@
+{
+  "base_distribution": "standard",
+  "distribution": "minimal",
+  "distribution_version": "0.1.0",
+  "lockVersion": 1,
+  "manifest": "justerp.deploy.yaml",
+  "manifest_sha256": "8519de2555c08e0a726885e02c4fc13ef7dccf377df108dc9a74b934791eb41a",
+  "modules": {
+    "config_as_code": {
+      "kind": "builtin",
+      "python_requirements": {
+        "attrs": "26.1.0",
+        "jsonschema": "4.26.0",
+        "jsonschema-specifications": "2025.9.1",
+        "referencing": "0.37.0",
+        "rpds-py": "2026.9.1",
+        "typing-extensions": "4.16.0"
+      },
+      "version": "0.1.0"
+    },
+    "exchange_rates": {
+      "kind": "builtin",
+      "version": "0.1.0"
+    },
+    "import_export": {
+      "kind": "builtin",
+      "python_requirements": {
+        "et-xmlfile": "2.0.0",
+        "openpyxl": "3.1.5"
+      },
+      "version": "0.1.0"
+    },
+    "labels": {
+      "kind": "builtin",
+      "python_requirements": {
+        "charset-normalizer": "3.5.2",
+        "pillow": "13.0.0",
+        "pystrich": "0.21",
+        "reportlab": "5.2.0",
+        "typing-extensions": "4.16.0"
+      },
+      "version": "0.1.0"
+    },
+    "masterdata": {
+      "kind": "builtin",
+      "version": "0.1.0"
+    },
+    "notifications": {
+      "kind": "builtin",
+      "version": "0.1.0"
+    },
+    "webhooks": {
+      "kind": "builtin",
+      "version": "0.1.0"
+    }
+  },
+  "origins": {
+    "config_as_code": "named distribution 'standard'",
+    "exchange_rates": "named distribution 'standard'",
+    "import_export": "named distribution 'standard'",
+    "labels": "named distribution 'standard'",
+    "masterdata": "named distribution 'standard'",
+    "notifications": "named distribution 'standard'",
+    "webhooks": "named distribution 'standard'"
+  },
+  "platform": "0.1.0"
+}

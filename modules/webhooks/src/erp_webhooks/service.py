@@ -30,7 +30,13 @@ from erp_core.sdk import (
 )
 
 from erp_webhooks.config import WebhookSettings
-from erp_webhooks.secrets import decrypt_secret, encrypt_secret, generate_secret
+from erp_webhooks.secrets import (
+    UnreadableSecretError,
+    WebhookKeyError,
+    decrypt_secret,
+    encrypt_secret,
+    generate_secret,
+)
 from erp_webhooks.tables import DELIVERY_LOG, store_secret
 
 __all__ = [
@@ -163,6 +169,23 @@ async def get_secret(
     if cipher is None:
         return None
     return decrypt_secret(str(cipher), settings)
+
+
+async def can_read_secret(
+    connection: EngineConnection,
+    *,
+    tenant_id: UUID,
+    subscription_id: UUID,
+    settings: WebhookSettings,
+) -> bool:
+    """Whether there is a signing secret that the server's key opens."""
+    try:
+        secret = await get_secret(
+            connection, tenant_id=tenant_id, subscription_id=subscription_id, settings=settings
+        )
+    except (WebhookKeyError, UnreadableSecretError):
+        return False
+    return secret is not None
 
 
 async def create_delivery(
