@@ -61,6 +61,10 @@ What the export respects, automatically:
   so spreadsheet apps never execute them as formulas. Negative numbers stay
   numbers.
 
+A **date with a time** is written on your clock with its offset, such as
+`2026-07-01T10:00:00+02:00`, so a colleague in another time zone imports the same
+moment.
+
 Limits: at most 20,000 rows per export (default 5,000); the file is kept
 for 7 days.
 
@@ -125,8 +129,16 @@ file first.
 | Percent (`27%`)                | Takes it in percent fields, as `27`                                                                                                                           |
 | Whole numbers                  | Takes decimals only if they are zeros: `1.000` is one with a decimal point, and a thousand with a decimal comma                                               |
 | ISO dates (`2026-04-03`)       | Takes them with every setting                                                                                                                                 |
+| Dates with a time              | Reads `2026-07-01 10:00` in your [time zone](../profile.md). One with an offset or a `Z` means exactly that moment                                            |
 | Dates                          | Takes points, slashes, hyphens and spaces: `2026. 04. 03.`, `3/4/2026`. Refuses years with two digits, names of months and `20260403`                         |
 | Anything else                  | Refuses it, such as `1e5`, `5,` or `12 kg`                                                                                                                    |
+
+A **date with a time** is one of your time zone, and the preview shows it on your
+clock, as it will be stored. Once a year the clocks skip an hour, and once they
+repeat one. A time in the skipped hour is moved on, and in the repeated hour the
+first of the two is taken. The preview says so beside the value. To get the second
+one, write the offset in the file (`2026-10-25 02:30+01:00`). A **date without a
+time** is the same day in every time zone.
 
 In an **XLSX** file, cells that are numbers or dates in the spreadsheet are taken
 as they are, whatever the setting; it is only for cells with text. Dates before

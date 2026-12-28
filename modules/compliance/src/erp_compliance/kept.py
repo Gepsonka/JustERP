@@ -20,8 +20,9 @@ from typing import Any, Final
 from uuid import UUID
 
 from erp_core.sdk import lock_records
+from erp_core.time_zones import earliest_today
 
-from erp_compliance import anonymize, common, copies, linked
+from erp_compliance import anonymize, common, copies, linked, rows
 from erp_compliance import tables as compliance_tables
 
 __all__ = ["PORTION", "Plan", "erase_part", "plan", "settle"]
@@ -58,17 +59,18 @@ async def plan(engine: common.EngineHandle, run: Mapping[str, Any]) -> Plan:
     done = _erased(run["result"])
     found = await _found_now(engine, run)
     issued = await copies.issued_records(engine, found)
-    now = copies.today()
+    now = earliest_today()
     due = sorted(
         (entity, item)
         for entity, records in issued.items()
         for item, record in records.items()
         if record.until < now and item not in done.get(entity, ())
     )
-    # First: nobody comes back for them once the last record is erased. Without a
+    # Every night those of the types that show who they are about, such as invoices. Of all
+    # types before the last record is erased, as nobody comes back after that. Without a
     # kept record, the job came for a draft, which may be one of them by now.
-    look = due or not run["result"]["kept_rows"]
-    removed = sorted(await _removed_since(engine, run, done)) if look else []
+    everywhere = bool(due) or not run["result"]["kept_rows"]
+    removed = sorted(await _removed_since(engine, run, done, everywhere=everywhere))
     return Plan(
         run=run,
         issued=issued,
@@ -91,7 +93,8 @@ async def erase_part(engine: common.EngineHandle, planned: Plan, part: Sequence[
     for feature in anonymize.FORGET_FILES.values():
         await engine.features.call(feature, connection, tenant_id=tenant_id)
     # Nobody changes them from here on, so what is compared is what goes.
-    await lock_records(connection, tenant_id=tenant_id, records=_candidates(planned, part))
+    candidates = await rows.with_rows(engine, _candidates(planned, part))
+    await lock_records(connection, tenant_id=tenant_id, records=candidates)
     records = await _still_due(engine, planned, part, done)
     erased = 0
     if records:
@@ -102,13 +105,15 @@ async def erase_part(engine: common.EngineHandle, planned: Plan, part: Sequence[
         outcome = await anonymize.erase(
             engine,
             run_id,
-            {entity: sorted(ids) for entity, ids in records.items()},
+            await rows.with_rows(engine, records),
             dict(planned.run["scope"]),
             s3=None,
             s3_settings=None,
         )
         for name in ("attachments_deleted", "attachments_failed"):
             result[name] = [*result.get(name, []), *outcome[name]]
+        for name in ("removed_rows_scrubbed", "saved_filters_deleted"):
+            result[name] = result.get(name, 0) + outcome[name]
         erased = sum(len(ids) for ids in records.values())
     await _store(engine, planned, result, done)
     return erased
@@ -159,14 +164,24 @@ async def _found_now(engine: common.EngineHandle, run: Mapping[str, Any]) -> _Id
 
 
 async def _removed_since(
-    engine: common.EngineHandle, run: Mapping[str, Any], done: _Ids
+    engine: common.EngineHandle, run: Mapping[str, Any], done: _Ids, *, everywhere: bool
 ) -> set[Record]:
-    """Drafts that somebody made and deleted after the run."""
+    """Drafts that somebody made and deleted after the run.
+
+    Of the types that keep a copy of the person's data, or ``everywhere`` of all
+    that can name the person.
+    """
     scope = run["scope"]
     if scope["kind"] != "subject":
         return set()
+    subject = str(scope["entity"])
+    targets = (
+        await common.link_targets(engine, subject)
+        if everywhere
+        else [common.LinkTarget(*link) for link in await copies.copy_links(engine, subject)]
+    )
     removed: set[Record] = set()
-    for target in await common.link_targets(engine, str(scope["entity"])):
+    for target in targets:
         known = {UUID(item) for item in run["preview"]["ids"].get(target.entity, ())}
         rows = await linked.removed_rows(engine, target, UUID(scope["document_id"]))
         removed |= {
@@ -186,7 +201,7 @@ async def _still_due(
         if item not in done.get(entity, ()):
             chosen = records if record in planned.removed else asked
             chosen.setdefault(entity, set()).add(item)
-    now = copies.today()
+    now = earliest_today()
     for entity, issued in (await copies.issued_records(engine, asked)).items():
         if over := {item for item, record in issued.items() if record.until < now}:
             records.setdefault(entity, set()).update(over)
@@ -199,7 +214,7 @@ async def _drafts_like(engine: common.EngineHandle, planned: Plan, records: _Ids
     Amending a kept record makes one: it has the old name again. One that also
     looks like a record that stays is left for that record: it may correct it.
     """
-    now = copies.today()
+    now = earliest_today()
     drafts = {entity: set(planned.drafts.get(entity, ())) for entity in records}
     issued_since = await copies.issued_records(engine, drafts)
     alike: _Ids = {}

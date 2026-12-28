@@ -44,7 +44,8 @@ async def check_repeated_post(
 
     ``entities`` are those of the records in the answer. One after the other is
     limited to another record for ``member``, the caller; meanwhile the repeated
-    request must be a 404. Returns the answer.
+    request must be a 404 that says no more than that it went through. Returns the
+    answer.
     """
     headers = {"Idempotency-Key": uuid4().hex}
     transport = httpx.ASGITransport(app=app)
@@ -66,6 +67,7 @@ async def check_repeated_post(
                 finally:
                     await delete_where(admin, USER_PERMISSION, limit, tenant_id=tenant_id)
                 _expect(hidden, hidden.status_code == HTTPStatus.NOT_FOUND, f"{entity}: ")
+                _expect(hidden, hidden.json().get("details") == {"went_through": True})
             again = await post()
             named = await admin.fetchval(
                 "SELECT records FROM core.idempotency_key WHERE tenant_id = $1 AND key = $2",

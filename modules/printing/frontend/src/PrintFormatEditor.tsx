@@ -1,3 +1,4 @@
+import { formatTime, useI18n } from "@justerp/engine";
 import {
   Badge,
   Button,
@@ -43,6 +44,7 @@ function errorMessage(caught: unknown): string {
  * lists the entity's `{{ doc.* }}` fields with one-click insert.
  */
 export function PrintFormatEditor(): JSX.Element {
+  const { language } = useI18n();
   const { formatId } = useParams();
   const clientRef = useRef(createPrintingClient());
   const templateRef = useRef<HTMLTextAreaElement | null>(null);
@@ -188,7 +190,7 @@ export function PrintFormatEditor(): JSX.Element {
       });
       setFormat(saved);
       setStoredDefault(saved.is_default);
-      setSavedAt(new Date().toLocaleTimeString());
+      setSavedAt(formatTime(new Date(), language));
       try {
         setVersions(await clientRef.current.listVersions(saved.id));
       } catch {
@@ -211,7 +213,7 @@ export function PrintFormatEditor(): JSX.Element {
       setFormat(restored);
       setStoredDefault(restored.is_default);
       setVersions(await clientRef.current.listVersions(restored.id));
-      setSavedAt(new Date().toLocaleTimeString());
+      setSavedAt(formatTime(new Date(), language));
       await refreshPreview();
     } catch (caught) {
       setSaveError(errorMessage(caught));

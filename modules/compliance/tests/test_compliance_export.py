@@ -437,6 +437,12 @@ async def test_subject_export_links_and_permissions(seed: dict[str, Any]) -> Non
                 app, "POST", "/api/v1/compliance/exports/" + waiting.json()["id"] + "/run"
             )
             assert ran.status_code == 404, ran.text
+            # And gives nothing out: a job that had read it would be done.
+            url = "/api/v1/compliance/exports/" + waiting.json()["id"]
+            job = await request(app, "GET", url)
+            assert job.json()["status"] == "failed", job.text
+            gone = await request(app, "GET", url + "/download")
+            assert gone.status_code == 404, gone.text
         # Download serves the JSON bytes with a valid hash.
         downloaded = await request(app, "GET", "/api/v1/compliance/exports/" + job_id + "/download")
         assert downloaded.status_code == 200, downloaded.text

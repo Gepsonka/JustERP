@@ -188,13 +188,13 @@ async def test_dispatch_batch_sends_message_and_marks_dispatched(
     assert await seed.pending_count(tenant_id) == 0
     bodies = await seed.queued_bodies(EVENTS_QUEUE)
     assert len(bodies) == 1
+    # Without the payload: a queue keeps no copy of a record (issue #568).
     assert bodies[0] == {
         "event_id": str(event_id),
         "tenant_id": str(tenant_id),
         "event_type": "test.Widget.created",
         "entity_key": "test.Widget",
         "document_id": str(document_id),
-        "payload": {"name": "C-1"},
     }
 
 

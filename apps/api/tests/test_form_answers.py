@@ -21,7 +21,7 @@ import httpx
 import pytest
 import pytest_asyncio
 from access_world import DOC, LINE, Caller, Traits, World, grant, open_world
-from erp_core.kernel.stored_answers import forget_erased_answers
+from erp_core.kernel.record_copies import forget_copies
 from erp_core.metadata.compiler import invalidate_all_cached
 from fastapi import FastAPI
 from pilot_fixture import api_request
@@ -32,8 +32,9 @@ ANSWERS = Path(__file__).parents[3] / "apps/web/src/test/serverAnswers.json"
 PATH = f"/api/v1/resource/{DOC}"
 OPEN = Traits(mine=False, rule_ok=True, permitted=True, share="no")
 
-#: What takes the right away: nothing, a record rule, the share, the role's grant.
-CAUSES = ("none", "rule", "share", "role")
+#: What takes the right away: nothing, a record rule, the share, the role's grant. With
+#: the last two, the right to read goes as well: for this record, or for the whole type.
+CAUSES = ("none", "rule", "share", "role", "hidden", "closed")
 
 
 @pytest_asyncio.fixture(scope="module", loop_scope="module")
@@ -58,6 +59,8 @@ async def _open_to_write(world: World, cause: str) -> tuple[FastAPI, UUID, list[
         who: Caller | str = Caller("all", "none")
     elif cause == "rule":
         who = Caller("all", "all", rule="write")
+    elif cause == "hidden":
+        who = Caller("all", "all", rule="both")
     else:
         who = await _role(world, "read", "write", "create")
     document_id, _ = await world.add(
@@ -73,14 +76,18 @@ async def _open_to_write(world: World, cause: str) -> tuple[FastAPI, UUID, list[
 
 
 async def _take_away(world: World, cause: str, document_id: UUID, app: FastAPI) -> None:
-    if cause == "rule":
+    if cause in ("rule", "hidden"):
         await world.admin.execute("UPDATE t415m.doc SET tag = 'off' WHERE id = $1", document_id)
     elif cause == "share":
         await world.admin.execute(
             "UPDATE core.doc_share SET can_write = false WHERE document_id = $1", document_id
         )
-    elif cause == "role":
+    elif cause in ("role", "closed"):
         await _take_from_roles(world, "write")
+        if cause == "closed":
+            await _take_from_roles(world, "read")
+            # A share of any other document would still open the type.
+            await world.admin.execute("DELETE FROM core.doc_share WHERE entity_key = $1", DOC)
     invalidate_all_cached()
 
 
@@ -105,16 +112,12 @@ def _told(answer: httpx.Response, names: Mapping[str, str]) -> dict[str, Any]:
     return {"status": answer.status_code, "body": body}
 
 
-async def _fields(app: FastAPI) -> tuple[dict[str, Any], set[str]]:
-    asked = await api_request(app, "GET", f"/api/v1/meta/{DOC}")
-    assert asked.status_code == 200, asked.text
-    meta = asked.json()
-    fields = {
+def _fields(meta: dict[str, Any]) -> set[str]:
+    return {
         field["name"]
         for field in meta["fields"]
         if not field.get("read_only") and field["type"] != "computed"
     }
-    return meta, fields
 
 
 def _listed(names: list[str], every: set[str]) -> Any:
@@ -125,6 +128,7 @@ def _listed(names: list[str], every: set[str]) -> Any:
 async def _stored(world: World, cause: str) -> dict[str, Any]:
     app, document_id, _ = await _open_to_write(world, cause)
     path = f"{PATH}/{document_id}"
+    every = _fields((await api_request(app, "GET", f"/api/v1/meta/{DOC}")).json())
     before = (await api_request(app, "GET", path)).json()["version"]
     first = {"Idempotency-Key": uuid4().hex}
     change = {"note": "first", "version": before}
@@ -139,22 +143,27 @@ async def _stored(world: World, cause: str) -> dict[str, Any]:
         return _told(answer, names)
 
     replayed = await api_request(app, "PATCH", path, json=change, headers=first)
-    assert replayed.headers["Idempotent-Replay"] == "true"
-    assert replayed.json()["note"] == "first"
-    assert replayed.json()["version"] == saved.json()["version"]
+    if replayed.is_success:
+        assert replayed.headers["Idempotent-Replay"] == "true"
+        assert replayed.json()["note"] == "first"
+        assert replayed.json()["version"] == saved.json()["version"]
     now = saved.json()["version"]
-    meta, every = await _fields(app)
-    rights = (await api_request(app, "GET", f"{path}/rights")).json()
+    meta = await api_request(app, "GET", f"/api/v1/meta/{DOC}")
+    rights = await api_request(app, "GET", f"{path}/rights")
     return {
         "rights": {
-            "write": rights["write"],
-            "read_only_fields": _listed(rights["read_only_fields"], every),
-        },
+            "write": rights.json()["write"],
+            "read_only_fields": _listed(rights.json()["read_only_fields"], every),
+        }
+        if rights.is_success
+        else _told(rights, names),
         "metadata": {
-            "write": meta["caller_rights"]["write"],
-            "caller_read_only_fields": _listed(meta["caller_read_only_fields"], every),
-        },
-        "read": {"status": (await api_request(app, "GET", path)).status_code},
+            "write": meta.json()["caller_rights"]["write"],
+            "caller_read_only_fields": _listed(meta.json()["caller_read_only_fields"], every),
+        }
+        if meta.is_success
+        else _told(meta, names),
+        "read": _told(await api_request(app, "GET", path), names),
         "same_again": _told(replayed, names),
         "other_with_the_key": await patch(first, note="second", version=before),
         "change_of_an_old_version": await patch(note="second", version=before),
@@ -187,9 +196,9 @@ async def _new(world: World) -> dict[str, Any]:
     }
 
 
-async def _gone(world: World) -> dict[str, Any]:
+async def _gone(world: World, cause: str) -> dict[str, Any]:
     """The change is stored, and then an anonymization empties the record and the answer."""
-    app, document_id, _ = await _open_to_write(world, "none")
+    app, document_id, _ = await _open_to_write(world, cause)
     path = f"{PATH}/{document_id}"
     before = (await api_request(app, "GET", path)).json()["version"]
     first = {"Idempotency-Key": uuid4().hex}
@@ -201,9 +210,10 @@ async def _gone(world: World) -> dict[str, Any]:
             "UPDATE t415m.doc SET note = NULL, version = version + 1 WHERE id = $1", document_id
         )
         erased = {DOC: [document_id]}
-        assert await forget_erased_answers(
-            world.admin, tenant_id=world.tenant_id, records=erased
-        ), "no answer was emptied"
+        assert await forget_copies(world.admin, tenant_id=world.tenant_id, records=erased), (
+            "no answer was emptied"
+        )
+    await _take_away(world, cause, document_id, app)
     names = {"key": first["Idempotency-Key"], "record": str(document_id), "entity": DOC}
     again = await api_request(app, "PATCH", path, json=change, headers=first)
     other = {"note": "second", "version": before}
@@ -250,7 +260,7 @@ async def test_the_stub_of_the_forms_answers_like_the_api(world: World) -> None:
     answers = {
         "stored": {cause: await _stored(world, cause) for cause in CAUSES},
         "new": await _new(world),
-        "gone": await _gone(world),
+        "gone": {cause: await _gone(world, cause) for cause in ("none", "hidden", "closed")},
         "rows": await _rows(world),
     }
     if os.environ.get("UPDATE_SERVER_ANSWERS"):

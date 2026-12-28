@@ -18,6 +18,12 @@ the public API conventions page
 No path or schema changes, but a client that relies on the old answers must
 be adapted:
 
+- Days are those of the caller's time zone (issue #538): their profile's, else
+  their company's, else the one in the `Time-Zone` header, else UTC as before.
+  This is the day "today" in defaults and expressions, the days, weeks and months
+  of `GET /resource/{entity}/aggregate` over a `datetime` field, and what **a day
+  or a time without an offset means in a filter**. In a document that is written
+  it stays UTC.
 - `GET /resource/{entity}/aggregate` with `sum`, `avg`, `min` or `max` of an amount
   that names its currency has one group per key and currency, with `currency`, and
   `totals` per currency (issue #539). **`total` is `null`** when there are several;
@@ -47,6 +53,10 @@ be adapted:
 
 ## Unreleased (additive, no version bump)
 
+- `core.Company` has `time_zone`. The memberships of `GET /api/v1/session/tenants`
+  have the `time_zone` that applies to the caller, or `null` when neither they nor
+  their company set one (issue #538).
+- Every request may name the zone of the device in a `Time-Zone` header (issue #538).
 - `GET /api/v1/session/tenants` gives the `status` of each tenant. It and
   `switch-tenant` also answer when the token's own tenant is suspended or has put
   the caller out. `GET /api/v1/me` has `left_tenant` (issue #397).

@@ -277,7 +277,7 @@ async def test_unknown_entity_is_404(seed: dict[str, Any]) -> None:
     assert response.status_code == 404, response.text
 
 
-async def test_child_entity_rejected(seed: dict[str, Any]) -> None:
+async def test_child_entity_takes_custom_fields_only(seed: dict[str, Any]) -> None:
     admin = await _admin()
     try:
         await admin.execute(
@@ -290,10 +290,16 @@ async def test_child_entity_rejected(seed: dict[str, Any]) -> None:
         )
         invalidate_all_cached()
         app = _app_for(seed["tenant_a"])
-        response = await _request(
-            app, "POST", "/api/v1/meta/test.ChildDoc/custom-fields", json=_loyalty_body()
-        )
-        assert response.status_code == 400, response.text
+        # A row type takes custom fields (test_custom_row_fields.py, #554), but it
+        # has no views and no fields of its own to override.
+        for path, body in (
+            ("view-patches", {"view": "form", "operations": []}),
+            ("property-overrides", {"field": "name", "property": "label", "value": "x"}),
+        ):
+            url = f"/api/v1/meta/test.ChildDoc/{path}"
+            response = await _request(app, "POST", url, json=body)
+            assert response.status_code == 400, response.text
+            assert [error["field"] for error in response.json()["errors"]] == ["entity"]
     finally:
         await admin.execute("DELETE FROM meta.entity WHERE key = $1", "test.ChildDoc")
         invalidate_all_cached()

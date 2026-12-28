@@ -4,8 +4,9 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AuthProvider } from "../app/auth.js";
+import { sessionTenantsKey } from "../app/useTenantMemberships.js";
 import { FakeAuthSidecar } from "../test/msw/auth.js";
 import { noContent } from "../test/msw/noContent.js";
 import { server } from "../test/msw/server.js";
@@ -40,9 +41,9 @@ function stubBackend(seen: { body: Record<string, unknown> | null }): void {
   );
 }
 
-function renderPage(): ReturnType<typeof render> {
+function renderPage(): QueryClient {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(
+  render(
     <QueryClientProvider client={client}>
       <I18nProvider initialLanguage="en" initialMessages={testI18nMessages()}>
         <AuthProvider>
@@ -56,6 +57,7 @@ function renderPage(): ReturnType<typeof render> {
       </I18nProvider>
     </QueryClientProvider>,
   );
+  return client;
 }
 
 beforeEach(() => {
@@ -82,6 +84,52 @@ describe("ProfilePage", () => {
     await waitFor(() => {
       expect(seen.body?.display_name).toBe("Renamed");
     });
+  });
+
+  it("leaves the time zone alone until it is changed", async () => {
+    const seen: { body: Record<string, unknown> | null } = { body: null };
+    stubBackend(seen);
+    renderPage();
+    expect(await screen.findByRole("combobox", { name: /Time zone/ })).toHaveTextContent(
+      "Europe/Vienna",
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Save profile" }));
+    await waitFor(() => expect(seen.body).not.toBeNull());
+    expect(seen.body).not.toHaveProperty("time_zone");
+  });
+
+  it("finds a time zone by its name, and can go back to the company's", async () => {
+    const seen: { body: Record<string, unknown> | null } = { body: null };
+    stubBackend(seen);
+    const user = userEvent.setup();
+    const client = renderPage();
+    const picker = await screen.findByRole("combobox", { name: /Time zone/ });
+    client.setQueryData(sessionTenantsKey, []);
+    await user.click(picker);
+    await user.keyboard("new york");
+    await user.click(await screen.findByRole("option", { name: /America\/New York/ }));
+    await user.click(screen.getByRole("button", { name: "Save profile" }));
+    await waitFor(() => expect(seen.body?.time_zone).toBe("America/New_York"));
+    // The whole app shows times in the new zone at once: the shell reads it again.
+    await waitFor(() => expect(client.getQueryState(sessionTenantsKey)?.isInvalidated).toBe(true));
+
+    stubBackend(seen);
+    await user.click(screen.getByRole("button", { name: /Clear/ }));
+    await user.click(screen.getByRole("button", { name: "Save profile" }));
+    await waitFor(() => expect(seen.body).not.toBeNull());
+    expect(seen.body?.time_zone).toBeNull();
+  });
+
+  it("does not offer the names that the server refuses", async () => {
+    stubBackend({ body: null });
+    vi.spyOn(Intl, "supportedValuesOf").mockReturnValue(["CET", "EET", "Europe/Riga", "MET"]);
+    renderPage();
+    await userEvent.click(await screen.findByRole("combobox", { name: /Time zone/ }));
+    expect(await screen.findByRole("option", { name: "Europe/Riga" })).toBeInTheDocument();
+    for (const name of ["CET", "EET", "MET"]) {
+      expect(screen.queryByRole("option", { name })).not.toBeInTheDocument();
+    }
+    vi.restoreAllMocks();
   });
 
   it("changes the password with the current one through the auth sidecar", async () => {

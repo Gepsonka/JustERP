@@ -20,7 +20,6 @@ import { localText } from "./definition.js";
 import { downloadJob, labelKeys, listJobs, type PrintJob } from "./labelsApi.js";
 
 const PAGE = 50;
-const TIME_ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone;
 const TONES: Record<PrintJob["status"], StatusTone> = {
   queued: "neutral",
   rendering: "info",
@@ -88,7 +87,7 @@ interface JobProps {
 
 function useWhen(): (job: PrintJob) => string {
   const { language } = useI18n();
-  return (job) => formatDateTime(job.created_at, language, "medium", TIME_ZONE);
+  return (job) => formatDateTime(job.created_at, language);
 }
 
 function JobTable({

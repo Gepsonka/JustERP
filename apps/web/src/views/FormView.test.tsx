@@ -1,10 +1,19 @@
-import { useUiStore, type CompiledView, type EntityMeta } from "@justerp/engine";
-import { screen, waitFor, within } from "@testing-library/react";
+import {
+  setTimeZone,
+  today,
+  useUiStore,
+  type CompiledView,
+  type EntityMeta,
+} from "@justerp/engine";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { getApi } from "../app/api.js";
+import { useTenantMemberships } from "../app/useTenantMemberships.js";
 import {
+  companyMeta,
+  companyRecords,
   customerFormView,
   customerListView,
   customerMeta,
@@ -225,6 +234,30 @@ describe("<FormView>", () => {
     });
   });
 
+  it("asks for the person's time zone again after a company was saved", async () => {
+    server.use(...fakeBackend("core.Company", { meta: companyMeta, records: companyRecords }));
+    let asked = 0;
+    server.events.on("request:start", ({ request }) => {
+      if (new URL(request.url).pathname === "/api/v1/session/tenants") asked += 1;
+    });
+    function Shell(): null {
+      useTenantMemberships();
+      return null;
+    }
+    const id = String(companyRecords[0]?.id);
+    renderWithProviders(
+      <>
+        <Shell />
+        <FormView entity="core.Company" documentId={id} />
+      </>,
+    );
+    const name = await screen.findByLabelText(/Company name/);
+    await waitFor(() => expect(asked).toBe(1));
+    await userEvent.type(name, " Ltd");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(asked).toBe(2));
+  });
+
   it("edits a record with PATCH including the version", async () => {
     useBackend();
     const bodies: unknown[] = [];
@@ -305,6 +338,32 @@ describe("<FormView>", () => {
     await user.click(await screen.findByRole("option", { name: "Active" }));
     expect(await screen.findByLabelText(/VIP code/)).toBeInTheDocument();
   });
+
+  // At any moment one of the two has another day than UTC.
+  it.each(["Pacific/Kiritimati", "Pacific/Pago_Pago"])(
+    "shows a section by the day in the person's zone (%s)",
+    async (zone) => {
+      setTimeZone(zone);
+      onTestFinished(() => act(() => setTimeZone(null)));
+      const due = { name: "due", type: "data" as const, label: "Due" };
+      const formView = {
+        ...customerFormView,
+        layout: [
+          {
+            section: { id: "sec_due", label: "For today", columns: 1 },
+            children: [{ field: { id: "f_due", field: "due" } }],
+          },
+        ],
+      };
+      const depends_on = `today() == date('${today()}')`;
+      const meta = { ...customerMeta, fields: [...customerMeta.fields, { ...due, depends_on }] };
+      server.use(...fakeBackend(ENTITY, { meta, formView, records: customerRecords }));
+      renderForm();
+
+      expect(await screen.findByText("For today")).toBeInTheDocument();
+      expect(screen.getByLabelText("Due")).toBeInTheDocument();
+    },
+  );
 
   it("never submits read-only fields", async () => {
     const meta = {

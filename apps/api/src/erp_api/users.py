@@ -64,6 +64,7 @@ from erp_core.tables import (
     USER_ROLE,
     USER_ROLE_PROFILE,
 )
+from erp_core.time_zones import time_zone_problem
 from fastapi import Depends, HTTPException, Query, status
 from fastapi.routing import APIRouter
 from fastapi.security import HTTPAuthorizationCredentials
@@ -97,7 +98,6 @@ _INVITE_CAP_PER_HOUR: Final = 20
 
 _EMAIL_RE: Final = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 _LANGUAGE_RE: Final = re.compile(r"^[A-Za-z]{2,3}([-_][A-Za-z0-9]{2,8})?$")
-_TIME_ZONE_RE: Final = re.compile(r"^[A-Za-z0-9_+\-/]+$")
 _USER_TYPES: Final = ("system", "portal")
 
 
@@ -1650,7 +1650,8 @@ async def get_profile(ctx: CurrentContext, tx: TransactionContext) -> ProfileOut
     summary="Edit my profile",
     description=(
         "Self-service: display name, language, time zone and default "
-        "company. Password and email changes go through the auth sidecar's "
+        "company. A time zone of `null` goes back to the company's, else the "
+        "browser's. Password and email changes go through the auth sidecar's "
         "own confirmation flows in the client."
     ),
     responses={
@@ -1686,12 +1687,12 @@ async def update_profile(
         body = body.model_copy(
             update={"language": validate_user_language(body.language, configured)}
         )
-    if body.time_zone is not None and not _TIME_ZONE_RE.match(body.time_zone):
+    if body.time_zone and (problem := time_zone_problem(body.time_zone)):
+        code, message = problem
         raise errors.ValidationError(
-            f"Invalid time zone {body.time_zone!r}",
-            field_errors=[
-                {"field": "time_zone", "message": "expected an IANA name like Europe/Vienna"}
-            ],
+            f"Invalid time zone {body.time_zone!r}: it {message}",
+            field_errors=[{"field": "time_zone", "code": code, "message": message}],
+            code=code,
         )
     if body.default_company_id is not None:
         # The default company must be live in the caller's tenant (issue
@@ -1712,9 +1713,11 @@ async def update_profile(
         # Only the settings sent are written; the others keep their value.
         settings = {
             key: getattr(body, key)
-            for key in ("language", "time_zone", "default_company_id")
+            for key in ("language", "default_company_id")
             if getattr(body, key) is not None
         }
+        if "time_zone" in body.model_fields_set:
+            settings["time_zone"] = body.time_zone or None
         if settings:
             await upsert(
                 tx.connection,

@@ -95,6 +95,7 @@
   "import_export.import.reading.mdy": "Month first (01/31/2026)",
   "import_export.import.reading.numbers": "Numbers are written",
   "import_export.import.reading.point": "With a decimal point (1234.56)",
+  "import_export.import.reading.time_zone": "Times are shown in the time zone {zone}. One without an offset in the file is read as a time there.",
   "import_export.import.reading.title": "Numbers and dates",
   "import_export.import.reading.undecided": "The file can be read in more than one way. Choose the right one.",
   "import_export.import.reading.unreadable": "Can't be read",
@@ -119,5 +120,7 @@
   "import_export.import.title": "Import into {entity}",
   "import_export.import.upload": "Upload and preview",
   "import_export.reading.cut": "In row {row}, “{one}” and “{two}” are in two columns. If they are one number with a decimal comma, put it in quotes, because commas separate the columns of this file.",
+  "import_export.reading.repeated": "The clocks are set back then, so this time comes twice. The first one is taken. For the second, write the offset in the file, such as +01:00.",
+  "import_export.reading.skipped": "The clocks are set forward then, so this time does not exist. It is moved on.",
   "import_export.report.left_out": "(left out, the report is too large)"
 }

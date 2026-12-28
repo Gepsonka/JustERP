@@ -31,6 +31,16 @@ class Company(Entity):
             " Settings first. Empty follows the country pack."
         ),
     )
+    time_zone = Text(
+        description=(
+            "IANA name; for everybody who has not set their own in the profile, and for work that"
+            " nobody starts, such as schedules"
+        ),
+        help=(
+            "A name such as Europe/Budapest. It applies to everybody who has not set their own"
+            " time zone in the profile."
+        ),
+    )
     address_line1 = Data(label="Address line 1")
     address_line2 = Data(label="Address line 2")
     city = Data()
@@ -54,6 +64,7 @@ class Company(Entity):
             "language IS NULL OR language ~ '^[A-Za-z]{2,3}(-[A-Za-z]{2,4})?$'"
         ),
         "ck_company_currency_shape": "currency IS NULL OR currency ~ '^[A-Z]{3}$'",
+        "ck_company_time_zone_length": "char_length(time_zone) BETWEEN 1 AND 64",
         "ck_company_address_line1_length": "char_length(address_line1) <= 200",
         "ck_company_address_line2_length": "char_length(address_line2) <= 200",
         "ck_company_city_length": "char_length(city) <= 100",

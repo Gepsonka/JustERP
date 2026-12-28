@@ -35,6 +35,7 @@ from erp_core.sdk import (
 from erp_core.sdk.files import hold_off_erasure, read_at_once, wait_for_files
 from erp_core.sdk.language import explain
 from erp_core.sdk.written import write_number
+from erp_core.time_zones import iso_text, short_text
 
 from erp_import_export import access, limits, parse, tables
 from erp_import_export.cells import NUMBER_TYPES, as_written
@@ -616,8 +617,13 @@ async def start_export(
             limit=limit,
         )
         numbers = await access.columns_of_type(engine, entity_key, NUMBER_TYPES)
+        moments = await access.columns_of_type(engine, entity_key, frozenset({"datetime"}))
+        moments |= {"created_at", "modified_at"}
         rows = [
-            [_export_cell(item.get(column), number=column in numbers) for column in header]
+            [
+                _export_cell(item.get(column), number=column in numbers, moment=column in moments)
+                for column in header
+            ]
             for item in items
         ]
         total = len(rows)
@@ -703,7 +709,7 @@ def _narrowed(filters: str | None, own_only: dict[str, Any] | None) -> str | Non
         return filters  # The list refuses it with its own message.
 
 
-def _export_cell(value: Any, *, number: bool) -> str:
+def _export_cell(value: Any, *, number: bool = False, moment: bool = False) -> str:
     """A value so that an import reads the same one again, in any language."""
     if value is None:
         return ""
@@ -711,9 +717,11 @@ def _export_cell(value: Any, *, number: bool) -> str:
         return "true" if value else "false"
     if number:
         return write_number(Decimal(str(value)))
+    if moment or isinstance(value, datetime):
+        return iso_text(value)
     if isinstance(value, dict | list):
         return json.dumps(value, default=str)
-    return value.isoformat() if isinstance(value, datetime) else str(value)
+    return str(value)
 
 
 # ---------------------------------------------------------------------------
@@ -787,7 +795,9 @@ def _jsonable(values: dict[str, Any]) -> dict[str, Any]:
     """Render coerced values preview-safe (Decimal/UUID/datetime → text)."""
     out: dict[str, Any] = {}
     for key, value in values.items():
-        if isinstance(value, (Decimal, UUID, datetime)):
+        if isinstance(value, datetime):
+            out[key] = short_text(value)
+        elif isinstance(value, (Decimal, UUID)):
             out[key] = str(value)
         elif isinstance(value, (date, time)):
             out[key] = value.isoformat()

@@ -1,4 +1,10 @@
-import { recordDocField, useI18n, type RecordActionSlotProps, useMayCreate } from "@justerp/engine";
+import {
+  recordDocField,
+  useI18n,
+  type RecordActionSlotProps,
+  useMayCreate,
+  today,
+} from "@justerp/engine";
 import {
   Button,
   Dialog,
@@ -26,14 +32,6 @@ import {
 
 /** Invoice entities that can record a payment. */
 const INVOICE_ENTITIES = new Set(["invoicing.SalesInvoice", "invoicing.PurchaseInvoice"]);
-
-/** Local calendar date (UTC would prefill yesterday/tomorrow near midnight). */
-function today(): string {
-  const now = new Date();
-  const month = String(now.getMonth() + 1).padStart(2, "0");
-  const day = String(now.getDate()).padStart(2, "0");
-  return `${now.getFullYear()}-${month}-${day}`;
-}
 
 function parseAmount(value: string | null): number {
   if (value === null || value.trim() === "") return 0;

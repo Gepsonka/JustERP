@@ -16,7 +16,12 @@ only ever return and update your own membership.
   admin may restrict the available list. The switch is immediate and is
   remembered for your membership; the browser language is used only
   before you choose. The same switcher is available on the sign-in page.
-- **Time zone** — an IANA name such as `Europe/Vienna`.
+- **Time zone** — a city such as `Europe/Budapest`. Every date with a time is
+  shown and entered on its clock, and it decides which day "today" is: on
+  forms and lists, in filters, the calendar and histories, and in reports,
+  files, prints and e-mails that you ask for. Leave it empty to use the time
+  zone of your company, or of your device when the company has none. See
+  [Dates and times](./working-with-documents.md#dates-and-times).
 - **Default company** — used as the default where a company is asked for.
 
 ## Dates, numbers and money

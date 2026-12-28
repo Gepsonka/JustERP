@@ -115,7 +115,9 @@ Current layout (checked 2026-10-30): `change_log_2026_10` through
 - Positive `N`: the maintenance job detaches and drops whole partitions
   older than the window (the newest `N` calendar months, the current one
   included, stay). Only whole old months go; the current month, future
-  months and the default partition are never dropped.
+  months and the default partition are never dropped. The months are those
+  of UTC, and a new one counts from 12:00 UTC of its first day: then the month
+  before is over everywhere.
 
 Dropping a partition is DDL, not a row delete, so it does not pass the
 append-only hook. It needs ownership of the table, which the one

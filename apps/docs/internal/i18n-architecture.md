@@ -52,6 +52,13 @@ translation pass pending)`, never as `FAIL`. Wave-1 translations are
 - **Frontend**: `I18nProvider` (previous language paints until the next
   catalog lands), `LanguageSwitcher`, `dir`/`lang` on the document from
   day one, logical CSS properties in the shell chrome.
+- **Time zone**: `erp_core.time_zones` on the server and `moments.ts` in
+  engine-web decide it, and nothing else does (issue #538). The API sets the
+  person's zone when it opens their transaction, `engine_transaction_for_job`
+  sets it in the worker, and code below asks `today()` or `local_now()`. Never
+  use `date.today()`, `new Date().toLocaleString()` or the UTC day for something
+  that a person reads. A job that a person asked for takes the zone along in its
+  payload, because the browser's is not stored.
 - **Late catalogs**: the files of one language load at the same time, and
   one that fails is skipped. Each module's texts go on screen as soon as
   its own files are in, so nothing outside a module waits for it. Until

@@ -97,6 +97,11 @@ mount).
 Stable prefix `/api/v1/compliance` (plus the `/api/v1/m/compliance`
 mount).
 
+- Rows and filters (issues #599, #568): a preview for a document or an entity counts the
+  rows of its tables under their own entity, like one for a subject, and `total_rows`
+  and the confirmation include them. The result gains `removed_rows_scrubbed` and
+  `saved_filters_deleted`. No path or schema changed.
+
 - Confirmed scope (issue #468): `POST .../anonymizations/execute` takes
   `scope`, what the person confirmed, and answers 409 without it or when it
   is not the previewed run's. The preview answer gains `record` (id, number
@@ -111,6 +116,12 @@ mount).
 ## webhooks (`0.1.0`)
 
 Stable prefix `/api/v1/webhooks` (plus the `/api/v1/m/webhooks` mount).
+
+- What receivers get (issue #568): `payload`, `entity_key` and `document_id` were always
+  empty and now have what the event says, personal values included. The test event has
+  its message in `payload`. The body is described in the administrator's guide.
+- Deliveries without content (issue #568): a delivery whose record was anonymized has
+  `emptied_at`, and repeating it is a `409` with `details.reason` = `content_gone`.
 
 - Baseline (#221 split): 6 paths — subscriptions CRUD, deliveries,
   redeliver, secret rotation and test send — with `SubscriptionCreate`

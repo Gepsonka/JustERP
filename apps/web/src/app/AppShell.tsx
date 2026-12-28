@@ -9,6 +9,7 @@ import {
   useUiStore,
   leaveSafely,
   type NavigationSection,
+  setTimeZone,
 } from "@justerp/engine";
 import {
   Button,
@@ -267,6 +268,13 @@ export function AppShell(): JSX.Element {
       ? undefined
       : (membership.default_company_id ?? null);
   useTenantTheme(companyId);
+  // The person's time zone, else the company's; without any it is the device's.
+  const known = tenantsQuery.data !== undefined;
+  const memberZone = membership?.time_zone ?? null;
+  useEffect(() => {
+    if (known) setTimeZone(memberZone);
+  }, [known, memberZone]);
+  useEffect(() => () => setTimeZone(null), []);
   // Brand assets (issue 109): the company logo replaces the tenant
   // initials in the rail header, the favicon follows the same layering.
   const { logoUrl } = useBranding(companyId);

@@ -99,13 +99,15 @@ export function isTimelineItem(value: unknown): value is TimelineItem {
 /** Display name for a timeline actor; never a raw UUID (issue 168).
  *
  * Prefers the server-resolved ``actor.label``; falls back to the
- * mentionable list so optimistic items still resolve, then "Someone".
+ * mentionable list so optimistic items still resolve, then `someone`, the word for
+ * a person nobody knows.
  * Null-safe: malformed items are filtered by ``isTimelineItem``, but the
  * lookups must not throw even if one slips through.
  */
 export function actorDisplayName(
   item: Pick<TimelineItem, "actor">,
-  people: MentionableItem[] = [],
+  people: MentionableItem[],
+  someone: string,
 ): string {
   const actor = item.actor as TimelineItem["actor"] | null | undefined;
   const label = actor?.label;
@@ -115,26 +117,27 @@ export function actorDisplayName(
     const hit = people.find((entry) => entry.id === id);
     if (hit !== undefined && hit.label !== "") return hit.label;
   }
-  return "Someone";
+  return someone;
 }
 
 /** Display name for a comment author; never a raw UUID (issue 168).
  *
  * Prefers the server-resolved ``author.label``; falls back to the
- * mentionable list so optimistic items still resolve, then "Someone".
+ * mentionable list so optimistic items still resolve, then `someone`.
  */
 export function authorDisplayName(
   comment: Pick<CommentItem, "author" | "mentions">,
   mentionable: MentionableItem[],
+  someone: string,
 ): string {
   const author = comment.author as CommentItem["author"] | null | undefined;
   const label = author?.label;
   if (typeof label === "string" && label.trim() !== "") return label;
   const id = author?.id ?? null;
-  if (id === null) return "Someone";
+  if (id === null) return someone;
   const hit = mentionable.find((entry) => entry.id === id);
   if (hit !== undefined && hit.label !== "") return hit.label;
-  return "Someone";
+  return someone;
 }
 
 export interface CreateCommentInput {

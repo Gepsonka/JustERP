@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import date, datetime
 from decimal import Decimal
 from itertools import islice, pairwise
 from typing import Any, Final, Literal
@@ -18,6 +18,7 @@ from typing import Any, Final, Literal
 from erp_core import errors
 from erp_core.i18n.formats import decimal_places, format_date, format_datetime, format_number
 from erp_core.sdk.written import cut_decimals
+from erp_core.time_zones import clock_change, current_zone
 
 from erp_import_export import limits
 from erp_import_export.cells import (
@@ -30,6 +31,7 @@ from erp_import_export.cells import (
     as_text,
     dates_seen,
     numbers_seen,
+    read_as_datetime,
     suggest_order,
     suggest_sign,
     two_currencies,
@@ -204,13 +206,16 @@ def reading_view(reading: Reading, *, reader: Reader) -> dict[str, Any]:
         "decimal_sign": _setting_view(reading.decimal_sign, problems.get("numbers")),
         "date_order": _setting_view(reading.date_order, problems.get("dates")),
         "contradictions": contradictions,
+        #: Whose clock the points in time are on, if the file has some.
+        "time_zone": current_zone().key
+        if any(column.type == "datetime" for column in reading.columns)
+        else None,
         "columns": [
             {
                 "column": column.name,
                 "field": column.field,
                 "values": [
-                    {"row": row, "written": as_text(cell), "read": read}
-                    for row, cell, read in _telling(column, reader)
+                    _value_view(column, row, cell, reader) for row, cell in _telling(column, reader)
                 ],
             }
             for column in reading.columns
@@ -227,11 +232,34 @@ def _setting_view(setting: Setting, problem: str | None) -> dict[str, Any]:
     }
 
 
-def _telling(column: MappedColumn, reader: Reader) -> list[tuple[int, Cell, str | None]]:
-    """A few different cells and how they are read, in the order of the file.
+def _value_view(column: MappedColumn, row: int, cell: Cell, reader: Reader) -> dict[str, Any]:
+    """One value as written and as read. A ``note`` says that the clocks change then."""
+    view: dict[str, Any] = {
+        "row": row,
+        "written": as_text(cell),
+        "read": _sample(column, cell, reader),
+    }
+    if change := _clock_change(column, cell, reader):
+        view["note"] = reader.say(f"import_export.reading.{change}")
+    return view
 
-    First some that can't be read, wherever they are, and then those with more
-    than digits, which show the way of reading.
+
+def _clock_change(column: MappedColumn, cell: Cell, reader: Reader) -> str | None:
+    """``skipped`` or ``repeated`` for a time that the clocks leave out or have twice."""
+    if column.type != "datetime":
+        return None
+    try:
+        return clock_change(read_as_datetime(cell, reader.writing.date_order))
+    except ValueError:
+        return None
+
+
+def _telling(column: MappedColumn, reader: Reader) -> list[tuple[int, Cell]]:
+    """A few different cells, in the order of the file.
+
+    First some that can't be read, wherever they are, then a time that the clocks
+    leave out and one that they have twice, and then the cells with more than
+    digits, which show the way of reading.
     """
     row_of: dict[Cell, int] = {}
     for row, cell in column.cells:
@@ -242,12 +270,17 @@ def _telling(column: MappedColumn, reader: Reader) -> list[tuple[int, Cell, str 
             limits.UNREADABLE_SAMPLES,
         )
     )
+    changes: dict[str, Cell] = {}
+    for cell in row_of:
+        if change := _clock_change(column, cell, reader):
+            changes.setdefault(change, cell)
+    first = [*unreadable, *changes.values()]
     rest = sorted(
-        (cell for cell in row_of if cell not in unreadable),
+        (cell for cell in row_of if cell not in first),
         key=lambda cell: as_text(cell).strip().isdigit(),
     )
-    chosen = sorted([*unreadable, *rest][: limits.SAMPLE_VALUES], key=row_of.__getitem__)
-    return [(row_of[cell], cell, _sample(column, cell, reader)) for cell in chosen]
+    chosen = sorted([*first, *rest][: limits.SAMPLE_VALUES], key=row_of.__getitem__)
+    return [(row_of[cell], cell) for cell in chosen]
 
 
 def _is_read(column: MappedColumn, cell: Cell, reader: Reader) -> bool:
@@ -291,8 +324,7 @@ def cut_number(
 def _shown(value: Any, kind: str, language: str) -> str:
     """A value as the person reads it. The name of a month leaves no doubt about a date."""
     if isinstance(value, datetime):
-        moment = value if value.tzinfo else value.replace(tzinfo=UTC)
-        return f"{format_datetime(moment, locale=language, style='long', time_zone='UTC')} UTC"
+        return format_datetime(value, locale=language, style="long")
     if isinstance(value, date):
         return format_date(value, locale=language, style="long")
     shown = format_number(value, locale=language, decimals=decimal_places(Decimal(value)))

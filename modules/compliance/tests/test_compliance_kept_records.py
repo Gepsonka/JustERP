@@ -11,7 +11,7 @@ import json
 import uuid
 from collections.abc import AsyncIterator, Callable, Collection
 from contextlib import asynccontextmanager
-from datetime import date
+from datetime import UTC, date, datetime, tzinfo
 from types import SimpleNamespace
 from typing import Any, ClassVar
 from uuid import UUID
@@ -22,6 +22,7 @@ import pytest_asyncio
 from compliance_testkit import ADMIN_DSN, FakeS3, app_for, request, storage_key_for
 from erp_compliance import anonymize, copies, kept, linked
 from erp_compliance import jobs as compliance_jobs
+from erp_core import time_zones
 from erp_core.db import NoFreeConnectionError
 from erp_core.testing.database_proxy import database_proxy
 from erp_worker.database import DatabaseAwayError, open_pool
@@ -31,6 +32,7 @@ pytestmark = pytest.mark.db
 
 PERSON = "t71.Person"
 NOTE = "t71.Note"
+LINE = "t71.Line"
 LAST_DAY = date(2030, 12, 31)
 
 
@@ -60,7 +62,8 @@ def day(monkeypatch: pytest.MonkeyPatch) -> Callable[[date], None]:
     """Sets today; the last day to keep a record at first."""
 
     def set_day(value: date) -> None:
-        monkeypatch.setattr(copies, "today", lambda: value)
+        for module in (copies, kept):
+            monkeypatch.setattr(module, "earliest_today", lambda: value)
 
     async def providers(engine: Any) -> list[Any]:
         return [_Copies()]
@@ -169,6 +172,49 @@ async def _daily_job(world: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> 
     )
 
 
+async def _line(world: dict[str, Any], person_id: UUID, ssn: str) -> UUID:
+    line_id: UUID = await world["admin"].fetchval(
+        "INSERT INTO t71.line (tenant_id, parent_id, parent_field, idx, label, ssn)"
+        " VALUES ($1, $2, 'lines', 0, 'line', $3) RETURNING id",
+        world["tenant_id"],
+        person_id,
+        ssn,
+    )
+    return line_id
+
+
+@pytest.mark.parametrize("entity", [PERSON, LINE])
+async def test_the_rows_of_a_kept_record_stay_and_go_with_it(
+    world: dict[str, Any],
+    day: Callable[[date], None],
+    monkeypatch: pytest.MonkeyPatch,
+    entity: str,
+) -> None:
+    kept, draft = await _person(world, "PRS-1"), await _person(world, "PRS-2", issued=False)
+    lines = [await _line(world, kept, "kept-row"), await _line(world, draft, "draft-row")]
+
+    async def shown() -> list[str | None]:
+        rows = await world["admin"].fetch("SELECT id, ssn FROM t71.line")
+        by_id = {row["id"]: row["ssn"] for row in rows}
+        return [by_id[line] for line in lines]
+
+    run = await _run(world, kind="entity", entity=entity)
+
+    assert await shown() == ["kept-row", None]
+    counted = run["preview"]["preview"]
+    assert counted["entities"][LINE]["rows"] == 1
+    assert counted["entities"][LINE]["fields"] == {"ssn": 1}
+    assert counted["total_rows"] == (2 if entity == PERSON else 1)
+    # Named once: the record, or its row if the run is only about rows.
+    assert run["result"]["kept_rows"] == 1
+    assert [item["name"] for item in run["result"]["entities"][entity]["kept"]] == ["PRS-1"]
+
+    day(date(2031, 1, 1))
+    assert await _daily_job(world, monkeypatch) == {"records_erased": 1, "runs_failed": 0}
+    assert await shown() == [None, None]
+    assert (await _state(world, kept))["email"] == (None if entity == PERSON else "now@example.com")
+
+
 async def test_a_kept_record_stays_with_its_file_but_loses_the_rest(world: dict[str, Any]) -> None:
     kept = await _person(world, "PRS-1")
     draft = await _person(world, "PRS-2", issued=False)
@@ -242,7 +288,10 @@ async def test_the_job_starts_on_the_day_after_and_takes_the_files(
 
 
 async def test_one_failing_run_does_not_hold_up_the_others(
-    world: dict[str, Any], day: Callable[[date], None], monkeypatch: pytest.MonkeyPatch
+    world: dict[str, Any],
+    day: Callable[[date], None],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     first, second = await _person(world, "PRS-1"), await _person(world, "PRS-2")
     for person in (first, second):
@@ -252,17 +301,67 @@ async def test_one_failing_run_does_not_hold_up_the_others(
 
     async def fails_for_the_first(engine: Any, run_id: Any, due: Any, *args: Any, **kw: Any) -> Any:
         if first in due[PERSON]:
-            raise RuntimeError("broken")
+            raise RuntimeError("cannot use now@example.com")
         return await real(engine, run_id, due, *args, **kw)
 
     monkeypatch.setattr(anonymize, "erase", fails_for_the_first)
     assert await _daily_job(world, monkeypatch) == {"records_erased": 1, "runs_failed": 1}
+    # The log names the run, the kind of error and its place, not what the message quotes.
+    assert "stays for now: RuntimeError in fails_for_the_first" in caplog.text
+    assert "now@example.com" not in caplog.text
     assert (await _state(world, first))["email"] == "now@example.com"
     assert (await _state(world, second))["email"] is None
 
     monkeypatch.setattr(anonymize, "erase", real)
     assert await _daily_job(world, monkeypatch) == {"records_erased": 1, "runs_failed": 0}
     assert (await _state(world, first))["email"] is None
+
+
+async def test_nobody_s_time_zone_ends_the_last_day_sooner(
+    world: dict[str, Any], seed: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The day has to be over everywhere, for a person's run and the daily job (issue #538)."""
+    clock = {"now": datetime(2031, 1, 1, 11, 59, tzinfo=UTC)}
+
+    class NewYear(datetime):
+        @classmethod
+        def now(cls, tz: tzinfo | None = None) -> NewYear:
+            return cls.fromtimestamp(clock["now"].timestamp(), tz)
+
+    monkeypatch.setattr(time_zones, "datetime", NewYear)
+    for module in (copies, kept):
+        monkeypatch.setattr(module, "earliest_today", time_zones.earliest_today)
+    admin, tenant_id = world["admin"], world["tenant_id"]
+    ahead = "Pacific/Kiritimati"  # It is 2 January there.
+    try:
+        await admin.execute(
+            "INSERT INTO core.company (id, tenant_id, name, company_name, time_zone)"
+            " VALUES ($1, $2, 'T71-KI', 'Kiritimati', $3)",
+            uuid.uuid4(),
+            tenant_id,
+            ahead,
+        )
+        await admin.execute(
+            "INSERT INTO core.tenant_member (tenant_id, user_id, time_zone) VALUES ($1, $2, $3)"
+            " ON CONFLICT (tenant_id, user_id) DO UPDATE SET time_zone = excluded.time_zone",
+            tenant_id,
+            seed["tenant_a"]["user_id"],
+            ahead,
+        )
+        with time_zones.use_browser_time_zone(ahead), time_zones.use_time_zone(ahead):
+            person = await _person(world, "New Year")
+            run = await _run(world, kind="document", document_id=str(person))
+            assert run["preview"]["preview"]["entities"][PERSON]["kept_rows"] == 1
+            assert await _daily_job(world, monkeypatch) == {"records_erased": 0, "runs_failed": 0}
+            assert (await _state(world, person))["email"] == "now@example.com"
+            clock["now"] = datetime(2031, 1, 1, 12, 0, tzinfo=UTC)
+            assert await _daily_job(world, monkeypatch) == {"records_erased": 1, "runs_failed": 0}
+            assert (await _state(world, person))["email"] is None
+    finally:
+        await admin.execute("DELETE FROM core.company WHERE name = 'T71-KI'")
+        await admin.execute(
+            "UPDATE core.tenant_member SET time_zone = NULL WHERE tenant_id = $1", tenant_id
+        )
 
 
 async def test_a_record_that_always_fails_holds_up_no_other(

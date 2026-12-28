@@ -32,6 +32,7 @@ from erp_core.db import (
     require_open_membership,
 )
 from erp_core.service_accounts import AccountAccess, load_account_access
+from erp_core.time_zones import person_time_zone, set_time_zone
 
 __all__ = [
     "CurrentContext",
@@ -208,7 +209,7 @@ async def get_request_context(
     try:
         ctx = request_context_from_claims(claims)
         if ctx.principal_type == "user":
-            return replace(ctx, roles=await _current_user_roles(ctx.tenant_id, ctx.user_id))
+            return replace(ctx, roles=await _open_user_request(ctx.tenant_id, ctx.user_id))
         account = await _current_account(ctx)
     except TokenVerificationError as exc:
         logger.info("rejected bearer token: %s", exc)
@@ -289,6 +290,8 @@ async def _current_account(ctx: RequestContext) -> AccountAccess:
         account = await load_account_access(
             connection, tenant_id=ids[0], user_id=ids[1], secret_id=ids[2]
         )
+        if account is not None:
+            set_time_zone(await person_time_zone(connection, tenant_id=ids[0], user_id=ids[1]))
     if account is None:
         raise MembershipRevokedError("service account or secret is no longer valid")
     return account
@@ -297,10 +300,10 @@ async def _current_account(ctx: RequestContext) -> AccountAccess:
 CurrentContext = Annotated[RequestContext, Depends(get_request_context)]
 
 
-async def _current_user_roles(tenant_id: str, user_id: str) -> tuple[str, ...]:
-    """Resolve a user's current role names from ``core.user_role``.
+async def _open_user_request(tenant_id: str, user_id: str) -> tuple[str, ...]:
+    """A user's current role names from ``core.user_role``; sets their time zone.
 
-    Runs on a pooled connection; both reads name the token's tenant and
+    Runs on a pooled connection; all reads name the token's tenant and
     user explicitly, exactly like the request transaction will.
     """
     pool = await get_pool()
@@ -311,6 +314,11 @@ async def _current_user_roles(tenant_id: str, user_id: str) -> tuple[str, ...]:
                 roles = await current_roles_for(connection, tenant_id=tenant_id, user_id=user_id)
                 await require_open_membership(
                     connection, tenant_id=UUID(tenant_id), user_id=UUID(user_id)
+                )
+                set_time_zone(
+                    await person_time_zone(
+                        connection, tenant_id=UUID(tenant_id), user_id=UUID(user_id)
+                    )
                 )
                 return roles
             except MembershipRevokedError:

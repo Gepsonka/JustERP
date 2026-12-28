@@ -75,6 +75,9 @@ select handler, attempts, first_seen_at, finished_at
 - Dead letters growing with the same `last_error`: the handler is broken or
   its downstream is down — fix the cause, not the row. Retrying a poison
   message without a fix just writes another dead letter.
+- `emptied_at` set, or a `last_error` that says "removed together with the values of
+  the record": an anonymization took the content. The row still says which event and
+  handler it was.
 - `finished_at` null for a long time on one handler: a stuck job holding its
   attempt. Old leaders stop re-enqueuing ticks already recorded in
   `events.schedule_state`; a new leader takes over via `pg_advisory_lock`,

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
-import type { FieldDef } from "@justerp/engine";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { setTimeZone, type FieldDef } from "@justerp/engine";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { AttachmentWidget, ImageWidget, type AttachmentRef } from "./AttachmentWidget.js";
@@ -88,6 +88,16 @@ describe("AttachmentWidget", () => {
     expect(link).toHaveAttribute("href", "https://files.example/report.pdf?sig=abc");
     expect(link).toHaveAttribute("download", "report.pdf");
     expect(screen.getByText("(2.0 KB, 2026-10-26)", { exact: false })).toBeInTheDocument();
+  });
+
+  it("dates a file by the day it was for the person", () => {
+    const file = { name: "a.pdf", attachedAt: "2026-10-26T23:30:00+00:00" };
+    render(<AttachmentWidget def={def()} value={[file]} onChange={vi.fn()} />);
+    act(() => setTimeZone("Europe/Budapest"));
+    expect(screen.getByText("(2026-10-27)", { exact: false })).toBeInTheDocument();
+    act(() => setTimeZone("America/New_York"));
+    expect(screen.getByText("(2026-10-26)", { exact: false })).toBeInTheDocument();
+    act(() => setTimeZone(null));
   });
 
   it("announces a failed upload and keeps the previous files", async () => {

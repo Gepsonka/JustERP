@@ -1,3 +1,4 @@
+import { I18nProvider } from "@justerp/engine";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
@@ -88,11 +89,13 @@ function installFetch(): {
 
 function renderEditor(): void {
   render(
-    <MemoryRouter initialEntries={["/printing/formats/fmt-1"]}>
-      <Routes>
-        <Route path="/printing/formats/:formatId" element={<PrintFormatEditor />} />
-      </Routes>
-    </MemoryRouter>,
+    <I18nProvider initialLanguage="en">
+      <MemoryRouter initialEntries={["/printing/formats/fmt-1"]}>
+        <Routes>
+          <Route path="/printing/formats/:formatId" element={<PrintFormatEditor />} />
+        </Routes>
+      </MemoryRouter>
+    </I18nProvider>,
   );
 }
 

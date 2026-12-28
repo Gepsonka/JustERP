@@ -1,4 +1,4 @@
-import { ApiError, useI18n } from "@justerp/engine";
+import { ApiError, formatDateTime, useI18n } from "@justerp/engine";
 import {
   Button,
   Card,
@@ -17,7 +17,9 @@ import { useNavigate } from "react-router-dom";
 import { getApi } from "../app/api.js";
 import { useAuth } from "../app/auth.js";
 import { getAuthClient } from "../app/authClient.js";
+import { sessionTenantsKey } from "../app/useTenantMemberships.js";
 import { LanguageSwitcher } from "../i18n/LanguageSwitcher.js";
+import { TimeZoneField } from "../views/TimeZoneField.js";
 
 function useErrorMessage(): (caught: unknown) => string {
   const { t } = useI18n();
@@ -33,7 +35,8 @@ export function ProfilePage(): JSX.Element {
   const errorMessage = useErrorMessage();
   const { signOut } = useAuth();
   const [displayName, setDisplayName] = useState<string | null>(null);
-  const [timeZone, setTimeZone] = useState<string | null>(null);
+  // Not sent until it is touched: `null` goes back to the company's zone.
+  const [timeZone, setTimeZone] = useState<string | null | undefined>(undefined);
   const [profileError, setProfileError] = useState<string | null>(null);
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
@@ -53,13 +56,15 @@ export function ProfilePage(): JSX.Element {
       getApi().updateProfile({
         display_name: displayName,
         language,
-        time_zone: timeZone,
+        ...(timeZone === undefined ? {} : { time_zone: timeZone }),
       }),
     onSuccess: (profile) => {
       setDisplayName(profile.display_name);
-      setTimeZone(profile.time_zone);
+      setTimeZone(undefined);
       toast.success(t("profile.saved"));
-      void queryClient.invalidateQueries({ queryKey: ["profile"] });
+      queryClient.setQueryData(["profile"], profile);
+      // The shell takes the time zone that now applies from the memberships.
+      void queryClient.invalidateQueries({ queryKey: sessionTenantsKey });
     },
     onError: (caught) => setProfileError(errorMessage(caught)),
   });
@@ -91,7 +96,6 @@ export function ProfilePage(): JSX.Element {
   }
   const profile = profileQuery.data;
   const name = displayName ?? profile.display_name ?? "";
-  const tz = timeZone ?? profile.time_zone ?? "";
 
   function onProfileSubmit(event: SyntheticEvent): void {
     event.preventDefault();
@@ -135,7 +139,7 @@ export function ProfilePage(): JSX.Element {
 
   const lastSignIn =
     profile.last_sign_in_at !== null
-      ? new Date(profile.last_sign_in_at).toLocaleString(language)
+      ? formatDateTime(profile.last_sign_in_at, language)
       : t("profile.last_sign_in_never");
 
   return (
@@ -164,15 +168,16 @@ export function ProfilePage(): JSX.Element {
               />
             </div>
             <LanguageSwitcher id="profile-language" labelKey="profile.language_label" />
-            <div className="flex flex-col gap-1">
-              <Label htmlFor="profile-timezone">{t("profile.timezone_label")}</Label>
-              <Input
-                id="profile-timezone"
-                value={tz}
-                onChange={(event) => setTimeZone(event.target.value)}
-                maxLength={64}
-              />
-            </div>
+            <TimeZoneField
+              def={{
+                name: "time_zone",
+                type: "data",
+                label: t("profile.timezone_label"),
+                options: { help: t("profile.timezone_help") },
+              }}
+              value={timeZone === undefined ? profile.time_zone : timeZone}
+              onChange={(value) => setTimeZone(typeof value === "string" ? value : null)}
+            />
             {profileError !== null ? (
               <p role="alert" className="text-sm text-destructive">
                 {profileError}

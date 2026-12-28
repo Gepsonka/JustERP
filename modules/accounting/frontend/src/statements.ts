@@ -3,6 +3,7 @@ import {
   formatDate,
   formatDecimalString,
   formatPercentValue,
+  today,
 } from "@justerp/engine";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect } from "react";
@@ -89,17 +90,12 @@ export function useDrillDown(query: DrillDownQuery, enabled = true) {
   });
 }
 
-/** Local calendar date as YYYY-MM-DD (the date inputs' format). */
-export function isoToday(): string {
-  const now = new Date();
-  const month = String(now.getMonth() + 1).padStart(2, "0");
-  const day = String(now.getDate()).padStart(2, "0");
-  return `${now.getFullYear()}-${month}-${day}`;
-}
+/** The day it is where the person is, in the format of the date inputs. */
+export const isoToday = today;
 
 /** First day of the current calendar year, the default period start. */
 export function isoStartOfYear(): string {
-  return `${new Date().getFullYear()}-01-01`;
+  return `${today().slice(0, 4)}-01-01`;
 }
 
 /**

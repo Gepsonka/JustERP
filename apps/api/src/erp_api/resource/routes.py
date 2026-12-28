@@ -8,7 +8,7 @@ from uuid import UUID
 from erp_core import errors
 from erp_core.deps import CurrentContext, TransactionContext, allow_service_accounts
 from erp_core.engine import EngineHandle
-from erp_core.kernel.stored_answers import record_name
+from erp_core.kernel.erasures import record_name
 from erp_core.registries import EngineRegistries, get_engine_registries
 from fastapi import Depends, Header, Request
 from fastapi.responses import JSONResponse, Response
@@ -70,6 +70,7 @@ from erp_api.resource.replays import (
     records_in,
     require_kept,
     require_readable_documents,
+    saying_it_went_through,
 )
 from erp_api.resource.timeline import read_timeline
 from erp_api.resource.write import (
@@ -526,7 +527,8 @@ async def create_resource_comment(
     key, replay = await claim_for_request(request, ctx, tx, raw)
     engine = _engine(ctx, tx, registries)
     if replay is not None:
-        await require_readable_documents(engine, entity, [wanted])
+        with saying_it_went_through():
+            await require_readable_documents(engine, entity, [wanted])
         await require_kept(engine, replay)
         return replay_response(replay)
     body = await _json_body(request)

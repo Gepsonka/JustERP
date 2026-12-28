@@ -72,7 +72,9 @@ The evaluator receives a context object with exactly three roots:
 | `today` | the business date (ISO `YYYY-MM-DD`)    | `"2026-10-30"` (injected by the caller; §7)  |
 
 `today` may be referenced bare (`date("2026-01-01") <= today`) or called as
-`today()` with no arguments; both yield the same date value.
+`today()` with no arguments; both yield the same date value. It is the day in the
+time zone of the person, else of their company, on the server and on the web
+(issue #538).
 
 ## 4. Value model
 
