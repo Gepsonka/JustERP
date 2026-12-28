@@ -169,7 +169,8 @@ The names match the settings classes exactly:
 | `LOG_LEVEL`                                                                                  | `api`, `worker`                 | Log level on stderr (default `INFO`). See [Logs](#logs).                                                                                                                                                                                                                                                                                        |
 | `WORKER_SHUTDOWN_GRACE_SECONDS`                                                              | `worker`                        | How long a stopping worker lets the job in hand finish before cancelling it (default 5). See [Stopping the worker](#stopping-the-worker).                                                                                                                                                                                                       |
 | `WORKER_STOP_GRACE_PERIOD`                                                                   | compose                         | How long Compose waits before it kills a stopping worker (default `30s`). Keep it at least 5 seconds above `WORKER_SHUTDOWN_GRACE_SECONDS`.                                                                                                                                                                                                     |
-| `CHILD_PROCESSES`                                                                            | `api`, `worker`                 | How many processes for heavy work, such as previews and PDFs, one container runs at once (default 3), and so how many prints a worker makes at once. A tenant gets one for each kind of work. With 1, a single print waits for a running batch.                                                                                                 |
+| `WORKER_HEALTH_PORT`                                                                         | `worker`                        | Port of the worker's `/health` and `/ready`. Not set: no port. The compose files set 8004. See [When the database is away](#when-the-database-is-away).                                                                                                                                                                                         |
+| `CHILD_PROCESSES`                                                                            | `api`, `worker`                 | How many processes for heavy work, such as previews and PDFs, one container runs at once (default 2), and so how many prints a worker makes at once. A tenant gets one for each kind of work. With 1, a single print waits for a running batch.                                                                                                 |
 | `PRINTING_PDF_MEMORY_MB`                                                                     | `worker`                        | The most memory in MiB one PDF may take (default 2048, at least 256). A worker needs `CHILD_PROCESSES` times that for the largest prints. A print that needs more ends with "needs too much memory".                                                                                                                                            |
 | `S3_ENDPOINT_URL`, `S3_BUCKET`                                                               | `api`, `worker`                 | S3-compatible file storage (RustFS in the dev compose file) and bucket name. The API creates the bucket at boot.                                                                                                                                                                                                                                |
 | `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_REGION`                                                | `api`, `worker`                 | Storage credentials and region. Override every secret from your secrets manager and never commit them.                                                                                                                                                                                                                                          |
@@ -210,6 +211,33 @@ matter when pointing at a real stack:
 - The passwords in `.env.example` (the application role's and `erp_auth`'s)
   are local-dev defaults — set strong passwords from your secrets manager,
   for example `ALTER ROLE erp_auth WITH PASSWORD '<secret from vault>';`.
+
+## When the database is away
+
+The worker waits for the database and goes on by itself, also when it starts
+before the database does. It tries again after 1 second, then after longer
+pauses of up to 30 seconds, and logs one line when the database is gone and one
+when it is back. Restarting the worker isn't needed.
+
+Jobs that ran when the connection broke start again from the beginning, usually
+within a minute after the database is back. This doesn't count as a failed
+attempt. If the network breaks without a word, a job can also reach its own time
+limit first; that attempt counts.
+
+Set `WORKER_HEALTH_PORT` to let the worker answer two addresses. The compose
+files and the Helm chart use port 8004 inside the container:
+
+| Address   | Answers 200 when                                               |
+| --------- | -------------------------------------------------------------- |
+| `/health` | the worker runs                                                |
+| `/ready`  | the worker runs and has the database; otherwise it answers 503 |
+
+Keep the port private. Alert on `/ready`, but don't restart the worker because
+of it.
+
+A faulty job can block the whole worker. After five minutes the worker logs the
+job's name and ends itself with an error, so whatever runs it must start it
+again. The compose files do that with `restart: on-failure`.
 
 ## Stopping the worker
 

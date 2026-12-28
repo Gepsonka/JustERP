@@ -133,6 +133,35 @@ A loop that crashes takes the whole worker down with a non-zero exit code. It
 is logged as `<task> crashed` at once, and the process is gone within 3
 seconds even if a handler ignores the cancellation.
 
+### The worker without the database
+
+Every loop waits by itself (`erp_worker.database`): it logs once that the
+database is away and once that it is back, and tries again after 1, 2, 4, 8, 16
+and then every 30 seconds. `GET /ready` on `WORKER_HEALTH_PORT` answers 503
+meanwhile, `GET /health` 200. Nothing needs a restart. "Too many clients" and a
+server that is starting count as away too.
+
+- A job whose connection broke has not failed. Its message cannot be handed back
+  without a database, so it waits for the end of its lease, at most
+  `WORKER_VISIBILITY_TIMEOUT_SECONDS`.
+- From its tenth claim on (`read_ct`) a lost connection counts as a failed
+  attempt. Otherwise a job that breaks its connection itself, for example because
+  Postgres crashes on its query, would run for ever.
+- When the network breaks silently, nobody learns of it: the worker cuts a
+  connection that has not answered within the time limit of its step. A job may
+  reach its own timeout before that, and this counts as a failed attempt.
+
+### The worker ended itself
+
+`the worker has not answered for … and ends` comes from the watchdog
+(`erp_worker.stall`): a job did synchronous work, or waited without `await`, for
+five minutes. The lines after it name the job and where it was. The attempt is
+counted, the process exits 1, and the container starts again; the job runs again
+until its attempts are used up. Fix the job: move the work to a child process or
+to `asyncio.to_thread`. If the job holds Python's interpreter lock, for example
+in a C library, only a traceback on stderr after seven and a half minutes tells,
+and the attempt is not counted.
+
 ### Jobs that run twice, hang or fail to stop
 
 - `message … went to another worker; skipping`: normal after a slow batch. The
@@ -143,10 +172,8 @@ seconds even if a handler ignores the cancellation.
 - `lost a queue connection (…); opening another`: harmless once. The worker
   repeats the step on a new connection and keeps its lease.
 - `could not write the outcome of message … ; trying again`: the database is
-  away. The worker repeats this until the lease has run out; after that the
-  message is delivered again. Other loops of the worker do not wait for the
-  database: one that needs it during an outage ends the worker, and the job runs
-  again after the restart.
+  away. The worker repeats this until it is back, also after the lease, because
+  the job's work is saved. See [without the database](#the-worker-without-the-database).
 - `message … is finished or claimed by another worker; its failure here is not
 counted`: the lease was lost and this run then failed. The other worker's
   outcome stands. A run that succeeds is archived even then.

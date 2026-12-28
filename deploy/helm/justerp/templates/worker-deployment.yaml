@@ -49,6 +49,8 @@ spec:
               value: worker
             - name: WORKER_SHUTDOWN_GRACE_SECONDS
               value: {{ $.Values.workerShutdownGraceSeconds | quote }}
+            - name: WORKER_HEALTH_PORT
+              value: "8004"
             # JSON: pydantic-settings rejects bare/comma-separated tuples.
             - name: WORKER_QUEUES
               value: {{ include "justerp.workerQueues" $pool }}
@@ -77,6 +79,20 @@ spec:
           envFrom:
             - configMapRef:
                 name: {{ include "justerp.fullname" $ }}-config
+          ports:
+            - name: health
+              containerPort: 8004
+              protocol: TCP
+          # Not ready while the database is away. No livenessProbe: the worker
+          # waits for the database, and ends itself when a job blocks it.
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: health
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
           {{- with $pool.resources }}
           resources:
             {{- toYaml . | nindent 12 }}

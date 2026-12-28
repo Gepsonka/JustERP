@@ -772,13 +772,29 @@ def test_compose_lets_the_worker_drain_before_the_kill() -> None:
     assert dev["services"]["worker"]["stop_grace_period"] == "${WORKER_STOP_GRACE_PERIOD:-30s}"
 
 
+def test_compose_checks_and_restarts_the_worker() -> None:
+    """Issue #487: a worker that ends itself comes back; one without a database shows."""
+    services = yaml.safe_load(
+        build_module.render_compose(_demo_distribution(), [], {}, "build", "..")
+    )["services"]
+    dev = yaml.safe_load((repo_root() / "docker-compose.yml").read_text(encoding="utf-8"))
+    for worker in (services["worker"], dev["services"]["worker"]):
+        port = worker["environment"]["WORKER_HEALTH_PORT"]
+        command = worker["healthcheck"]["test"]
+        assert command[:3] == ["CMD", "python", "-c"]
+        assert f"http://127.0.0.1:{port}/ready" in command[3]
+        compile(command[3], "healthcheck", "exec")
+        assert worker["restart"] == "on-failure"
+        assert "ports" not in worker
+
+
 def test_compose_passes_the_limits_of_heavy_work_on() -> None:
     """Issue #522: what an operator sets in ``.env`` reaches the containers."""
     services = yaml.safe_load(
         build_module.render_compose(_demo_distribution(), [], {}, "build", "..")
     )["services"]
     for name in ("api", "worker"):
-        assert services[name]["environment"]["CHILD_PROCESSES"] == "${CHILD_PROCESSES:-3}"
+        assert services[name]["environment"]["CHILD_PROCESSES"] == "${CHILD_PROCESSES:-2}"
     memory = services["worker"]["environment"]["PRINTING_PDF_MEMORY_MB"]
     assert memory == "${PRINTING_PDF_MEMORY_MB:-2048}"
 
