@@ -227,12 +227,13 @@ def test_module_dependencies_from_manifest(tmp_path: Path) -> None:
 def test_a_shipped_label_runs_the_checks_that_draw_it() -> None:
     label = run("modules/inventory/metadata/labels/item.yaml")
     assert {"module-inventory", "module-labels"} <= label
-    assert "module-labels" not in run("modules/inventory/metadata/entities/item.yaml")
+    assert "module-labels" not in run("modules/inventory/src/erp_inventory/definitions/item.py")
 
 
 def test_shipped_rights_run_the_check_that_everybody_can_print() -> None:
     assert "module-printing" in run("modules/purchasing/metadata/permissions.yaml")
     assert "module-printing" in run("modules/purchasing/metadata/entities/supplier.yaml")
+    assert "module-printing" in run("modules/sales/src/erp_sales/definitions/sales_order.py")
     assert "module-printing" not in run("modules/purchasing/metadata/views/supplier.yaml")
 
 
@@ -567,7 +568,9 @@ def test_a_module_change_runs_the_platform_suites_and_the_modules_it_affects() -
 
     # The kernel reads every ledger when a document is cancelled: an accounting
     # ledger change reaches the stock documents, which never name accounting.
-    accounting = modules_of(db_dirs("modules/accounting/metadata/entities/gl_entry.yaml"))
+    accounting = modules_of(
+        db_dirs("modules/accounting/src/erp_accounting/definitions/gl_entry.py")
+    )
     assert {"accounting", "inventory", "purchasing", "sales"} <= accounting
     ledgers = {m.name for m in ci.ROOT.glob("modules/*") if ci.declares_ledger(m)}
     assert ledgers == {"accounting", "inventory"}

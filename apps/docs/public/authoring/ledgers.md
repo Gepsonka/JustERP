@@ -69,14 +69,17 @@ table or a column (`unique`, `default`, `column`, `checks`, `singleton`, ...) ar
 refused there. Take care that `table` names the ledger's own table plus
 `_balance`: with any other name it is an ordinary table that nothing fills.
 
-```yaml
-entity: Bin
-module: inventory
-table: inventory.stock_entry_balance # <table of the ledger above>_balance
-fields:
-  - { name: warehouse, type: link, target: inventory.Warehouse, read_only: true }
-  - { name: item, type: link, target: inventory.Item, read_only: true }
-  - { name: qty, type: quantity, read_only: true }
+```python
+# modules/inventory/src/erp_inventory/definitions/bin.py
+from erp_core.definitions import Entity, Link, Quantity
+
+
+class Bin(Entity):
+    table = "inventory.stock_entry_balance"  # <table of the ledger above>_balance
+
+    warehouse = Link("inventory.Warehouse", read_only=True)
+    item = Link("inventory.Item", read_only=True)
+    qty = Quantity(read_only=True)
 ```
 
 ## Post entries
@@ -85,7 +88,7 @@ fields:
 every line against the declared dimensions and amounts, serialises
 concurrent postings on the same dimension with a per-dimension advisory
 lock, refuses negative balances (unless the entity sets
-`allow_negative: true`), then inserts the rows and moves the balance
+`allow_negative=True`), then inserts the rows and moves the balance
 cache in the same transaction:
 
 ```python
