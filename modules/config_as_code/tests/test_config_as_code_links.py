@@ -228,6 +228,27 @@ async def test_a_default_override_of_a_link_is_checked(companies: Companies) -> 
     await _applied(a, _file(customizations=[_default(mine)]))
 
 
+async def test_a_default_that_does_not_fit_its_type_is_refused(companies: Companies) -> None:
+    a = companies.a
+    count = {"name": "x_count", "type": "int", "label": "Count", "default": "three"}
+    item = {"target": SETTINGS, "kind": "custom_field", "payload": count}
+    await _refused(a, _file(customizations=[item]), "x_count", "default")
+    for field, value in (("income_account", 5), ("base_currency", 5)):
+        override = {"field": field, "property": "default", "value": value}
+        item = {"target": SETTINGS, "kind": "property_override", "payload": override}
+        await _refused(a, _file(customizations=[item]), field, "default")
+
+
+async def test_the_default_of_a_custom_link_field_on_rows_is_checked(companies: Companies) -> None:
+    a = companies.a
+    theirs, mine = await _customer(companies.b), await _customer(a)
+    item = _field("x_for", default=theirs)
+    item["target"] = "invoicing.SalesInvoiceLine"
+    await _refused(a, _file(customizations=[item]), "x_for")
+    item["payload"]["default"] = mine
+    await _applied(a, _file(customizations=[item]))
+
+
 async def test_a_record_the_person_may_not_use_is_refused(companies: Companies) -> None:
     a = companies.a
     await _applied(a, _file(customizations=[_field("x_buyer")]))
@@ -242,6 +263,45 @@ async def test_a_record_the_person_may_not_use_is_refused(companies: Companies) 
     refused = _file(settings=[_settings_item(custom={"x_buyer": other})])
     await _refused(a, refused, "x_buyer")
     await _applied(a, _file(settings=[_settings_item(custom={"x_buyer": allowed})]))
+
+
+async def test_every_bad_link_of_a_settings_item_is_named(companies: Companies) -> None:
+    a = companies.a
+    await _applied(a, _file(customizations=[_field("x_buyer")]))
+    theirs = await _account(companies.b)
+    settings = _settings_item(
+        income_account=theirs,
+        expense_account=theirs,
+        custom={"x_buyer": await _customer(companies.b)},
+    )
+    await _refused(a, _file(settings=[settings]), "income_account", "expense_account", "x_buyer")
+
+
+async def test_an_id_in_capitals_is_the_record_that_is_stored(companies: Companies) -> None:
+    a = companies.a
+    account = await _account(a)
+    await _applied(a, _file(settings=[_settings_item(income_account=account)]))
+    await _delete(companies, "accounting.account", account)
+    settings = _settings_item(income_account=account.upper(), base_currency="EUR")
+    await _applied(a, _file(settings=[settings]))
+    assert (await _stored(a))["income_account"] == account
+
+
+async def test_emptying_a_link_is_judged_like_in_a_form(companies: Companies) -> None:
+    """Without its link the document is outside the records of a restricted person."""
+    a = companies.a
+    await _applied(a, _file(customizations=[_field("x_buyer")]))
+    mine = await _customer(a)
+    await _applied(a, _file(settings=[_settings_item(custom={"x_buyer": mine})]))
+    await companies.admin.execute(
+        "INSERT INTO core.user_permission (tenant_id, user_id, entity_key, value)"
+        " VALUES ($1, $2, 'crm.Customer', $3)",
+        a.tenant_id,
+        a.user_id,
+        mine,
+    )
+    await _refused(a, _file(settings=[_settings_item(custom={"x_buyer": None})]), "x_buyer")
+    await _refused(a, _file(settings=[_settings_item(custom={})]), "x_buyer")
 
 
 async def test_the_command_line_checks_the_record_too(companies: Companies) -> None:

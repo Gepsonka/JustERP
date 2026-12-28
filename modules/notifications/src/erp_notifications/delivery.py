@@ -37,7 +37,7 @@ from erp_core.sdk import NOW, In, Increment, Lt, NowMinus, delete_where, update
 
 from erp_notifications import service as notify_service
 from erp_notifications.config import get_smtp_settings
-from erp_notifications.queue import enqueue_email_job
+from erp_notifications.queue import SEND_JOB, queue_email
 
 logger = logging.getLogger(__name__)
 
@@ -60,8 +60,6 @@ __all__ = [
     "should_retry_smtp",
 ]
 
-#: ``@job`` performing one email send attempt.
-SEND_JOB: Final[str] = "notifications.send_email"
 #: Total attempts per email (first try + retries) before ``dead``.
 MAX_ATTEMPTS: Final[int] = 6
 #: Full-jitter delay ceilings between attempts (seconds), attempt ``n``
@@ -149,7 +147,7 @@ async def _lock_email(connection: Any, *, tenant_id: UUID, email_id: UUID) -> An
     """Lock one outbox row for this attempt (serializes concurrent runs)."""
     return await connection.fetchrow(
         "SELECT id, tenant_id, notification_id, to_user_id, subject,"
-        " body_text, body_html, status, attempts"
+        " body_text, body_html, status, attempts, emptied_at"
         " FROM notifications.notification_email WHERE id = $1 AND tenant_id = $2 FOR UPDATE",
         email_id,
         tenant_id,
@@ -226,15 +224,20 @@ async def _record_failure(
         error=safe_error,
         next_attempt_at=datetime.now(UTC) + timedelta(seconds=delay),
     )
-    await enqueue_email_job(
-        connection,
-        queue="default",
-        handler=SEND_JOB,
-        tenant_id=ctx.tenant_id,
-        payload={"args": [str(email_id)]},
-        event_id=None,
-        delay_seconds=int(delay),
+    await queue_email(
+        connection, tenant_id=ctx.tenant_id, email_id=email_id, delay_seconds=int(delay)
     )
+
+
+async def _why_not_sent(connection: Any, row: Any) -> str | None:
+    """The reason to give the email up before anyone asks for its address."""
+    if row["emptied_at"] is not None:
+        return "its content was removed before it was sent"
+    if await notify_service.email_opted_out(
+        connection, tenant_id=row["tenant_id"], user_id=row["to_user_id"]
+    ):
+        return "recipient opted out of email notifications"
+    return None
 
 
 @job(
@@ -263,15 +266,9 @@ async def send_email(ctx: Any, email_id: str) -> None:
         return
     if row["status"] in ("sent", "dead"):
         return
-    if await notify_service.email_opted_out(
-        connection, tenant_id=tenant_id, user_id=row["to_user_id"]
-    ):
+    if refused := await _why_not_sent(connection, row):
         await _mark_terminal(
-            connection,
-            tenant_id=tenant_id,
-            email_id=eid,
-            status="dead",
-            error="recipient opted out of email notifications",
+            connection, tenant_id=tenant_id, email_id=eid, status="dead", error=refused
         )
         return
 

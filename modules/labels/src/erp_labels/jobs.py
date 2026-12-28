@@ -26,6 +26,7 @@ from erp_core.sdk import (
     register_document_rules,
     update,
 )
+from erp_core.sdk.files import wait_for_files
 from erp_core.storage import attachment_key, get_s3_client, s3_settings_from_env
 
 from erp_labels.layout import DOTS_PER_MM, Label, layout_label
@@ -37,7 +38,9 @@ from erp_labels.zpl import render_zpl
 
 __all__ = [
     "CONTENT_TYPES",
+    "MODULE",
     "PRINT_EVENT",
+    "end_waiting",
     "fail_forgotten",
     "insert_job",
     "print_labels",
@@ -50,6 +53,7 @@ logger = logging.getLogger(__name__)
 _jobs = JobRegistry()
 _schedules = ScheduleRegistry()
 
+MODULE: Final = "labels"
 PRINT_EVENT: Final = "labels.print_requested"
 
 #: For the layout and the file. Under the 60 s after which the queue hands a
@@ -152,6 +156,7 @@ async def insert_job(
         tenant_id=tenant_id,
         event_type=PRINT_EVENT,
         payload={"job_id": str(job_id)},
+        records=(),
         entity_key="labels.PrintJob",
         document_id=job_id,
     )
@@ -257,6 +262,24 @@ async def print_labels(event: WorkerEvent, ctx: Any) -> dict[str, Any]:
         outcome = _failed("no_file")
     await _finish(ctx.connection, job_id, tenant_id, outcome, was="rendering")
     return {"job_id": str(job_id), "status": outcome["status"]}
+
+
+async def end_waiting(connection: Any, *, tenant_id: UUID) -> None:
+    """End every label print of the tenant that has no file yet, and forget its values.
+
+    For anonymization (the ``labels.end_waiting`` feature): labels of another
+    document can show the person too, so all of them end. A worker that draws one
+    right now holds its row: this waits until the file is there. New prints are
+    held off until the caller's transaction ends (``hold_off_erasure``).
+    """
+    await wait_for_files(connection, tenant_id=tenant_id, module=MODULE)
+    rows = await connection.fetch(
+        "SELECT id FROM labels.print_job WHERE tenant_id = $1 AND status = 'queued'"
+        " AND deleted_at IS NULL ORDER BY id FOR UPDATE",
+        tenant_id,
+    )
+    for row in rows:
+        await _finish(connection, row["id"], tenant_id, _failed("expired"), was="queued")
 
 
 @scheduled(

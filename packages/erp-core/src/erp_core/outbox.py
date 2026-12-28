@@ -20,12 +20,13 @@ polls as well, so a lost wake-up only delays delivery.
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from typing import TYPE_CHECKING, Any, Final, Literal
 from uuid import UUID
 
 from erp_core.data.publish import publish
 from erp_core.data.writes import insert
+from erp_core.kernel.erasures import ANY_RECORD, record_name
 from erp_core.tables import OUTBOX
 
 if TYPE_CHECKING:
@@ -108,12 +109,18 @@ async def emit_event(
     payload: Mapping[str, Any] | None = None,
     entity_key: str | None = None,
     document_id: UUID | None = None,
+    records: Collection[str] | None = None,
 ) -> UUID:
     """Insert one outbox row inside the caller's transaction (§13.1).
 
     Never commits: the row becomes visible to the dispatcher only when the
     caller's transaction commits, and a rollback discards it. Returns the
     new row id, which is the ``event_id`` consumers use for idempotency.
+
+    ``records`` names the records whose values are in ``payload``
+    (:func:`~erp_core.kernel.erasures.record_name`): an anonymization of one of
+    them empties it. Without it that is the document, or any record when there is
+    none. Pass ``()`` when the payload holds no values, only ids, say.
     """
     if not event_type:
         raise ValueError("event_type must not be blank")
@@ -125,6 +132,7 @@ async def emit_event(
             "entity_key": entity_key,
             "document_id": document_id,
             "payload": _payload_json(payload),
+            "records": _held(payload, entity_key, document_id) if records is None else [*records],
         },
         tenant_id=tenant_id,
     )
@@ -133,6 +141,16 @@ async def emit_event(
     if not isinstance(row_id, UUID):
         raise TypeError(f"outbox insert returned {type(row_id).__name__}, expected UUID")
     return row_id
+
+
+def _held(
+    payload: Mapping[str, Any] | None, entity_key: str | None, document_id: UUID | None
+) -> list[str]:
+    if not payload:
+        return []
+    if entity_key is None or document_id is None:
+        return [ANY_RECORD]
+    return [record_name(entity_key, document_id)]
 
 
 def _payload_json(payload: Mapping[str, Any] | None) -> str:

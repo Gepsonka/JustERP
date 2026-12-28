@@ -10,6 +10,7 @@ from __future__ import annotations
 from functools import lru_cache
 from typing import Final
 
+from erp_core.environment import read_settings
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -65,4 +66,4 @@ class SmtpSettings(BaseSettings):
 @lru_cache(maxsize=1)
 def get_smtp_settings() -> SmtpSettings:
     """Process-wide SMTP settings (tests set env vars, then clear this)."""
-    return SmtpSettings()
+    return read_settings(SmtpSettings)

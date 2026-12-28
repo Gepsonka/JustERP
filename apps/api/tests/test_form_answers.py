@@ -21,7 +21,7 @@ import httpx
 import pytest
 import pytest_asyncio
 from access_world import DOC, LINE, Caller, Traits, World, grant, open_world
-from erp_core.kernel.stored_answers import forget_erased_answers
+from erp_core.kernel.record_copies import forget_copies
 from erp_core.metadata.compiler import invalidate_all_cached
 from fastapi import FastAPI
 from pilot_fixture import api_request
@@ -201,9 +201,9 @@ async def _gone(world: World) -> dict[str, Any]:
             "UPDATE t415m.doc SET note = NULL, version = version + 1 WHERE id = $1", document_id
         )
         erased = {DOC: [document_id]}
-        assert await forget_erased_answers(
-            world.admin, tenant_id=world.tenant_id, records=erased
-        ), "no answer was emptied"
+        assert await forget_copies(world.admin, tenant_id=world.tenant_id, records=erased), (
+            "no answer was emptied"
+        )
     names = {"key": first["Idempotency-Key"], "record": str(document_id), "entity": DOC}
     again = await api_request(app, "PATCH", path, json=change, headers=first)
     other = {"note": "second", "version": before}

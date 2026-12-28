@@ -128,6 +128,7 @@ def test_docs_only_change_runs_only_the_docs_check() -> None:
     # The lockfile feeds every frontend build, the docs build and the license check.
     assert run("pnpm-lock.yaml") == {
         "auth",
+        "distribution",
         "docs",
         "e2e",
         "engine",
@@ -378,6 +379,37 @@ def test_outputs_include_selfhost_flag() -> None:
     assert ci.outputs({"api"}, SCOPES)["selfhost"] == "false"
 
 
+def test_distribution_scope_selection() -> None:
+    # Issue #608: building and starting a distribution takes minutes, so only what
+    # decides whether that works selects it.
+    for path in (
+        "tools/erp-cli/src/erp_cli/build.py",
+        "tools/erp-cli/src/erp_cli/build_deps.py",
+        "distributions/standard.yaml",
+        "modules/new_one/module.yaml",
+        "uv.lock",
+        "pnpm-lock.yaml",
+        "apps/auth/Dockerfile",
+        "apps/web/nginx.conf",
+        "apps/web/src/modules/index.ts",
+        "tools/ci/distribution_smoke.py",
+    ):
+        assert "distribution" in run(path), path
+    for path in (
+        "modules/crm/backend/src/erp_crm/service.py",
+        "modules/crm/frontend/src/index.ts",
+        "apps/api/src/erp_api/main.py",
+        "apps/web/src/views/FormView.tsx",
+        "packages/erp-core/src/erp_core/storage.py",
+        "tools/erp-cli/src/erp_cli/tenant.py",
+        "docker-compose.yml",
+        "README.md",
+    ):
+        assert "distribution" not in run(path), path
+    assert ci.outputs({"distribution"}, SCOPES)["distribution"] == "true"
+    assert ci.outputs({"api"}, SCOPES)["distribution"] == "false"
+
+
 def test_outputs_include_upgrade_flag() -> None:
     out = ci.outputs({"upgrade", "api"}, SCOPES)
     assert out["upgrade"] == "true"
@@ -521,7 +553,8 @@ def test_an_mcp_change_runs_only_the_mcp_tests() -> None:
 def test_a_module_change_runs_the_platform_suites_and_the_modules_it_affects() -> None:
     dirs = db_dirs("modules/webhooks/src/erp_webhooks/api.py")
     assert dirs >= PLATFORM_DB_TESTS
-    assert modules_of(dirs) == {"webhooks", *DB_TESTS.walkers}
+    # Invoicing's tests look for a person's data in the deliveries.
+    assert modules_of(dirs) == {"webhooks", "invoicing", *DB_TESTS.walkers}
 
     # Declared dependents (sales depends on crm) and `uses` of their features
     # (invoicing reads sales.invoice_sources) are retested.

@@ -159,6 +159,45 @@ def test_unresolvable_secret_blocks_apply(
         runner, cli_env, "config", "export", "--tenant", tenant_slug, "--dir", str(target)
     )
     assert exported.exit_code == 0, exported.output
+    _write_a_webhook(target)
+    applied = _invoke(
+        runner, cli_env, "config", "apply", "--tenant", tenant_slug, "--dir", str(target)
+    )
+    assert applied.exit_code == 1
+    # The variable name is reported so the operator knows what to set;
+    # the plan still prints the (non-secret) subscription name.
+    assert "WEBHOOK_SECRET_WH_CLI" in clean(applied.output)
+
+
+def test_a_server_without_the_webhooks_key_ends_the_apply_with_a_sentence(
+    runner: CliRunner,
+    clean: Any,
+    cli_env: dict[str, str],
+    tenant_slug: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from erp_webhooks.config import get_webhook_settings
+
+    monkeypatch.delenv("JUSTERP_WEBHOOK_SECRET_KEY", raising=False)
+    monkeypatch.setenv("WEBHOOK_SECRET_WH_CLI", "a signing secret of the test")
+    get_webhook_settings.cache_clear()
+    target = tmp_path / "export"
+    options = ("--tenant", tenant_slug, "--dir", str(target))
+    exported = _invoke(runner, cli_env, "config", "export", *options)
+    assert exported.exit_code == 0, exported.output
+    _write_a_webhook(target)
+    try:
+        applied = _invoke(runner, cli_env, "config", "apply", *options)
+    finally:
+        get_webhook_settings.cache_clear()
+    assert applied.exit_code == 1
+    assert isinstance(applied.exception, SystemExit), "it ends with a traceback"
+    assert "JUSTERP_WEBHOOK_SECRET_KEY is not set" in clean(applied.output)
+    assert "a signing secret of the test" not in applied.output
+
+
+def _write_a_webhook(target: Path) -> None:
     webhooks = [
         {
             "identifier": "WH-CLI",
@@ -174,10 +213,3 @@ def test_unresolvable_secret_blocks_apply(
         }
     ]
     (target / "webhooks.yaml").write_text(yaml.safe_dump(webhooks, sort_keys=True))
-    applied = _invoke(
-        runner, cli_env, "config", "apply", "--tenant", tenant_slug, "--dir", str(target)
-    )
-    assert applied.exit_code == 1
-    # The variable name is reported so the operator knows what to set;
-    # the plan still prints the (non-secret) subscription name.
-    assert "WEBHOOK_SECRET_WH_CLI" in clean(applied.output)

@@ -31,6 +31,7 @@ pytestmark = pytest.mark.db
 
 PERSON = "t71.Person"
 NOTE = "t71.Note"
+LINE = "t71.Line"
 LAST_DAY = date(2030, 12, 31)
 
 
@@ -169,6 +170,49 @@ async def _daily_job(world: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> 
     )
 
 
+async def _line(world: dict[str, Any], person_id: UUID, ssn: str) -> UUID:
+    line_id: UUID = await world["admin"].fetchval(
+        "INSERT INTO t71.line (tenant_id, parent_id, parent_field, idx, label, ssn)"
+        " VALUES ($1, $2, 'lines', 0, 'line', $3) RETURNING id",
+        world["tenant_id"],
+        person_id,
+        ssn,
+    )
+    return line_id
+
+
+@pytest.mark.parametrize("entity", [PERSON, LINE])
+async def test_the_rows_of_a_kept_record_stay_and_go_with_it(
+    world: dict[str, Any],
+    day: Callable[[date], None],
+    monkeypatch: pytest.MonkeyPatch,
+    entity: str,
+) -> None:
+    kept, draft = await _person(world, "PRS-1"), await _person(world, "PRS-2", issued=False)
+    lines = [await _line(world, kept, "kept-row"), await _line(world, draft, "draft-row")]
+
+    async def shown() -> list[str | None]:
+        rows = await world["admin"].fetch("SELECT id, ssn FROM t71.line")
+        by_id = {row["id"]: row["ssn"] for row in rows}
+        return [by_id[line] for line in lines]
+
+    run = await _run(world, kind="entity", entity=entity)
+
+    assert await shown() == ["kept-row", None]
+    counted = run["preview"]["preview"]
+    assert counted["entities"][LINE]["rows"] == 1
+    assert counted["entities"][LINE]["fields"] == {"ssn": 1}
+    assert counted["total_rows"] == (2 if entity == PERSON else 1)
+    # Named once: the record, or its row if the run is only about rows.
+    assert run["result"]["kept_rows"] == 1
+    assert [item["name"] for item in run["result"]["entities"][entity]["kept"]] == ["PRS-1"]
+
+    day(date(2031, 1, 1))
+    assert await _daily_job(world, monkeypatch) == {"records_erased": 1, "runs_failed": 0}
+    assert await shown() == [None, None]
+    assert (await _state(world, kept))["email"] == (None if entity == PERSON else "now@example.com")
+
+
 async def test_a_kept_record_stays_with_its_file_but_loses_the_rest(world: dict[str, Any]) -> None:
     kept = await _person(world, "PRS-1")
     draft = await _person(world, "PRS-2", issued=False)
@@ -242,7 +286,10 @@ async def test_the_job_starts_on_the_day_after_and_takes_the_files(
 
 
 async def test_one_failing_run_does_not_hold_up_the_others(
-    world: dict[str, Any], day: Callable[[date], None], monkeypatch: pytest.MonkeyPatch
+    world: dict[str, Any],
+    day: Callable[[date], None],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     first, second = await _person(world, "PRS-1"), await _person(world, "PRS-2")
     for person in (first, second):
@@ -252,11 +299,14 @@ async def test_one_failing_run_does_not_hold_up_the_others(
 
     async def fails_for_the_first(engine: Any, run_id: Any, due: Any, *args: Any, **kw: Any) -> Any:
         if first in due[PERSON]:
-            raise RuntimeError("broken")
+            raise RuntimeError("cannot use now@example.com")
         return await real(engine, run_id, due, *args, **kw)
 
     monkeypatch.setattr(anonymize, "erase", fails_for_the_first)
     assert await _daily_job(world, monkeypatch) == {"records_erased": 1, "runs_failed": 1}
+    # The log names the run, the kind of error and its place, not what the message quotes.
+    assert "stays for now: RuntimeError in fails_for_the_first" in caplog.text
+    assert "now@example.com" not in caplog.text
     assert (await _state(world, first))["email"] == "now@example.com"
     assert (await _state(world, second))["email"] is None
 

@@ -50,7 +50,7 @@ findings = 1
 
 [[allow]]
 path = "packages/erp-core/src/erp_core/queue.py"
-scope = "send"
+scope = "_insert"
 reason = "A queue send sets the visibility on the wall clock (clock_timestamp(), which no write expression renders) and returns only msg_id, the one column the engine's queue grant lets it read back."
 findings = 1
 
@@ -88,6 +88,12 @@ findings = 1
 path = "packages/erp-core/src/erp_core/queue.py"
 scope = "pop"
 reason = "Popping deletes the oldest visible message through a FOR UPDATE SKIP LOCKED sub-select in one statement."
+findings = 1
+
+[[allow]]
+path = "packages/erp-core/src/erp_core/kernel/stored_answers.py"
+scope = "_empty"
+reason = "Emptying the answers that name one of thousands of records needs the condition on the array itself: by composite key, 20,000 answers take 25 seconds."
 findings = 1
 
 [[allow]]

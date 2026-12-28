@@ -15,6 +15,10 @@ image:
 # parent chart's S3 credential Secret.
 authSecret: justerp-s3
 
+# The web app's address (comma-separated for several): browsers upload files
+# from there. Empty: they may not.
+corsAllowedOrigins: ""
+
 storage:
   size: 10Gi
   storageClassName: ""

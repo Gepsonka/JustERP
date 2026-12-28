@@ -27,6 +27,7 @@ import asyncpg
 import typer
 from erp_core.config_kinds import ConfigFileError
 from erp_core.db import CheckedConnection, resolve_database_url
+from erp_core.errors import DomainError
 from erp_core.modules.registration import Module
 from erp_core.sdk import build_engine_registries
 
@@ -222,7 +223,7 @@ def apply_config(
         raise typer.Exit(code=1)
     if dry_run:
         return
-    report = asyncio.run(_apply_flow(engine_url, plan, prune=prune, secrets=secrets))
+    report = _applied(engine_url, plan, prune=prune, secrets=secrets)
     for kind, names in report.applied.items():
         for name in names:
             typer.echo(f"applied {kind}:{name}")
@@ -234,6 +235,18 @@ def apply_config(
         raise typer.Exit(code=1)
     if not report.applied:
         typer.echo("already up to date")
+
+
+def _applied(
+    engine_url: str, plan: ConfigPlan, *, prune: bool, secrets: dict[str, str]
+) -> ApplyReport:
+    """Apply ``plan``; a refusal, such as without the webhooks' key, ends with its sentence."""
+    try:
+        return asyncio.run(_apply_flow(engine_url, plan, prune=prune, secrets=secrets))
+    except DomainError as exc:
+        typer.echo(f"ERROR {exc}")
+        typer.echo("Kinds that were applied before it stay. `erp config diff` shows what is left.")
+        raise typer.Exit(code=1) from exc
 
 
 def _module_instances() -> dict[str, Module]:

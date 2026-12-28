@@ -94,12 +94,33 @@ also name a single test file of a directory another shard runs; that job then
 leaves the file out (the tenant isolation suites of `apps/api/tests` run in the
 `isolation` job this way). A new shard is one entry in `[db_tests.shards]`.
 
+## Self-hosting tests
+
+Two jobs start a whole stack and sign in to it:
+
+- **`selfhost`**: the quick start, with the repository's `docker-compose.yml` and its
+  development images.
+- **`distribution`**: what somebody gets who hosts JustERP. `erp build` writes the
+  Compose file, the job builds the images from it, web image included, and
+  `tools/ci/distribution_smoke.py` then saves a customer, attaches a file, prints a
+  list and receives a webhook. It runs for changes to the generator
+  (`tools/erp-cli/src/erp_cli/build*.py`), the lock files, the list of modules and the
+  few files that only go into these images. A change elsewhere can break it as well;
+  then `master` shows it, where every job runs.
+
+Locally, with ports of your own if the usual ones are taken (`--keep` leaves the
+stack running):
+
+```bash
+WEB_PORT=8180 API_PORT=8100 RUSTFS_PORT=9100 uv run python tools/ci/distribution_smoke.py
+```
+
 ## Runners and pinned tools
 
 CI runs on [Ubicloud](https://www.ubicloud.com/docs/github-actions-integration)
 runners (Ubuntu 24.04, compatible with GitHub's `ubuntu-24.04` image). Every
 job in `.github/workflows/` runs on `${{ vars.CI_RUNNER || 'ubicloud-standard-2' }}`,
-except the heavy jobs (`e2e`, `pilot`, `selfhost` in `tests.yml` and `kind` in
+except the heavy jobs (`e2e`, `pilot`, `selfhost`, `distribution` in `tests.yml` and `kind` in
 `helm.yml`), which run on `${{ vars.CI_RUNNER || 'ubicloud-standard-4' }}`.
 The Ubicloud Managed Runners GitHub App must be installed on the repository
 for these labels to pick up jobs.
@@ -112,13 +133,14 @@ variable moves CI back to Ubicloud. Ubicloud's transparent cache serves
 `actions/cache` and the setup actions' caches without a workflow change.
 
 Containers in CI run on rootless podman, not Docker. Jobs that start
-containers (`db`, `db-tests`, `upgrade`, `pilot`, `selfhost` and the Helm
+containers (`db`, `db-tests`, `upgrade`, `pilot`, `selfhost`, `distribution` and the Helm
 `kind` job) first run the local `.github/actions/setup-podman` action. It starts
 podman's API socket, makes `podman compose` use the runner image's Compose
 v2 (so `up --wait` behaves as it does on Docker), and stops Docker so a step
 that still calls it fails loudly. The kind job uses kind's podman provider
 (`KIND_EXPERIMENTAL_PROVIDER=podman`). `tools/ci/selfhost-smoke.sh` keeps
-`docker compose` by default; CI runs it with `COMPOSE="podman compose"`.
+`docker compose` by default, and so does `tools/ci/distribution_smoke.py`; CI runs both
+with `COMPOSE="podman compose"`.
 
 Tool versions are pinned so a release cannot change CI behaviour:
 

@@ -15,5 +15,20 @@ icon: ArrowUpDown
 api_prefix: /api/v1/import_export
 provides:
   features: [import.csv, import.xlsx, export.csv, export.xlsx, import_export.forget_files]
+settings:
+  - name: TRANSFER_ATOMIC_MAX_ROWS
+  - name: TRANSFER_DRY_RUN_ROWS
+  - name: TRANSFER_ERROR_REPORT_MAX_ROWS
+  - name: TRANSFER_EXPORT_DEFAULT_ROWS
+  - name: TRANSFER_EXPORT_MAX_ROWS
+  - name: TRANSFER_MAX_IMPORT_COLUMNS
+  - name: TRANSFER_MAX_IMPORT_ROWS
+  - name: TRANSFER_MAX_RESULT_BYTES
+  - name: TRANSFER_MAX_UPLOAD_BYTES
+  - name: TRANSFER_MAX_XLSX_ARCHIVE_FILES
+  - name: TRANSFER_MAX_XLSX_UNCOMPRESSED_BYTES
+  - name: TRANSFER_PREVIEW_ROWS
+  - name: TRANSFER_RESULT_TTL_DAYS
+  - name: TRANSFER_SAMPLE_VALUES
 i18n:
   languages: [hu]

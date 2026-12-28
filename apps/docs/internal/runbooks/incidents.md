@@ -75,6 +75,9 @@ select handler, attempts, first_seen_at, finished_at
 - Dead letters growing with the same `last_error`: the handler is broken or
   its downstream is down — fix the cause, not the row. Retrying a poison
   message without a fix just writes another dead letter.
+- `emptied_at` set, or a `last_error` that says "removed together with the values of
+  the record": an anonymization took the content. The row still says which event and
+  handler it was.
 - `finished_at` null for a long time on one handler: a stuck job holding its
   attempt. Old leaders stop re-enqueuing ticks already recorded in
   `events.schedule_state`; a new leader takes over via `pg_advisory_lock`,
@@ -140,8 +143,9 @@ seconds even if a handler ignores the cancellation.
 
 ### The worker without the database
 
-Every loop waits by itself (`erp_worker.database`): it logs once that the
-database is away and once that it is back, and tries again after 1, 2, 4, 8, 16
+Every loop waits by itself (`erp_worker.database`). The log says once that the
+database is away, once for each further kind of reason (`still away`), and once that
+it is back. A loop tries again after 1, 2, 4, 8, 16
 and then every 30 seconds. `GET /ready` on `WORKER_HEALTH_PORT` answers 503
 meanwhile, `GET /health` 200; the log says `/ready answers 503:` once, with each
 loop that has no database and why. Nothing needs a restart. "Too many clients", a
@@ -170,6 +174,12 @@ to `asyncio.to_thread`. If the job holds Python's interpreter lock, for example
 in a C library, only a traceback on stderr after seven and a half minutes of
 computing tells, the signal `SIGVTALRM` ends the process, and the attempt is not
 counted. A worker that was paused, with its container or its machine, goes on.
+
+A worker that hangs in a C library without computing, for example in a deadlock, can't
+end itself: `/health` and `/ready` stop answering and the log stays silent. In
+Kubernetes the livenessProbe restarts it after ten minutes. With Compose the container
+turns `unhealthy`, but nothing restarts it: do it yourself (`docker compose restart
+worker`), and alert on the state of the container.
 
 ### Jobs that run twice, hang or fail to stop
 

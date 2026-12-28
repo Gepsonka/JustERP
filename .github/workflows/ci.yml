@@ -41,6 +41,7 @@ jobs:
       standard: ${{ steps.scopes.outputs.standard }}
       upgrade: ${{ steps.scopes.outputs.upgrade }}
       selfhost: ${{ steps.scopes.outputs.selfhost }}
+      distribution: ${{ steps.scopes.outputs.distribution }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -84,6 +85,7 @@ jobs:
       minimal: ${{ needs.scope.outputs.minimal == 'true' }}
       standard: ${{ needs.scope.outputs.standard == 'true' }}
       selfhost: ${{ needs.scope.outputs.selfhost == 'true' }}
+      distribution: ${{ needs.scope.outputs.distribution == 'true' }}
       upgrade: ${{ needs.scope.outputs.upgrade == 'true' }}
 
   result:

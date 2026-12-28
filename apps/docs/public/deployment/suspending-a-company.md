@@ -32,7 +32,8 @@ audit log, **where its administrators can read it**.
   requests are remembered that long.
 - **Background work** waits. A job that is already running finishes, no other
   one starts. Emails and webhooks that were on their way go out after the company
-  is reopened. A print, report or import that has waited too long by then has
+  is reopened, except webhook deliveries that are older than 24 hours by then: they
+  [end as `expired`](../administration/webhooks.md) and can be sent again by hand. A print, report or import that has waited too long by then has
   failed or expired and is started again by hand.
 - **Schedules** are skipped, such as the daily reorder check. They are not made
   up for: after reopening, each runs at its next regular time.

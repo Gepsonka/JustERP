@@ -91,6 +91,7 @@ LARGE_JOBS = {
     ("tests.yml", "e2e"),
     ("tests.yml", "pilot"),
     ("tests.yml", "selfhost"),
+    ("tests.yml", "distribution"),
     ("helm.yml", "kind"),
 }
 UV_VERSION = "0.13.11"
@@ -176,6 +177,23 @@ def test_selfhost_smoke_test_is_wired_end_to_end() -> None:
 
     release = _workflow("release.yml")
     assert release["jobs"]["tests"]["with"]["selfhost"] is True
+
+
+def test_the_distribution_smoke_test_is_wired_end_to_end() -> None:
+    """Issue #608: nothing built the web image of a distribution, and it did not compile."""
+    tests = _workflow("tests.yml")
+    trigger = tests.get("on") or tests[True]
+    assert trigger["workflow_call"]["inputs"]["distribution"]["type"] == "boolean"
+    job = tests["jobs"]["distribution"]
+    assert job["if"] == "inputs.distribution"
+    assert any("tools/ci/distribution_smoke.py" in step.get("run", "") for step in job["steps"])
+
+    ci = _workflow("ci.yml")
+    output = "${{ steps.scopes.outputs.distribution }}"
+    assert ci["jobs"]["scope"]["outputs"]["distribution"] == output
+    chosen = "${{ needs.scope.outputs.distribution == 'true' }}"
+    assert ci["jobs"]["tests"]["with"]["distribution"] == chosen
+    assert _workflow("release.yml")["jobs"]["tests"]["with"]["distribution"] is True
 
 
 def test_database_test_shards_are_wired_end_to_end() -> None:

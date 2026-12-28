@@ -30,6 +30,7 @@ from erp_core.jobs import JobRegistry, ScheduleRegistry, get_schedules, job, sch
 from erp_core.kernel.session_end import send_end_sessions
 from erp_core.modules.discovery import discover_modules
 from erp_core.modules.registration import register_modules
+from erp_core.queue import enqueue_job
 from erp_core.registries import module_entries
 from erp_core.testing.identity import DatabaseIdentityDirectory
 from erp_worker import main as _main  # noqa: F401  registers the worker's own jobs
@@ -38,7 +39,6 @@ from erp_worker.runner import (
     HandlerContext,
     consume_in_places,
     consume_queue,
-    enqueue_job,
 )
 from erp_worker.scheduler import run_tick
 from erp_worker.sessions import RETRY_SECONDS, end_sessions
@@ -163,7 +163,6 @@ async def _enqueue(world: World, tenant_id: UUID, **options: Any) -> int:
         queue=world.queue,
         handler="t397.work",
         tenant_id=tenant_id,
-        payload={},
         **options,
     )
 
