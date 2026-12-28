@@ -7,6 +7,7 @@ import {
   defineFrontendModule,
   frontendModulesKeys,
   frontendRegistry,
+  navigationKeys,
   sha384Sri,
   type FrontendModule,
 } from "@justerp/engine";
@@ -237,5 +238,45 @@ describe("a page of a run-time module", () => {
     await waitFor(() => expect(client.isFetching()).toBe(0));
     expect(imported).toEqual(["xrt"]);
     expect(reportError).not.toHaveBeenCalled();
+  });
+
+  it("is waited for until the menu says so, when its module was just switched on", async () => {
+    let on = false;
+    let answer = (): void => undefined;
+    const menu = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    runtimeBackend()();
+    const entry = {
+      module: "xrt",
+      version: "0.1.0",
+      entry: "/api/v1/frontend-modules/xrt/0.1.0/index.js",
+      integrity: await sha384Sri(BYTES),
+      pages: ["/xrt"],
+    };
+    server.use(
+      http.get("/api/v1/meta/frontend-modules", () =>
+        HttpResponse.json({ modules: on ? [entry] : [] }),
+      ),
+      http.get("/api/v1/meta/navigation", async () => {
+        if (on) await menu;
+        return HttpResponse.json({ navigation: [], enabled_modules: on ? ["xrt"] : [] });
+      }),
+    );
+    const client = open("/xrt");
+    expect(await screen.findByText("Page not found.")).toBeVisible();
+
+    on = true;
+    await act(async () => {
+      void client.invalidateQueries({ queryKey: frontendModulesKeys.all });
+      void client.invalidateQueries({ queryKey: navigationKeys.all });
+    });
+    // The code is in, but the menu has not said yet that the module is on.
+    await waitFor(() => expect(imported).toEqual(["xrt"]));
+    await waitFor(() => expect(client.isFetching({ queryKey: frontendModulesKeys.all })).toBe(0));
+    expect(screen.getByText("Loading page…")).toBeVisible();
+    expect(screen.queryByText("Page not found.")).not.toBeInTheDocument();
+    answer();
+    expect(await screen.findByRole("heading", { name: "XRT board" })).toBeVisible();
   });
 });

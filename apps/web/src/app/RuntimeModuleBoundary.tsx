@@ -26,8 +26,11 @@ export function RuntimeModuleBoundary({
       name={`runtime-module:${module}`}
       resetKeys={[module]}
       onError={(error) => {
-        // Recorded first: unregistering takes the module's pages away at once.
-        crashedModules.set(module, frontendRegistry.getRoutePaths(module));
+        // Recorded first: unregistering takes the module's pages away at once. Once only: when
+        // two parts crash together, the second finds no pages left to record.
+        if (!crashedModules.has(module)) {
+          crashedModules.set(module, frontendRegistry.getRoutePaths(module));
+        }
         frontendRegistry.unregisterModule(module);
         reportError(error, { boundary: `runtime-module:${module}` });
         toast.error(`Module ${module} failed and was disabled. Reload to try again.`);
