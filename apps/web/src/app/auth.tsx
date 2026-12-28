@@ -1,4 +1,4 @@
-import { useSessionStore, useI18n } from "@justerp/engine";
+import { hasUnsavedChanges, useSessionStore, useI18n } from "@justerp/engine";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   createContext,
@@ -12,10 +12,10 @@ import {
 } from "react";
 import { Navigate, useLocation } from "react-router-dom";
 import { getAuthClient } from "./authClient.js";
+import { NoTenant, SuspensionCover, TenantSuspended } from "./NoWorkplace.js";
 import { setSignOutPending } from "./pendingSignOut.js";
 import {
   endSession,
-  NoTenantError,
   refreshAccessToken,
   startSession,
   useSessionProblem,
@@ -99,7 +99,6 @@ export function AuthProvider({ children }: AuthProviderProps): JSX.Element {
   const signIn = useCallback(async (mail: string, password: string): Promise<void> => {
     await startSession(() => getAuthClient().signIn(mail, password));
     setLoaded(true);
-    if (!useSessionStore.getState().tenantId) throw new NoTenantError();
   }, []);
 
   const signOut = useCallback((): Promise<void> => {
@@ -143,8 +142,18 @@ export function RequireAuth({ children }: RequireAuthProps): JSX.Element {
     return <p role="status">{t("auth.require.loading")}</p>;
   }
   if (status === "signed-out") {
+    if (problem === "suspended") return <TenantSuspended />;
+    if (problem === "no_tenant") return <NoTenant />;
     if (problem === "unavailable") return <SessionUnavailable />;
     return <Navigate to="/login" replace state={{ from: location.pathname }} />;
   }
-  return children;
+  // The page stays as it is, with whatever was typed into its dialogs and boxes.
+  // A form with unsaved changes stays in sight too, under a notice.
+  const covered = problem === "suspended" && !hasUnsavedChanges();
+  return (
+    <>
+      {children}
+      {covered && <SuspensionCover />}
+    </>
+  );
 }

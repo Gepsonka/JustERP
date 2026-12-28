@@ -28,6 +28,7 @@ from erp_core.metadata.indexes import (
     ensure_list_index,
     release_unwanted_list_indexes,
 )
+from erp_core.testing.database_proxy import database_proxy
 from erp_core.testing.locks import RowQueue
 from erp_core.testing.schema import create_entity_table
 
@@ -422,6 +423,26 @@ async def test_after_a_killed_run_the_next_one_waits_for_its_claim_and_then_repa
         await _set(conn, "build_claimed_until = now()")
         assert set(await build_waiting_indexes(worker, at_once=True)) == BOTH
     assert await _state(conn) == dict.fromkeys(BOTH, True)
+
+
+@pytest.mark.db
+async def test_a_build_whose_connection_dies_without_a_word_ends_with_its_claim(
+    conn: asyncpg.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(index_builds, "_SETTLE_SECONDS", 1.0)
+    async with database_proxy(DSN) as proxy, _open_save():
+        worker = await asyncpg.connect(proxy.dsn, server_settings=LIMITS)
+        try:
+            async with _started(build_waiting_indexes(worker, at_once=True, seconds=2)) as build:
+                await _until_a_build_waits(conn)
+                proxy.fall_silent()
+                done, _ = await asyncio.wait([build], timeout=30)
+                worker.terminate()  # also when it did not end by itself
+                assert done
+                with pytest.raises((asyncpg.PostgresConnectionError, asyncpg.InterfaceError)):
+                    await build
+        finally:
+            worker.terminate()
 
 
 @pytest.mark.db

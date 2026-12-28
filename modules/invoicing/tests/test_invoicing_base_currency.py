@@ -58,12 +58,12 @@ type AddCompany = Callable[..., Awaitable[None]]
 ENGLISH = (
     "The base currency cannot be changed from HUF: the ledger already has entries, and their"
     " amounts are stated in HUF. To keep the books in another currency, set up a new"
-    " tenant and enter the closing balances there."
+    " company account and enter the closing balances there."
 )
 HUNGARIAN = (
     "Az alappénznem nem módosítható erről: HUF. A főkönyvben már vannak tételek, és az"
     " összegeik ebben a pénznemben vannak megadva. Ha a könyvelést más pénznemben kell vezetni,"
-    " hozzon létre új bérlőt, és ott rögzítse a záróegyenlegeket."
+    " hozzon létre új céges fiókot, és ott rögzítse a záróegyenlegeket."
 )
 TABLE = Table(
     "invoicing.invoice_settings",

@@ -8,6 +8,7 @@ database's default URL.
 
 from __future__ import annotations
 
+import asyncio
 import json
 from typing import Any
 from uuid import UUID, uuid4
@@ -311,6 +312,50 @@ async def test_use_sidecar_overrides_the_directory_for_the_block_only() -> None:
     before = get_identity_directory()
     async with use_sidecar("http://other:8002", SECRET):
         assert isinstance(get_identity_directory(), SidecarIdentityDirectory)
+    assert get_identity_directory() is before
+
+
+async def test_an_exception_inside_the_block_ends_it_too(monkeypatch: pytest.MonkeyPatch) -> None:
+    before = get_identity_directory()
+    closed: list[SidecarClient] = []
+    close = SidecarClient.aclose
+
+    async def closing(self: SidecarClient) -> None:
+        closed.append(self)
+        await close(self)
+
+    monkeypatch.setattr(SidecarClient, "aclose", closing)
+    with pytest.raises(LookupError):
+        async with use_sidecar("http://other:8002", SECRET):
+            raise LookupError
+    assert get_identity_directory() is before
+    assert len(closed) == 1
+
+
+async def test_overlapping_blocks_each_ask_their_own_sidecar() -> None:
+    """The first to end must not take the second one's, nor leave its own behind (#397)."""
+    before = get_identity_directory()
+    first_is_in, second_is_in, first_is_out = (asyncio.Event() for _ in range(3))
+
+    async def first() -> None:
+        async with use_sidecar("http://first:8002", SECRET):
+            mine = get_identity_directory()
+            first_is_in.set()
+            await second_is_in.wait()
+            assert get_identity_directory() is mine
+        assert get_identity_directory() is before
+        first_is_out.set()
+
+    async def second() -> None:
+        await first_is_in.wait()
+        assert get_identity_directory() is before
+        async with use_sidecar("http://second:8002", SECRET):
+            mine = get_identity_directory()
+            second_is_in.set()
+            await first_is_out.wait()
+            assert get_identity_directory() is mine
+
+    await asyncio.gather(first(), second())
     assert get_identity_directory() is before
 
 

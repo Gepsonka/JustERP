@@ -6,7 +6,9 @@ writes one ``notifications.notification`` row per recipient inside the caller's
 transaction — so a rollback removes the notifications too. Email
 delivery never happens inline: each email-channel recipient gets one
 ``notifications.notification_email`` row plus a ``notifications.send_email`` job
-enqueued in the same transaction, and the worker sends it afterwards.
+enqueued in the same transaction, and the worker sends it afterwards. The
+address is looked up then as well: writing a notification never asks the
+sign-in service, so it works while that is away (issue #397).
 
 Tenant isolation: recipients must hold a role in the caller's tenant.
 Another tenant's user id is refused with a ``ValidationError`` naming
@@ -458,43 +460,17 @@ async def notify(
             for item in created
             if not await email_opted_out(connection, tenant_id=tenant_id, user_id=item["user_id"])
         ]
-        # Every address in one lookup, not one sidecar call per recipient.
-        addresses = await member_emails(
-            connection, tenant_id, [UUID(str(item["user_id"])) for item in mailed]
-        )
         for item in mailed:
-            recipient = item["user_id"]
-            address = addresses.get(UUID(str(recipient)))
-            if not address or "\r" in address or "\n" in address:
-                email_row = await insert(
-                    connection,
-                    NOTIFICATION_EMAIL,
-                    {
-                        "notification_id": item["id"],
-                        "to_user_id": recipient,
-                        "to_email": address or "",
-                        "subject": subject,
-                        "body_text": body_text,
-                        "body_html": body_html,
-                        "status": "dead",
-                        "attempts": 0,
-                        "last_error": "no email address for this user",
-                        "created_at": NOW,
-                        "updated_at": NOW,
-                    },
-                    tenant_id=tenant_id,
-                )
-                emails.append(
-                    {"id": email_row["id"], "user_id": email_row["to_user_id"], "status": "dead"}
-                )
-                continue
             email_row = await insert(
                 connection,
                 NOTIFICATION_EMAIL,
                 {
                     "notification_id": item["id"],
-                    "to_user_id": recipient,
-                    "to_email": address,
+                    "to_user_id": item["user_id"],
+                    # The worker asks for the address when it sends. The sign-in
+                    # service may be away now, and that is no reason to undo
+                    # what the caller is saving.
+                    "to_email": "",
                     "subject": subject,
                     "body_text": body_text,
                     "body_html": body_html,

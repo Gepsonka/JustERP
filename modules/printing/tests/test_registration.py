@@ -32,6 +32,7 @@ def test_prints_are_jobs_of_the_long_queue() -> None:
     assert discover_event_handlers(jobs) == []
     found = {spec.name: spec for spec, _fn in discover_jobs(jobs)}
     assert set(found) == {
+        "printing.delete_leftovers",
         "printing.end_overdue_prints",
         "printing.render_batch",
         "printing.render_pdf",

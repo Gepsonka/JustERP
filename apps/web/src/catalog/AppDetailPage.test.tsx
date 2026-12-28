@@ -231,7 +231,7 @@ describe("AppDetailPage", () => {
     expect(await screen.findByRole("heading", { name: "CRM" })).toBeVisible();
     const notes = screen.getAllByRole("note");
     expect(notes).toHaveLength(2);
-    expect(notes[0]).toHaveTextContent("Only tenant admins can enable or disable");
+    expect(notes[0]).toHaveTextContent("Only administrators can enable or disable");
     expect(notes[1]).toHaveTextContent("platform operations");
     expect(screen.queryByRole("button", { name: "Enable" })).not.toBeInTheDocument();
   });
@@ -303,7 +303,7 @@ describe("AppDetailPage", () => {
     await user.click(await screen.findByRole("button", { name: "Disable" }));
     const dialog = await screen.findByRole("dialog", { name: "Disable Inventory?" });
     expect(await within(dialog).findByRole("alert")).toHaveTextContent(
-      "Only tenant admins can change module state.",
+      "Only administrators can change module state.",
     );
     expect(within(dialog).getByRole("button", { name: "Disable" })).toBeDisabled();
   });

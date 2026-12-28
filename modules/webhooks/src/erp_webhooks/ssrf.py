@@ -6,7 +6,7 @@ every update), and again at delivery time against the *resolved* IPs
 and loopback, link-local (including the cloud metadata addresses),
 private, reserved and multicast ranges are refused. Delivery connects to
 the validated IP while keeping the original ``Host`` header and TLS SNI,
-never follows redirects, and applies a per-attempt timeout.
+never follows redirects, and has one deadline for the whole attempt.
 
 A setting lists private targets allowed for development
 (``JUSTERP_WEBHOOK_ALLOW_HOSTS``): entries are exact hostnames or
@@ -16,12 +16,18 @@ needs ``http(s)`` with no credentials.
 
 from __future__ import annotations
 
+import asyncio
+import functools
 import http.client
+import io
 import ipaddress
 import socket
 import ssl
+import time
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from typing import Final
+from typing import Any, Final
 from urllib.parse import urlsplit
 
 __all__ = [
@@ -29,11 +35,11 @@ __all__ = [
     "MAX_EVENT_TYPES",
     "MAX_RESPONSE_LOG_BYTES",
     "MAX_URL_LENGTH",
-    "RESPONSE_READ_LIMIT",
     "CheckedTarget",
     "SSRFError",
     "check_ip_allowed",
     "deliver_checked",
+    "in_webhook_thread",
     "normalize_allowed_hosts",
     "resolve_and_check",
     "validate_target_url",
@@ -43,12 +49,19 @@ __all__ = [
 MAX_URL_LENGTH: Final[int] = 2048
 #: Upper bound on subscribed event types per subscription.
 MAX_EVENT_TYPES: Final[int] = 50
-#: Per-attempt connect+read timeout for one delivery POST.
+#: Everything one delivery may take: name lookup, connection, request, answer.
 DEFAULT_TIMEOUT_SECONDS: Final[float] = 10.0
-#: Upper bound on response bytes read off the wire (memory guard).
-RESPONSE_READ_LIMIT: Final[int] = 1024 * 1024
-#: Bytes of response body kept in the delivery log (``service`` truncates).
+#: How long the job waits for its thread. That ends in time by itself, unless
+#: it still looks up the name.
+_THREAD_SECONDS: Final[float] = DEFAULT_TIMEOUT_SECONDS + 2.0
+#: Bytes of response body kept in the delivery log; no more than that is read.
 MAX_RESPONSE_LOG_BYTES: Final[int] = 4000
+
+#: Webhooks have threads of their own: a receiver, which a customer chooses,
+#: must not take those of mail, prints and storage. Three deliveries run at
+#: once. The others are spare, because a name lookup can outlast its delivery:
+#: nobody can end it, and with a silent name server it takes half a minute.
+_THREADS: Final = ThreadPoolExecutor(max_workers=8, thread_name_prefix="webhook")
 
 
 class SSRFError(ValueError):
@@ -205,6 +218,20 @@ def resolve_and_check(
     return ips
 
 
+async def in_webhook_thread[T](send: Callable[..., T], *args: Any, **kwargs: Any) -> T:
+    """Run ``send``, which blocks, in a thread of the webhooks' own."""
+    sending = asyncio.get_running_loop().run_in_executor(
+        _THREADS, functools.partial(send, *args, **kwargs)
+    )
+    async with asyncio.timeout(_THREAD_SECONDS) as limit:
+        try:
+            return await sending
+        except asyncio.CancelledError:
+            if limit.expired():
+                raise TimeoutError("the receiver's name was not found in time") from None
+            raise
+
+
 def deliver_checked(
     target: CheckedTarget,
     body: bytes,
@@ -218,26 +245,30 @@ def deliver_checked(
     Resolves the host, validates every answer, then opens the socket to
     the first validated IP while sending the original ``Host`` header
     (and TLS SNI for ``https``). Never follows redirects; returns the
-    ``(status, up-to-RESPONSE_READ_LIMIT-bytes)`` pair for the log.
+    status and the start of the answer for the log.
+
+    ``timeout_seconds`` is for all of it together, however slowly the receiver
+    sends its bytes: then the thread is free again.
     """
     allowed = allowed_hosts if allowed_hosts is not None else frozenset()
+    deadline = _Deadline(timeout_seconds)
     ips = resolve_and_check(target.host, target.port, allowed)
     request_headers = dict(headers)
     request_headers.setdefault("Host", target.host_header)
     request_headers.setdefault("Content-Type", "application/json")
     request_headers.setdefault("Content-Length", str(len(body)))
     request_headers.setdefault("Connection", "close")
-    connection: http.client.HTTPConnection = _PinnedHTTPSConnection(
-        target, ips[0], timeout=timeout_seconds
-    )
+    connection = _PinnedConnection(target, ips[0], deadline)
     try:
         connection.request("POST", target.path, body=body, headers=request_headers)
-        response = connection.getresponse()
-        status = response.status
-        payload = response.read(RESPONSE_READ_LIMIT + 1)
+        with connection.getresponse() as response:
+            return response.status, response.read(MAX_RESPONSE_LOG_BYTES)
+    except TimeoutError as exc:
+        raise TimeoutError(
+            f"the receiver did not finish its answer within {timeout_seconds:g}s"
+        ) from exc
     finally:
         connection.close()
-    return status, payload
 
 
 def _host_allowed(host: str, allowed: frozenset[str]) -> bool:
@@ -299,7 +330,64 @@ def _is_documentation_or_special(
     return address in ipaddress.ip_network("2001:db8::/32")
 
 
-class _PinnedHTTPSConnection(http.client.HTTPConnection):
+class _Deadline:
+    """The time by which a request has to be over."""
+
+    def __init__(self, seconds: float) -> None:
+        self._ends_at = time.monotonic() + seconds
+
+    def left(self) -> float:
+        """The seconds that are left; :exc:`TimeoutError` when there are none."""
+        left = self._ends_at - time.monotonic()
+        if left <= 0:
+            raise TimeoutError
+        return left
+
+
+class _TimedSocket:
+    """What ``http.client`` uses of a socket, with one deadline for all of it.
+
+    The timeout of a socket alone starts again with each byte that comes.
+    """
+
+    def __init__(self, sock: socket.socket, deadline: _Deadline) -> None:
+        self._sock = sock
+        self._deadline = deadline
+
+    def sendall(self, data: bytes) -> None:
+        rest = memoryview(data)
+        while rest:
+            self._sock.settimeout(self._deadline.left())
+            rest = rest[self._sock.send(rest) :]
+
+    def makefile(self, _mode: str) -> io.BufferedReader:
+        return io.BufferedReader(_TimedReader(self._sock, self._deadline))
+
+    def close(self) -> None:
+        self._sock.close()
+
+
+class _TimedReader(io.RawIOBase):
+    """The receiving side of a :class:`_TimedSocket`."""
+
+    def __init__(self, sock: socket.socket, deadline: _Deadline) -> None:
+        self._sock = sock
+        self._raw = sock.makefile("rb", buffering=0)  # keeps the socket open until it is closed
+        self._deadline = deadline
+
+    def readable(self) -> bool:
+        return True
+
+    def readinto(self, buffer: Any) -> int | None:
+        self._sock.settimeout(self._deadline.left())
+        return self._raw.readinto(buffer)
+
+    def close(self) -> None:
+        self._raw.close()
+        super().close()
+
+
+class _PinnedConnection(http.client.HTTPConnection):
     """An ``HTTP(S)`` connection pinned to a validated IP.
 
     Behaves like :class:`http.client.HTTPSConnection` for ``https``
@@ -309,22 +397,20 @@ class _PinnedHTTPSConnection(http.client.HTTPConnection):
     :func:`resolve_and_check` validated, never to a fresh DNS lookup.
     """
 
-    def __init__(
-        self,
-        target: CheckedTarget,
-        pinned_ip: str,
-        *,
-        timeout: float = DEFAULT_TIMEOUT_SECONDS,
-    ) -> None:
-        super().__init__(pinned_ip, target.port, timeout=timeout)
+    def __init__(self, target: CheckedTarget, pinned_ip: str, deadline: _Deadline) -> None:
+        super().__init__(pinned_ip, target.port)
         self._target = target
-        if target.scheme == "https":
-            self._tls_context: ssl.SSLContext | None = ssl.create_default_context()
-        else:
-            self._tls_context = None
+        self._deadline = deadline
 
     def connect(self) -> None:
-        sock = socket.create_connection((self.host, self.port), self.timeout)
-        if self._tls_context is not None:
-            sock = self._tls_context.wrap_socket(sock, server_hostname=self._target.host)
-        self.sock = sock
+        sock = socket.create_connection((self.host, self.port), self._deadline.left())
+        if self._target.scheme == "https":
+            sock.settimeout(self._deadline.left())  # for the whole handshake
+            try:
+                sock = ssl.create_default_context().wrap_socket(
+                    sock, server_hostname=self._target.host
+                )
+            except BaseException:
+                sock.close()
+                raise
+        self.sock = _TimedSocket(sock, self._deadline)
