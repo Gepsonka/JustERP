@@ -209,17 +209,22 @@ const expectUnsaved = (is: boolean) =>
 const both = [true, false];
 const word = (yes: boolean, what: string) => (yes ? what : `not ${what}`);
 
-/** Somebody opens the stored record, and changes a field and a row of it. */
-async function openAndChange(cause: Cause): Promise<Row> {
+function openRecord(cause: Cause, content: Content): Row {
   backend.writesByShare = cause === "share";
-  const { lines, total: _total, ...fields } = BEFORE;
-  const stored = { ...fields, discount: "1.00" };
+  const { lines, total: _total, ...fields } = content;
   const row = backend.add({
     id: "rec-1",
-    ...stored,
+    ...fields,
+    phone: fields.phone === "" ? null : fields.phone,
+    discount: "1.00",
     lines: lines.map(([item, qty]) => ({ item, qty: Number(qty) })),
   });
   open("rec-1");
+  return row;
+}
+/** Somebody opens the stored record, and changes a field and a row of it. */
+async function openAndChange(cause: Cause): Promise<Row> {
+  const row = openRecord(cause, BEFORE);
   await type(/^Phone/, "1");
   await type(/^Quantity row 1$/, "5");
   return row;
@@ -462,10 +467,27 @@ describe("a save without an answer, of a new record", () => {
 /**
  * The first save is stored, and an anonymization has emptied its answer (#550):
  * the server says that it was saved, and no longer what. The erased value may
- * still stand in the form, so nothing goes on top of that save.
+ * still stand in the form, so nothing goes on top of that save until the person
+ * has loaded the record anew (#584).
  */
 describe("a save whose answer is no longer kept", () => {
   const erased = (content: Content): Content => ({ ...content, phone: "" });
+  const CREATED = /had already created the record/;
+
+  /** Every button that would save is pressed once more: nothing is sent, or stored. */
+  async function pressAgain(expectSame: () => Promise<unknown>): Promise<void> {
+    const { writes } = backend;
+    const stored = backend.rows.map(contentOf);
+    for (const name of ["Save", "Try again", "Save"]) {
+      const button = screen.queryByRole("button", { name });
+      if (button === null || button.matches(":disabled")) continue;
+      await user.click(button);
+      await expectSame();
+    }
+    expect(backend.rows.map(contentOf)).toEqual(stored);
+    expect(backend.writes).toBe(writes);
+  }
+  const expectConflict = async () => expect(await screen.findByText(CONFLICT)).toBeInTheDocument();
 
   const cases = CAUSES.flatMap((cause) =>
     SOME.flatMap((typed) =>
@@ -493,13 +515,9 @@ describe("a save whose answer is no longer kept", () => {
     const stored = erased(FIRST);
     if (end === "conflict") {
       const typedContent = { ...FIRST, ...to(FIRST), total: BEFORE.total };
-      expect(await screen.findByText(CONFLICT)).toBeInTheDocument();
+      await expectConflict();
       await expectForm(typedContent);
-      const writes = backend.writes;
-      await press("Save");
-      await waitFor(() => expect(backend.writes).toBe(writes + 1));
-      if (cause !== "none") expect(await screen.findByText(REFUSED)).toBeInTheDocument();
-      expect(await screen.findByText(CONFLICT)).toBeInTheDocument();
+      await pressAgain(expectConflict);
       await expectForm(typedContent);
       expect(useUiStore.getState().toasts).toEqual([]);
       expect(contentOf(row)).toEqual(stored);
@@ -509,12 +527,159 @@ describe("a save whose answer is no longer kept", () => {
       // What was sent and is erased goes from the form; what was typed since stays.
       await expectForm({ ...stored, ...to(FIRST) });
       await expectUnsaved(end !== "saved");
-      if (end === "later") await press("Discard");
+      if (end === "later") {
+        expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+        await press("Discard");
+      }
     }
     await expectForm(stored);
     expect(backend.rows.map(contentOf)).toEqual([stored]);
     expect(row.version).toBe(4);
   });
+
+  // The erased record looks as it did before the first save: no comparison and
+  // no version tells that what is in the form was erased.
+  const BLANK = erased(BEFORE);
+  const FILLED = { ...BLANK, phone: "1" };
+  const loads = ["never", "before", "after", "before and after"] as const;
+  const blankCases = SOME.flatMap((typed) =>
+    loads.flatMap((loaded) =>
+      (["Save", "Try again"] as const).flatMap((button) =>
+        (["Reload", "Discard"] as const).map((way) => {
+          const end = typed === "nothing" ? "saved" : "conflict";
+          const name = `${typed} typed, loaded again ${loaded}, ${button}: ${end}, ${way}`;
+          return { name, typed, loaded, button, way, end };
+        }),
+      ),
+    ),
+  );
+  it.each(blankCases)("an empty field, $name", async ({ typed, loaded, button, way, end }) => {
+    const row = openRecord("none", BLANK);
+    await type(/^Phone/, "1");
+    await save("lost");
+    const { type: typeMore, to } = TYPINGS[typed] ?? NOTHING;
+    await typeMore();
+    backend.anonymize();
+    if (loaded.startsWith("before")) await loadAgain();
+    await press(button);
+    if (end === "saved") await expectMessage(end);
+    else await expectConflict();
+    if (loaded.endsWith("after")) await loadAgain();
+    if (end === "conflict") {
+      const typedContent = { ...FILLED, ...to(FILLED) };
+      await expectConflict();
+      await expectForm(typedContent);
+      await pressAgain(expectConflict);
+      await expectForm(typedContent);
+      await press(way);
+      if (way === "Discard") await loadAgain();
+    }
+    await expectForm(BLANK);
+    expect(contentOf(row)).toEqual(BLANK);
+    expect(row.version).toBe(4);
+
+    // The record is loaded anew: what is typed now is new, and is saved.
+    useUiStore.getState().clearToasts();
+    await type(/^Discount/, "7");
+    await press("Save");
+    await expectMessage("saved");
+    expect(contentOf(row)).toEqual({ ...BLANK, discount: 7 });
+  });
+
+  it("an empty field, loaded with the first save and again after it was erased", async () => {
+    const row = openRecord("none", BLANK);
+    await type(/^Phone/, "1");
+    await save("lost");
+    await PHONE.type();
+    await loadAgain();
+    backend.anonymize();
+    await press("Try again");
+    await expectConflict();
+    // It looks as at the start again, which does not take the message away.
+    await loadAgain();
+    await expectConflict();
+    await pressAgain(expectConflict);
+    expect(contentOf(row)).toEqual(BLANK);
+  });
+
+  it.each(both)("an empty field, two saves, loaded again in between: %s", async (loaded) => {
+    const row = openRecord("none", BLANK);
+    await type(/^Phone/, "1");
+    await save("lost");
+    await type(/^Discount/, "2.5");
+    backend.fates = ["unsent"];
+    await press("Save");
+    await screen.findByText(UNANSWERED);
+    backend.anonymize();
+    if (loaded) await loadAgain();
+    await press("Try again");
+    await expectConflict();
+    await loadAgain();
+    await pressAgain(expectConflict);
+    expect(contentOf(row)).toEqual(BLANK);
+    await press("Reload");
+    await expectForm(BLANK);
+  });
+
+  // Only one of the fields that were sent is closed by then: the others can be saved.
+  it.each(SOME.filter((typed) => typed !== "a number"))(
+    "one field closed, a stored record, %s typed",
+    async (typed) => {
+      const row = await openAndChange("none");
+      await save("lost");
+      const { type: typeMore, to } = TYPINGS[typed] ?? NOTHING;
+      await typeMore();
+      backend.anonymize();
+      await closeDiscount();
+      await press("Try again");
+      const stored = erased(FIRST);
+      if (typed === "nothing") await expectMessage("saved");
+      else {
+        await expectMessage("later");
+        await expectForm({ ...stored, ...to(FIRST) });
+        await pressAgain(expectConflict);
+        await expectForm({ ...stored, ...to(FIRST) });
+        await press("Reload");
+      }
+      await expectForm(stored);
+      expect(contentOf(row)).toEqual(stored);
+      expect(row.version).toBe(4);
+    },
+  );
+
+  it.each(SOME.filter((typed) => typed !== "a number"))(
+    "one field closed, a new record, %s typed",
+    async (typed) => {
+      open(null);
+      await type(/^Customer name/, "Acme");
+      await type(/^Phone/, "1");
+      await type(/^Discount/, "3");
+      await addRow("Bolt", "5");
+      await save("lost");
+      const { type: typeMore, to } = TYPINGS[typed] ?? NOTHING;
+      await typeMore();
+      backend.anonymize();
+      await closeDiscount();
+      await press("Try again");
+      const sent = { ...NEW, discount: 3 };
+      if (typed === "nothing") await expectMessage("saved");
+      else {
+        await expectMessage("later");
+        await pressAgain(async () => expect(await screen.findByText(CREATED)).toBeInTheDocument());
+        await expectForm({ ...sent, ...to(sent), total: null });
+        await press("Open the record");
+      }
+      await waitFor(() => expect(screen.getByTestId("place")).toHaveTextContent("/rec-1"));
+      expect(backend.rows.map(contentOf)).toEqual([erased(sent)]);
+    },
+  );
+
+  async function closeDiscount(): Promise<void> {
+    backend.readOnlyFields = ["discount"];
+    await act(() => queryClient.invalidateQueries({ queryKey: metaKeys.all }));
+    await loadAgain();
+    await waitFor(async () => expect(await field(/^Discount/)).toHaveAttribute("readonly"));
+  }
 
   it.each(CAUSES)("two of them, %s lost: nobody can tell which one it was", async (cause) => {
     const row = await openAndChange(cause);
@@ -528,7 +693,8 @@ describe("a save whose answer is no longer kept", () => {
     backend.anonymize();
     await takeAway(cause, false);
     await press("Try again");
-    expect(await screen.findByText(CONFLICT)).toBeInTheDocument();
+    await expectConflict();
+    await pressAgain(expectConflict);
     await expectForm({ ...FIRST, ...ROW.to(FIRST), total: BEFORE.total });
     expect(contentOf(row)).toEqual(erased(FIRST));
     await press("Reload");
@@ -565,7 +731,7 @@ describe("a save whose answer is no longer kept", () => {
     await press("Try again");
     if (end === "saved") await expectMessage(end);
     else {
-      const message = end === "later" ? LATER : /had already created the record/;
+      const message = end === "later" ? LATER : CREATED;
       expect(await screen.findByText(message)).toBeInTheDocument();
       await expectForm({ ...NEW, ...to(NEW), total: null });
       if (!heard) {

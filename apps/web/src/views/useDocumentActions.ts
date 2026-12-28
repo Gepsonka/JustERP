@@ -645,9 +645,11 @@ export function useDocumentActions({
       for (const { field, value } of edits) {
         form.setValue(field.name, value, { shouldDirty: true });
       }
+      // Nothing is left that was typed before: this is the record loaded anew.
+      if (edits.length === 0 && updates.wasErased) updates.forget();
       clearLinkLabelCache();
     },
-    [form, meta, reset],
+    [form, meta, reset, updates],
   );
   /** Whether a save would send the field now. */
   function canSend(field: FieldDef): boolean {
@@ -739,7 +741,7 @@ export function useDocumentActions({
       // Of an attempt without an answer this says nothing.
       if (!updates.isOpen) dropRetry();
       // The held-back change was taken back, or was the user's own save.
-      if (heldBack) setConflict(false);
+      if (heldBack && !updates.wasErased) setConflict(false);
       const nextStatus = docStatusOf(doc);
       if (nextStatus !== null) setLifecycleStatus(nextStatus);
       return;
@@ -1021,6 +1023,12 @@ export function useDocumentActions({
     setRetry(null);
     const payload = sendable(values, startedFrom.current);
     const earlierSave = { isStored: false };
+    if (wasErased()) {
+      const found = createdEarlier.current;
+      if (found === null) setConflict(true);
+      else offerRecord(found, t("write.earlier_changed"));
+      return null;
+    }
     try {
       if (!settingsMode && documentId === null) return await saveNew(payload, values);
       if (currentVersion === null) {
@@ -1113,6 +1121,18 @@ export function useDocumentActions({
     } finally {
       setSendingRest(false);
     }
+  }
+
+  /**
+   * The record was anonymized after a save from this form, whose answer never
+   * came (#584). What the form holds may be what was erased, and the record can
+   * look as it did before that save, so that the version does not tell. Nothing
+   * more is sent until the person has loaded the record anew, or gives up.
+   */
+  function wasErased(): boolean {
+    const found = createdEarlier.current;
+    if (found === null) return updates.wasErased;
+    return creation.wasErased || found.updates.wasErased;
   }
 
   /** What a save sends of `values`: nothing of a locked field. */
@@ -1408,6 +1428,7 @@ export function useDocumentActions({
     // What is entered next is another record.
     creation.forget();
     createdEarlier.current = null;
+    if (updates.wasErased) updates.forget();
   }
 
   async function onReload(): Promise<void> {
