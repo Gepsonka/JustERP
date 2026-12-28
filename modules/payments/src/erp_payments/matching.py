@@ -39,6 +39,7 @@ __all__ = [
     "lines_with_payment",
     "match_score",
     "match_statement_line",
+    "payment_from_line",
     "reconciliation_context",
     "reconciliation_summary",
     "refuse_second_payment",
@@ -162,6 +163,21 @@ async def lines_with_payment(
     return int(count)
 
 
+async def payment_from_line(
+    connection: asyncpg.Connection, *, tenant_id: UUID, line_id: UUID
+) -> asyncpg.Record | None:
+    """``name`` and ``docstatus`` of the payment that was created from a line and stands."""
+    return await connection.fetchrow(
+        "SELECT p.name, p.docstatus FROM payments.payment_entry p"
+        " JOIN payments.bank_statement_line line ON line.tenant_id = p.tenant_id"
+        " AND line.fingerprint = p.statement_line_fingerprint"
+        f" WHERE p.tenant_id = $1 AND line.id = $2 AND {_OPEN_PAYMENT}"
+        " ORDER BY p.docstatus DESC, p.name LIMIT 1",
+        tenant_id,
+        line_id,
+    )
+
+
 async def refuse_second_payment(
     connection: asyncpg.Connection, *, tenant_id: UUID, line_id: UUID
 ) -> None:
@@ -171,15 +187,7 @@ async def refuse_second_payment(
     approved payment, and a second click would pay twice; so would amending a
     cancelled payment that was already replaced. The caller holds the line's lock.
     """
-    payment = await connection.fetchrow(
-        "SELECT p.name, p.docstatus FROM payments.payment_entry p"
-        " JOIN payments.bank_statement_line line ON line.tenant_id = p.tenant_id"
-        " AND line.fingerprint = p.statement_line_fingerprint"
-        f" WHERE p.tenant_id = $1 AND line.id = $2 AND {_OPEN_PAYMENT}"
-        " ORDER BY p.docstatus DESC, p.name LIMIT 1",
-        tenant_id,
-        line_id,
-    )
+    payment = await payment_from_line(connection, tenant_id=tenant_id, line_id=line_id)
     if payment is None:
         return
     name = str(payment["name"])

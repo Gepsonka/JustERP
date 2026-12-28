@@ -61,7 +61,9 @@ Stable prefix `/api/v1/payments` (plus the `/api/v1/m/payments` mount).
   deletes its lines too; it was refused while it had any. A file with commas
   between the cells that may have cut the amounts in two is a `400`. Deleting a
   `payments.BankStatementLine` is a `409` while a payment created from it stands,
-  and so is amending a cancelled payment whose line is gone or paid again.
+  and so is amending a cancelled payment whose line is gone, paid again or matched
+  with another payment. `fingerprint` of `payments.BankStatementLine` is read-only: a
+  write that names it is a `400`.
 
 - Statement files as written (issue #546). Breaking:
   `POST /statements/import` takes `decimal_sign` (`,` or `.`) and `date_order`

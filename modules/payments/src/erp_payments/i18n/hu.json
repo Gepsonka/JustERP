@@ -150,6 +150,8 @@
   "payments.nav.payments.reconciliation": "Bankegyeztetés",
   "payments.error.draft_exists": "A kivonatsorhoz tartozó {payment} fizetés még piszkozat. Hagyassa jóvá vagy törölje.",
   "payments.error.line_gone": "A(z) {payment} fizetés nem módosítható, mert már nincs meg az a kivonatsor, amelyből létrejött. Ha a kivonatot újra importálták, az új sorából hozza létre a fizetést. Különben rögzítsen új fizetést.",
+  "payments.error.line_in_use": "A sor nem törölhető, mert a(z) {payment} fizetés ebből jött létre. Előbb sztornózza a fizetést, vagy ha piszkozat, törölje.",
+  "payments.error.line_paid": "A(z) {payment} fizetés nem módosítható, mert a kivonatsort, amelyből létrejött, már a(z) {other} fizetéssel egyeztették. Ha ez téves, előbb szüntesse meg az egyeztetést.",
   "payments.error.payment_exists": "Ebből a kivonatsorból már létrejött a(z) {payment} fizetés. Egyeztesse a sorral, vagy sztornózza.",
   "payments.error.invoice_other_base": "A(z) {invoice} számlát {booked} alappénznemben könyvelték, a jelenlegi alappénznem viszont {base}, ezért nem egyenlíthető ki. Sztornózza a számlát, és rögzítse újra, hogy {base} alappénznemben legyen könyvelve.",
   "payments.error.rate_other_base": "A(z) {rate} árfolyamot {stated} alappénznem mellett adták meg, a jelenlegi alappénznem viszont {base}. Mentse a bizonylatot, ez törli az árfolyamot, majd adja meg a {currency}–{base} árfolyamot.",

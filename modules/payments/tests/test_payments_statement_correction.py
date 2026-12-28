@@ -23,6 +23,7 @@ from payments_helpers import (
     connect_admin,
     create_bank_account,
     create_payment,
+    enable_modules,
     submit_doc,
 )
 
@@ -549,18 +550,24 @@ async def test_a_line_with_a_payment_is_not_deleted_on_its_own(
     payment = (await _pay(books, line)).json()["payment"]
     await _unmatch(books, line)
 
-    async def delete_line() -> Any:
+    async def delete_line(language: str = "en") -> Any:
         [now] = [item for item in await books.lines() if item["id"] == line["id"]]
         return await api_request(
             books.app,
             "DELETE",
             f"/api/v1/resource/{LINE}/{line['id']}",
             json={"version": now["version"]},
+            headers={"Accept-Language": language},
         )
 
-    refused = await delete_line()
-    assert refused.status_code == 409, refused.text
-    assert payment["name"] in refused.json()["detail"]
+    for language, said in (
+        ("en", "Cancel the payment first, or delete it if it is a draft."),
+        ("hu", "Előbb sztornózza a fizetést, vagy ha piszkozat, törölje."),
+    ):
+        refused = await delete_line(language)
+        assert refused.status_code == 409, refused.text
+        assert payment["name"] in refused.json()["detail"]
+        assert said in refused.json()["detail"]
     assert (await books.delete(statement)).status_code == 409
     assert (await _pay(books, line)).status_code == 409
     assert await _standing(books) == [payment["name"]]
@@ -590,3 +597,149 @@ async def test_deleting_a_line_waits_for_the_payment_being_made_from_it(
     else:
         assert (paid.status_code, deleted.status_code) == (404, 204), paid.text
         assert await _standing(books) == []
+
+
+@pytest.mark.parametrize("person", ["admin", "reconciler"])
+async def test_nobody_changes_what_tells_a_line_from_others(
+    payments_tenants: dict[str, Any], person: str
+) -> None:
+    """With another fingerprint, the line would look unpaid and could be paid again."""
+    books, _, line = await _payable(payments_tenants)
+    payment = (await _pay(books, line)).json()["payment"]
+    await _unmatch(books, line)
+    [line, _] = await books.lines()
+    role = {"admin": "Tenant Admin", "reconciler": "Bank Reconciliation"}[person]
+    app = app_for(payments_tenants["users"][person], (role,))
+    path = f"/api/v1/resource/{LINE}"
+    change = {"version": line["version"], "fingerprint": "changed"}
+
+    patched = await api_request(app, "PATCH", f"{path}/{line['id']}", json=change)
+    assert patched.status_code == 400, patched.text
+    assert [error["field"] for error in patched.json()["errors"]] == ["fingerprint"]
+    bulk = {"mode": "update", "items": [{"id": line["id"], **change}]}
+    assert (await api_request(app, "POST", f"{path}/bulk", json=bulk)).status_code == 400
+    new = {
+        **{key: line[key] for key in ("bank_account", "statement", "line_date", "amount")},
+        "description": "By hand",
+        "fingerprint": "chosen",
+    }
+    assert (await api_request(app, "POST", path, json=new)).status_code == 400
+    # So the form shows it, but offers no input.
+    meta = (await api_request(app, "GET", f"/api/v1/meta/{LINE}")).json()
+    assert [f["read_only"] for f in meta["fields"] if f["name"] == "fingerprint"] == [True]
+
+    assert await books.lines() == [line, (await books.lines())[1]]
+    assert (await _pay(books, line)).status_code == 409
+    assert await _standing(books) == [payment["name"]]
+
+
+async def test_a_file_import_does_not_change_it_either(payments_tenants: dict[str, Any]) -> None:
+    admin = await connect_admin()
+    try:
+        await enable_modules(admin, payments_tenants["tenant_id"], ("import_export",))
+    finally:
+        await admin.close()
+    books, _, line = await _payable(payments_tenants)
+    route = f"/api/v1/import_export/import/{LINE}"
+    file = b"Text,Reference,Mark\nA,R-1,changed\n"
+    uploaded = await api_request(
+        books.app, "POST", route, files={"file": ("lines.csv", file, "text/csv")}
+    )
+    assert uploaded.status_code == 201, uploaded.text
+    offered = {field["name"] for field in uploaded.json()["fields"]}
+    assert "description" in offered
+    assert "fingerprint" not in offered
+    columns = {"Text": "description", "Reference": "reference"}
+    for mapping, status in (({**columns, "Mark": "fingerprint"}, 400), (columns, 200)):
+        ran = await api_request(
+            books.app,
+            "POST",
+            f"{route}/{uploaded.json()['job']['id']}/run",
+            json={"mode": "update", "key_field": "description", "column_mapping": mapping},
+        )
+        assert ran.status_code == status, ran.text
+        assert ("non-writable field(s) fingerprint" in ran.text) == (status == 400)
+    [now, _] = await books.lines()
+    assert (now["reference"], now["fingerprint"]) == ("R-1", line["fingerprint"])
+
+
+async def test_a_line_entered_by_hand_is_the_one_of_the_file(
+    payments_tenants: dict[str, Any],
+) -> None:
+    books = await _books(payments_tenants)
+    statement = await books.imported("Date;Description;Amount\n2026-04-05;B;7,00\n")
+    by_hand = await api_request(
+        books.app,
+        "POST",
+        f"/api/v1/resource/{LINE}",
+        json={
+            "bank_account": books.bank,
+            "statement": statement["id"],
+            "line_date": "2026-04-03",
+            "description": " A ",
+            "amount": "5.0",
+        },
+    )
+    assert by_hand.status_code == 201, by_hand.text
+    assert (await books.send(ONE_WAY)).json()["line_count"] == 0
+
+
+@pytest.mark.parametrize(
+    ("language", "said"),
+    [
+        ("en", "the bank statement line it was made from is matched with {} now"),
+        ("hu", "a kivonatsort, amelyből létrejött, már a(z) {} fizetéssel egyeztették"),
+    ],
+)
+async def test_a_payment_is_not_amended_when_another_one_is_matched_to_its_line(
+    payments_tenants: dict[str, Any], language: str, said: str
+) -> None:
+    """One that somebody entered by hand; it does not know the line it pays."""
+    books, _, line = await _payable(payments_tenants)
+    first = (await _pay(books, line)).json()["payment"]
+    await _unmatch(books, line)
+    cancelled = (await _act(books, first, "cancel")).json()
+    draft = await create_payment(
+        books.app,
+        payment_account=payments_tenants["accounts"]["6700"],
+        bank_account=books.bank,
+        amount="5.00",
+    )
+    other = (await submit_doc(books.app, PAYMENT, draft)).json()
+    match = await api_request(
+        books.app,
+        "POST",
+        f"/api/v1/payments/statement-lines/{line['id']}/match",
+        json={"payment_entry": other["id"]},
+    )
+    assert match.status_code == 200, match.text
+
+    refused = await _act(books, cancelled, "amend", language)
+    assert refused.status_code == 409, refused.text
+    assert first["name"] in refused.json()["detail"]
+    assert said.format(other["name"]) in refused.json()["detail"]
+    assert await _standing(books) == [other["name"]]
+
+    await _unmatch(books, line)
+    assert (await _act(books, cancelled, "amend")).status_code == 200
+
+
+async def test_a_line_that_moved_to_another_bank_account_is_found(
+    payments_tenants: dict[str, Any],
+) -> None:
+    books, _, line = await _payable(payments_tenants)
+    other = await _books(payments_tenants, account="6701")
+    first = (await _pay(books, line)).json()["payment"]
+    await _unmatch(books, line)
+    cancelled = (await _act(books, first, "cancel")).json()
+    [line, _] = await books.lines()
+    moved = await api_request(
+        books.app,
+        "PATCH",
+        f"/api/v1/resource/{LINE}/{line['id']}",
+        json={"version": line["version"], "bank_account": other.bank},
+    )
+    assert moved.status_code == 200, moved.text
+    amended = await _act(books, cancelled, "amend")
+    assert amended.status_code == 200, amended.text
+    assert amended.json()["statement_line"] == line["id"]

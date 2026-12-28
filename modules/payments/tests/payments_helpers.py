@@ -175,6 +175,18 @@ async def seed_chart(admin: asyncpg.Connection, tenant_id: UUID, *, tag: str) ->
     return ids
 
 
+async def enable_modules(
+    admin: asyncpg.Connection, tenant_id: Any, modules: tuple[str, ...]
+) -> None:
+    for module in modules:
+        await admin.execute(
+            "INSERT INTO meta.tenant_module (tenant_id, module, state)"
+            " VALUES ($1, $2, 'enabled') ON CONFLICT DO NOTHING",
+            tenant_id,
+            module,
+        )
+
+
 def app_for(member: dict[str, Any], roles: tuple[str, ...]) -> FastAPI:
     app = create_app()
 

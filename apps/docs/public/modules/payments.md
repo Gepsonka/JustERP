@@ -131,9 +131,10 @@ same goes for deleting a single line.
 
 A payment remembers which row of the file it was created from, also when the
 statement is deleted and imported again. So the row can't be paid a second time, and
-a cancelled payment can be amended as long as nothing else pays its line. If that line
-is no longer there, or was read in another way, the cancelled payment can't be amended.
-Create the payment from the new line instead.
+a cancelled payment can be amended as long as nothing else pays its line: no newer
+payment made from it, and none that is matched with it. If that line is no longer there,
+or was read in another way, the cancelled payment can't be amended. Create the payment
+from the new line instead.
 
 If two files overlap, the lines that they share belong to the statement that was
 imported first. After you delete that one, import the later file again and replace
