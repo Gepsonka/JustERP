@@ -31,13 +31,17 @@ export function useCustomFields(entity: string) {
 /**
  * Refetch compiled metadata, views, and lists after a customization write,
  * so the new field appears at once in the form, columns, and filters (#13).
+ * A field of a row type (`entity` is not the `document` on screen) shows in the
+ * tables of every document that has such rows, so all metadata is asked again.
  */
-export function useInvalidateEntity(entity: string): () => Promise<void> {
+export function useInvalidateEntity(entity: string, document = entity): () => Promise<void> {
   const queryClient = useQueryClient();
   return () =>
     Promise.all([
-      queryClient.invalidateQueries({ queryKey: metaKeys.entity(entity) }),
-      queryClient.invalidateQueries({ queryKey: resourceKeys.entity(entity) }),
+      queryClient.invalidateQueries({
+        queryKey: document === entity ? metaKeys.entity(entity) : metaKeys.all,
+      }),
+      queryClient.invalidateQueries({ queryKey: resourceKeys.entity(document) }),
     ]).then(() => undefined);
 }
 
@@ -103,8 +107,8 @@ function notifyValidationSilent(
 }
 
 /** Create a custom field, then refresh the entity everywhere (#13). */
-export function useCreateCustomField(entity: string) {
-  const invalidate = useInvalidateEntity(entity);
+export function useCreateCustomField(entity: string, document = entity) {
+  const invalidate = useInvalidateEntity(entity, document);
   const pushToast = useUiStore((state) => state.pushToast);
   return useMutation({
     mutationFn: (payload: CustomFieldCreate) => getApi().createCustomField(entity, payload),
@@ -117,8 +121,8 @@ export function useCreateCustomField(entity: string) {
 }
 
 /** Update a custom field's label, options, or flags (#13). */
-export function useUpdateCustomField(entity: string) {
-  const invalidate = useInvalidateEntity(entity);
+export function useUpdateCustomField(entity: string, document = entity) {
+  const invalidate = useInvalidateEntity(entity, document);
   const pushToast = useUiStore((state) => state.pushToast);
   return useMutation({
     mutationFn: ({ name, patch }: { name: string; patch: CustomFieldPatch }) =>
@@ -132,8 +136,8 @@ export function useUpdateCustomField(entity: string) {
 }
 
 /** Deactivate a custom field; stored values stay in the JSONB (#13). */
-export function useDeleteCustomField(entity: string) {
-  const invalidate = useInvalidateEntity(entity);
+export function useDeleteCustomField(entity: string, document = entity) {
+  const invalidate = useInvalidateEntity(entity, document);
   const pushToast = useUiStore((state) => state.pushToast);
   return useMutation({
     mutationFn: (name: string) => getApi().deleteCustomField(entity, name),

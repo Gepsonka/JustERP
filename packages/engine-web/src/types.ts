@@ -252,7 +252,11 @@ export interface CustomField {
   help_text: string | null;
   /** Anonymizing a record removes the field's value. */
   personal_data: boolean;
+  /** What a new record or row holds if it says nothing about the field. */
+  default?: CustomFieldDefault | null;
 }
+
+export type CustomFieldDefault = string | number | boolean;
 
 /** The values stored under a custom field name, whether the field exists or not (#482). */
 export interface CustomFieldValues {
@@ -278,6 +282,7 @@ export interface CustomFieldCreate {
   help_text?: string | null;
   /** Left out, it is on if the field brings back values of one that had it on. */
   personal_data?: boolean;
+  default?: CustomFieldDefault | null;
 }
 
 /** Payload for `PATCH /api/v1/meta/{entity}/custom-fields/{name}` (#13). What it leaves out stays. */
@@ -289,6 +294,8 @@ export interface CustomFieldPatch {
   in_filter?: boolean | null;
   help_text?: string | null;
   personal_data?: boolean;
+  /** `null` removes the default. */
+  default?: CustomFieldDefault | null;
 }
 
 /** One view operation in a `view_patch` (`ARCHITECTURE.md` §8, issue #41). */

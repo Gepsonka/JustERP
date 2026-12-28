@@ -104,6 +104,8 @@ Surface:
   of anonymized records (stored answers, events, deliveries, notifications);
   :func:`keeps_copies` declares a module's table that holds copies, and
   :func:`record_name` and :data:`ANY_RECORD` name the records in a row;
+- **sending a job** (since 1.30.0) — :func:`enqueue_job`, the one way to have the
+  worker call a ``@job`` (:func:`erp_core.queue.enqueue_job`);
 - **SQL building blocks** for module aggregates — :mod:`erp_core.sdk.query`;
 - **HTTP helpers** for module routes — :mod:`erp_core.sdk.http`
   (``field_labels`` since 1.14.0, ``repeat_safe`` for routes that create
@@ -170,7 +172,7 @@ from erp_core.kernel.record_copies import forget_copies, keeps_copies
 from erp_core.kernel.record_locks import documents_of, lock_records
 from erp_core.metadata.custom_fields import live_custom_fields
 from erp_core.modules.features import FeaturesView
-from erp_core.queue import QueueError
+from erp_core.queue import QueueError, enqueue_job
 from erp_core.queue import send as queue_send
 from erp_core.registries import EngineRegistries, build_engine_registries, get_engine_registries
 from erp_core.sdk.backend import (
@@ -239,6 +241,7 @@ __all__ = [
     "delete",
     "delete_where",
     "documents_of",
+    "enqueue_job",
     "ensure_any_grant",
     "ensure_catalog_hooks",
     "ensure_document_right",
@@ -275,7 +278,7 @@ __all__ = [
 ]
 
 #: Version of this surface (semver): bump minor to add, major to break.
-SDK_VERSION = "1.27.0"
+SDK_VERSION = "1.30.0"
 
 
 # ---------------------------------------------------------------------------

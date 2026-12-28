@@ -54,6 +54,7 @@ from erp_api.resource.errors import (
     reraise_db_error,
     validate_write_values,
 )
+from erp_api.resource.gone import drop_gone_link_defaults
 
 
 def _require_parent_entity(bundle: CompiledRequest, entity_key: str, action: str) -> None:
@@ -406,9 +407,12 @@ async def _insert_child_rows(
     column_types = await _column_types(
         engine.tx.connection, bundle.schema, bundle.table, etag=bundle.etag
     )
+    fixed = dict(spec.fixed_defaults)
+    await drop_gone_link_defaults(engine, bundle.entity, [fixed])
     pending: list[dict[str, Any]] = []
     for offset, (_, values) in enumerate(rows):
         columns, custom = spec.split_storage(values)
+        custom = fixed | custom
         # Child rows skip hooks, but range/encoding limits still need
         # field-named 400s instead of the ``DataError`` net (issue #277).
         columns = coerce_column_values(bundle.entity.key, spec, columns, column_types=column_types)

@@ -24,12 +24,12 @@ from erp_core.data import Component, acting_as
 from erp_core.db import CheckedConnection
 from erp_core.events import TryLaterError
 from erp_core.jobs import JobRegistry, JobSpec
+from erp_core.queue import enqueue_job
 from erp_worker import runner
 from erp_worker.places import Places
 from erp_worker.runner import (
     RunnerSettings,
     consume_in_places,
-    enqueue_job,
     run_forever_runner,
 )
 
@@ -97,7 +97,7 @@ class Office:
                 queue=self.queue,
                 handler=handler,
                 tenant_id=tenant_id,
-                payload={"args": [name]},
+                args=[name],
             )
 
     async def until(self, *entries: str) -> None:
@@ -357,7 +357,7 @@ async def test_a_message_that_comes_later_is_not_a_running_one(office: Office) -
         queue=office.queue,
         handler=PRINT,
         tenant_id=A,
-        payload={"args": ["later"]},
+        args=["later"],
         delay_seconds=3600,
     )
     await office.ask(A, PRINT, "now")

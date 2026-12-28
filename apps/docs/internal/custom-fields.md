@@ -44,6 +44,23 @@ behind the dialog, and the limits.
   Only a Tenant Admin can set it (configuration apply), and a Tenant Admin can
   delete any User Permission and change any service account limit, so refusing
   it would protect nothing.
+- A field's `default` is compiled only when it fits the type and the choices
+  (`default_problem` in `erp_core.custom_values`). Saving a field or a
+  `default` override that does not fit is refused; one stored before that check
+  is left out of the metadata. A read-only field's default is set by the write
+  path, since no client may send its value (`WriteSpec.fixed_defaults`).
+- A field of a row type (`is_child`) is a column of every parent's table: the
+  columns are the compiled row type (`_fetch_child_columns`), and the compiler
+  appends the tenant's to the form's table nodes that list columns, before and
+  after the view patches. The custom field routes take row types; the layout and
+  override routes do not. `ROW_COLUMN_NAMES` are refused as field names there.
+  Deleting a row field compiles every document with such a table before the
+  commit, so a layout that names the column refuses it
+  (`documents_with_rows_of`).
+- Amending copies the document: no default is applied, and read-only custom
+  values are copied by hand. A link default whose record is gone is emptied on
+  new documents and rows (`erp_api.resource.gone`).
+- Both jobs of a deleted field are sent with `erp_core.queue.enqueue_job`.
 - A stored value that does not fit the field's type reads as empty, in every
   query (`custom_value`) and every record (`fitting_values`, both in
   `erp_core.custom_values`), and stays stored. A new value that would not fit
@@ -132,8 +149,8 @@ change.
 - Supported types for this ticket: `data`, `text`, `int`, `decimal`,
   `check`, `date`, `select`. `select` needs a non-empty options list of
   unique strings (max 50).
-- Child entities (`is_child`) and entities that disallow customization
-  reject the write with 400.
+- Entities that disallow customization reject the write with 400. Child
+  entities (`is_child`) take custom fields and nothing else.
 - The resource API validates `custom` values against the compiled
   definitions on create and update (type coercion, required, select
   membership); unknown keys are rejected with a field error in the same

@@ -98,7 +98,7 @@ async def _jobs(seed: dict[str, Any], handler: str) -> list[dict[str, Any]]:
         )
     finally:
         await admin.close()
-    return [json.loads(row["message"])["payload"] for row in rows]
+    return [json.loads(row["message"])["payload"]["kwargs"] for row in rows]
 
 
 async def test_the_same_type_brings_the_values_back(app: FastAPI) -> None:
