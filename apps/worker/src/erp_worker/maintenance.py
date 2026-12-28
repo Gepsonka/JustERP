@@ -174,6 +174,7 @@ async def _drop_expired(connection: Any, retention_months: int) -> list[str]:
     queue="default",
     timeout=600.0,
     retries=1,
+    while_suspended=True,
 )
 async def audit_maintenance(ctx: HandlerContext) -> dict[str, Any]:
     """Ensure near-term partitions, then drop expired ones when configured."""

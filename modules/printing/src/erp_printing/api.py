@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import json
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from datetime import datetime
 from typing import Annotated, Any
 from uuid import UUID
@@ -33,6 +33,7 @@ from uuid import UUID
 import asyncpg
 from erp_core import errors
 from erp_core.child_process import ChildBusyError, ChildError
+from erp_core.db import EngineTransaction, engine_transaction_for
 from erp_core.deps import CurrentContext, RequestContext, TransactionContext
 from erp_core.metadata.compiler import get_compiled_entity
 from erp_core.permissions import PermissionStore, require_module_allowed, require_permission
@@ -444,7 +445,7 @@ async def _formats_in_use(
 
 
 async def _change_format(
-    tx: TransactionContext, ctx: CurrentContext, format_id: UUID, values: Mapping[str, Any]
+    tx: EngineTransaction, ctx: RequestContext, format_id: UUID, values: Mapping[str, Any]
 ) -> Any:
     """Store changed values of a format; the write hooks keep the version."""
     try:
@@ -866,15 +867,46 @@ async def list_formats(
 )
 async def create_format(
     ctx: WriteFormat, tx: TransactionContext, body: PrintFormatCreate
-) -> PrintFormatOut:
+) -> LateResponse:
     """Create a tenant format (Tenant Admin; validates geometry and compiles)."""
-    await check_format(body.model_dump(), tenant_id=UUID(ctx.tenant_id))
     try:
         await get_compiled_entity(tx, tenant_id=UUID(ctx.tenant_id), entity_key=body.entity)
     except errors.NotFound as exc:
         raise errors.ValidationError(f"unknown entity {body.entity!r}") from exc
+    return _save_checked(
+        ctx, body.model_dump(), lambda saving: _insert_format(saving, ctx, body), status_code=201
+    )
+
+
+def _save_checked(
+    ctx: RequestContext,
+    values: Mapping[str, Any],
+    save: Callable[[EngineTransaction], Awaitable[Any]],
+    *,
+    status_code: int = 200,
+) -> LateResponse:
+    """Check ``values`` of a format without a connection, then save in a transaction.
+
+    The check runs in a child process. Holding a connection meanwhile, a few
+    saves at once would keep all other tenants waiting (issue #522).
+    """
+
+    async def saved() -> PrintFormatOut:
+        await check_format(values, tenant_id=UUID(ctx.tenant_id))
+        async with engine_transaction_for(
+            user_id=ctx.user_id, tenant_id=ctx.tenant_id, principal_type=ctx.principal_type
+        ) as tx:
+            row = await save(tx)
+        return _row_to_out(row)
+
+    return LateResponse(saved, status_code=status_code)
+
+
+async def _insert_format(
+    tx: EngineTransaction, ctx: RequestContext, body: PrintFormatCreate
+) -> Any:
     try:
-        row = await insert(
+        return await insert(
             tx.connection,
             PRINT_FORMAT,
             {
@@ -909,7 +941,6 @@ async def create_format(
         raise errors.ConflictError(
             f"a print format titled {body.title!r} already exists for {body.entity}"
         ) from exc
-    return _row_to_out(row)
 
 
 @router.get(
@@ -990,7 +1021,7 @@ async def get_format(ctx: ReadFormat, tx: TransactionContext, format_id: UUID) -
 )
 async def update_format(
     ctx: WriteFormat, tx: TransactionContext, format_id: UUID, body: PrintFormatUpdate
-) -> PrintFormatOut:
+) -> PrintFormatOut | LateResponse:
     """Patch a format; what changes the print becomes a new version (renders pin it)."""
     row = await _load_format_or_404(tx, ctx, format_id)
     updates = {
@@ -1007,9 +1038,9 @@ async def update_format(
             "custom_height_mm": row["custom_height_mm"],
             **updates,
         }
-    await check_format(to_check, tenant_id=UUID(ctx.tenant_id))
-    updated = await _change_format(tx, ctx, format_id, updates)
-    return _row_to_out(updated)
+    return _save_checked(
+        ctx, to_check, lambda saving: _change_format(saving, ctx, format_id, updates)
+    )
 
 
 @router.delete(
@@ -1287,7 +1318,7 @@ async def list_versions(
 )
 async def restore_version(
     ctx: WriteFormat, tx: TransactionContext, format_id: UUID, body: RestoreRequest
-) -> PrintFormatOut:
+) -> LateResponse:
     """Copy an old version into the format as a new version (history kept).
 
     Everything a version holds comes back, the title too: when another format
@@ -1304,8 +1335,7 @@ async def restore_version(
     except LookupError as exc:
         raise errors.NotFound(f"unknown version {body.version} for format {format_id}") from exc
     values = {name: version[name] for name in VERSIONED}
-    await check_format(values, tenant_id=UUID(ctx.tenant_id))
-    return _row_to_out(await _change_format(tx, ctx, format_id, values))
+    return _save_checked(ctx, values, lambda saving: _change_format(saving, ctx, format_id, values))
 
 
 @router.post(

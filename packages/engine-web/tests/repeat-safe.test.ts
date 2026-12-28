@@ -230,6 +230,28 @@ describe("a question that is open", () => {
     await expect(write.run("a")).rejects.toBe(UNAVAILABLE);
   });
 
+  it("gets a clear answer in a suspended company, and is still answered after it", async () => {
+    const suspended = new ApiError(403, "x", { type: "tenant_suspended" });
+    const { records, write } = server("lost", suspended, "fine", suspended);
+    await expect(write.run("a")).rejects.toBe(LOST);
+    const caught = await write.run("a").catch((error: unknown) => error);
+    expect(caught).toBe(suspended);
+    expect(isAnswerMissing(caught)).toBe(false);
+    // Nobody looked at the key: the first attempt may have gone through.
+    expect(write.isOpen).toBe(true);
+    await expect(write.run("b")).rejects.toBe(suspended);
+    expect(write.isOpen).toBe(true);
+    expect(await write.run("b")).toEqual({ answer: 1, earlier: "a" });
+    expect(records).toEqual(["a"]);
+  });
+
+  it("is not opened by a suspension alone: nothing was done", async () => {
+    const suspended = new ApiError(403, "x", { type: "tenant_suspended" });
+    const { write } = server(suspended);
+    await expect(write.run("a")).rejects.toBe(suspended);
+    expect(write.isOpen).toBe(false);
+  });
+
   it("stays open when asking for the earlier attempt fails", async () => {
     // The changed content is refused for its key, then the server is in trouble.
     const { write } = server("lost", "fine", UNAVAILABLE);

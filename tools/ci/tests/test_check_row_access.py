@@ -62,6 +62,7 @@ def test_an_entity_table_needs_the_record_clause() -> None:
     assert _messages(bare) == ["queries an entity table without the record clause"]
     direct = f"async def rows(c, spec):\n    clause = await record_clause(c)\n    {read}\n"
     assert _messages(direct) == []
+    assert _messages(direct.replace("record_clause", "list_parts")) == []
     through_a_helper = (
         "async def _where(c):\n    return await record_clause(c)\n"
         f"async def rows(c, spec):\n    clause = await _where(c)\n    {read}\n"

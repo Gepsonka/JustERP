@@ -360,6 +360,11 @@ export function AppShell(): JSX.Element {
     mode: t(`shell.nav.theme_mode_${mode}`),
   });
 
+  function openTenantSwitcher(): void {
+    setMenuOpen(false);
+    setTenantOpen(true);
+  }
+
   const rail = (inDrawer: boolean): JSX.Element => (
     <RailBody
       status={navigation.isPending ? "loading" : navigation.isError ? "error" : "ready"}
@@ -370,17 +375,14 @@ export function AppShell(): JSX.Element {
       currentPath={location.pathname}
       onNavigate={() => setMenuOpen(false)}
       onRetry={() => void navigation.refetch()}
-      header={<TenantSwitcher onOpen={() => setMenuOpen(false)} logoUrl={logoUrl} />}
+      header={<TenantSwitcher onOpen={openTenantSwitcher} logoUrl={logoUrl} />}
       footer={
         <RailFooter
           email={email}
           isTenantAdmin={isTenantAdmin}
           onNavigate={() => setMenuOpen(false)}
           onSignOut={onSignOut}
-          onSwitchTenant={() => {
-            setMenuOpen(false);
-            setTenantOpen(true);
-          }}
+          onSwitchTenant={openTenantSwitcher}
           drawerItems={
             inDrawer ? (
               <DrawerItems

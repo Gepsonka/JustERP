@@ -72,7 +72,8 @@ export type Row = Record<string, unknown> & { id: string; version: number };
  * hears of it. `cut`: the answer breaks off after its headers.
  * `emptied`: it breaks off in them, or something in between empties it.
  */
-export type Fate = "unsent" | "lost" | "cut" | "emptied" | "collision" | "trouble" | "busy";
+export type Fate =
+  "unsent" | "lost" | "cut" | "emptied" | "collision" | "trouble" | "busy" | "suspended";
 
 interface Refusal {
   status: number;
@@ -105,6 +106,9 @@ export class WriteBackend {
     if (fate === "unsent") return HttpResponse.error();
     if (fate === "trouble") return refuse(500, { title: "Something went wrong" });
     if (fate === "busy") return refuse(503, { title: "Try later" });
+    if (fate === "suspended") {
+      return refuse(403, { type: "tenant_suspended", title: "Suspended", detail: "Suspended." });
+    }
     if (fate === "collision") return refuse(409, { title: "x", details: { retryable: true } });
     const key = request.headers.get("Idempotency-Key");
     const stored = key === null ? undefined : this.answers.get(key);

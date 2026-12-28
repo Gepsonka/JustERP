@@ -43,12 +43,23 @@ be adapted:
 - `null` empties an optional field on every write of a document or of
   settings; most types answered `400` before.
 
+- Every request in a suspended tenant answers `403` with the type
+  `tenant_suspended`, and `POST /api/v1/session/switch-tenant` to one too
+  (issue #397).
+- `GET /api/v1/session/tenants` and `POST /api/v1/session/switch-tenant` refuse a
+  service account with `403`. The first answered an empty list, the second `401`
+  (issue #397).
+- `GET /health` answers `503` once the internal listener has stopped (issue #397).
+
 ## Unreleased (additive, no version bump)
 
 - `core.Company` has `time_zone`. The memberships of `GET /api/v1/session/tenants`
   have the `time_zone` that applies to the caller, or `null` when neither they nor
   their company set one (issue #538).
 - Every request may name the zone of the device in a `Time-Zone` header (issue #538).
+- `GET /api/v1/session/tenants` gives the `status` of each tenant. It and
+  `switch-tenant` also answer when the token's own tenant is suspended or has put
+  the caller out. `GET /api/v1/me` has `left_tenant` (issue #397).
 - `GET /api/v1/resource/{entity}/{document_id}/rights` answers
   `{"write": …, "read_only_fields": […]}`: whether the caller may change this
   record, by roles, shares and record rules, and which fields they read but may

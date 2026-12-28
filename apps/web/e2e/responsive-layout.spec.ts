@@ -179,8 +179,8 @@ test("list, form, tenant dialog and palette fit a 375px viewport", async ({ page
   // Tenant dialog fits and closes from its overlay.
   await page.getByRole("button", { name: "Open header menu" }).click();
   const menu = page.getByRole("dialog", { name: "Header menu" });
-  await menu.getByRole("button", { name: "Switch tenant" }).click();
-  const tenantDialog = page.getByRole("dialog", { name: "Switch tenant" });
+  await menu.getByRole("button", { name: "Switch company" }).click();
+  const tenantDialog = page.getByRole("dialog", { name: "Switch company" });
   await expect(tenantDialog).toBeVisible();
   await expectNoHorizontalOverflow(page);
   await page

@@ -4,6 +4,7 @@ import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-q
 import { Download, FolderDown, RotateCw } from "lucide-react";
 import { useEffect, useRef, useState, type JSX } from "react";
 import { Link } from "react-router-dom";
+import { isSuspension } from "../engine/writeFailure.js";
 import {
   downloadMyFile,
   listMyFiles,
@@ -179,7 +180,9 @@ function FileRow({
     file.name === null ? null : file.record_type,
     file.format?.toUpperCase() ?? null,
   ].filter((fact) => fact !== null && fact !== title);
-  const failure = download.error ?? repeat.error;
+  const error = download.error ?? repeat.error;
+  // The app says itself that the company is suspended.
+  const failure = isSuspension(error) ? null : error;
   const told = (caught: Error): string => {
     if (!(caught instanceof ApiError) || isAnswerMissing(caught)) {
       return t(caught === repeat.error ? "files.repeat_unanswered" : "files.request_failed");

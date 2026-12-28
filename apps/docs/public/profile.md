@@ -43,7 +43,7 @@ open and says so. Sign in again in a new tab, go back and save.
 
 If you switched to another tenant in another tab, a page you were still
 filling in stays open too. It is never saved into the new tenant: switch
-back to save it, or choose **Go on in the new tenant** to leave it.
+back to save it, or choose **Go on in the new company** to leave it.
 
 ## Password and email
 

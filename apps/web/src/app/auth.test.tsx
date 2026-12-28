@@ -97,23 +97,6 @@ describe("auth shell", () => {
     });
   });
 
-  it("tells an account without a tenant to use its invitation link", async () => {
-    sidecar.account.tenantId = null;
-    const user = userEvent.setup();
-    renderAppRoutes("/login");
-
-    await waitFor(() => {
-      expect(screen.getByRole("button", { name: "Sign in" })).toBeEnabled();
-    });
-    await user.type(screen.getByLabelText(/email/i), "test@example.com");
-    await user.type(screen.getByLabelText(/password/i), "secret");
-    await user.click(screen.getByRole("button", { name: "Sign in" }));
-
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "This account does not belong to any tenant yet",
-    );
-  });
-
   it("does not ask for a password while the sign-in service is away", async () => {
     sidecar.signedIn = true;
     server.use(http.get("*/auth/get-session", () => HttpResponse.error()));

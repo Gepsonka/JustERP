@@ -444,6 +444,8 @@ export interface WorkflowPreview {
   name: string;
   slug: string;
   current: boolean;
+  /** Nobody can work in a suspended tenant, nor switch to it. */
+  status?: "active" | "suspended";
   /** The caller's default company in this tenant (issue #109); null or absent when unset. */
   default_company_id?: string | null;
   /** From the caller's profile, else from their company; null: the device's. */

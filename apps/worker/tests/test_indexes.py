@@ -11,7 +11,7 @@ from __future__ import annotations
 import asyncio
 import os
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from typing import Any, cast
 from uuid import UUID
 
@@ -145,7 +145,7 @@ async def test_the_worker_builds_what_an_upgrade_left_out(
 async def test_a_stopping_worker_does_not_wait_for_a_build(monkeypatch: pytest.MonkeyPatch) -> None:
     building, given_back, stop = asyncio.Event(), asyncio.Event(), asyncio.Event()
 
-    async def build() -> list[str]:
+    async def build(on_connected: Callable[[], None]) -> list[str]:
         building.set()
         try:
             await asyncio.Event().wait()
@@ -167,12 +167,12 @@ async def test_the_worker_looks_again_after_an_error(
 ) -> None:
     calls, stop = 0, asyncio.Event()
 
-    async def build() -> list[str]:
+    async def build(on_connected: Callable[[], None]) -> list[str]:
         nonlocal calls
         calls += 1
         if calls == 2:
             stop.set()
-        raise OSError("no database")
+        raise ValueError("no such clock")
 
     monkeypatch.setattr(worker_indexes, "build_due_indexes", build)
     async with asyncio.timeout(20):

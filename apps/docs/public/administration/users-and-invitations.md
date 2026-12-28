@@ -64,7 +64,9 @@ the access actions below.
 ## Deactivate, reactivate, remove
 
 **Deactivate** revokes access immediately: the member's token stops
-working on the very next request, and all their sessions are revoked.
+working on the very next request. Whoever still works in another company goes on
+there: the app says so once and opens that one. Everybody else is signed out of
+all devices shortly after and sees a page that no company lets them in.
 History is kept, and reactivation restores access. **Remove** goes further and deletes the membership (roles and profile assignments)
 while keeping the history row.
 

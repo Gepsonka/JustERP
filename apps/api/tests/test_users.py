@@ -983,7 +983,7 @@ async def test_deactivate_takes_effect_on_next_request(setup: dict[str, Any]) ->
         assert (await member_client.get("/api/v1/me")).status_code == 200
 
 
-async def test_deactivate_revokes_sessions(setup: dict[str, Any]) -> None:
+async def test_deactivate_has_the_sessions_ended(setup: dict[str, Any]) -> None:
     tenant = setup["a"]
     conn = await asyncpg.connect(ADMIN_DSN)
     try:
@@ -1005,9 +1005,17 @@ async def test_deactivate_revokes_sessions(setup: dict[str, Any]) -> None:
         assert len(sessions.json()["sessions"]) == 1
 
         await admin.post(f"/api/v1/users/{tenant['member_id']}/deactivate")
-        assert (await admin.get(f"/api/v1/users/{tenant['member_id']}/sessions")).json()[
-            "sessions"
-        ] == []
+        # The worker does it, with the job sent along (its own tests run it).
+        conn = await asyncpg.connect(ADMIN_DSN)
+        try:
+            sent = await conn.fetch(
+                "DELETE FROM queue.q_default WHERE message->>'handler' = 'core.end_sessions'"
+                " AND message->>'tenant_id' = $1 RETURNING message->'payload'->'args'->>0 AS who",
+                str(tenant["tenant_id"]),
+            )
+        finally:
+            await conn.close()
+        assert [row["who"] for row in sent] == [str(tenant["member_id"])]
 
 
 async def test_deactivate_needs_admin(setup: dict[str, Any]) -> None:

@@ -29,23 +29,27 @@ from erp_core.db import (
     current_roles_for,
     engine_transaction_for,
     get_pool,
-    is_member_active,
+    require_open_membership,
 )
 from erp_core.service_accounts import AccountAccess, load_account_access
 from erp_core.time_zones import person_time_zone, set_time_zone
 
 __all__ = [
     "CurrentContext",
+    "CurrentPerson",
     "RequestContext",
+    "SignedInPerson",
     "TransactionContext",
     "allow_service_accounts",
     "configure_verifier",
     "get_request_context",
     "get_request_transaction",
+    "get_signed_in_person",
     "get_verifier",
     "request_context_from_claims",
     "service_account_refused",
     "service_accounts_allowed",
+    "verified_claims",
 ]
 
 logger = logging.getLogger(__name__)
@@ -198,43 +202,81 @@ async def get_request_context(
     """FastAPI dependency: verify the bearer token, return the context.
 
     A service account gets no further than this on a route that is not marked
-    with :func:`allow_service_accounts`.
+    with :func:`allow_service_accounts`, and nobody does in a suspended tenant
+    (403 ``tenant_suspended``).
     """
-    if (
-        credentials is None
-        or credentials.scheme.lower() != "bearer"
-        or not credentials.credentials.strip()
-    ):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Missing bearer token",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
+    claims = await verified_claims(credentials)
     try:
-        claims = await get_verifier().verify_token(credentials.credentials.strip())
         ctx = request_context_from_claims(claims)
         if ctx.principal_type == "user":
             return replace(ctx, roles=await _open_user_request(ctx.tenant_id, ctx.user_id))
         account = await _current_account(ctx)
-        texts = tuple(text for scope in account.scopes for text in scope.as_text())
-        ctx = replace(ctx, account=account, scopes=texts)
     except TokenVerificationError as exc:
         logger.info("rejected bearer token: %s", exc)
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail=INVALID_TOKEN_DETAIL,
-            headers={"WWW-Authenticate": "Bearer"},
-        ) from exc
+        raise _unauthorized(INVALID_TOKEN_DETAIL) from exc
     except MembershipRevokedError as exc:
         logger.info("rejected deactivated membership: %s", exc)
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail=INVALID_TOKEN_DETAIL,
-            headers={"WWW-Authenticate": "Bearer"},
-        ) from exc
+        raise _unauthorized(INVALID_TOKEN_DETAIL) from exc
+    texts = tuple(text for scope in account.scopes for text in scope.as_text())
+    ctx = replace(ctx, account=account, scopes=texts)
     if not service_accounts_allowed(request.scope.get("endpoint")):
         raise service_account_refused()
     return ctx
+
+
+def _unauthorized(detail: str) -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail=detail,
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+
+
+async def verified_claims(credentials: HTTPAuthorizationCredentials | None) -> Mapping[str, Any]:
+    """The claims of a verified bearer token; 401 without one.
+
+    They say who the caller is, not what they may do: whether they may still
+    work in the tenant the token names is not asked here.
+    """
+    token = "" if credentials is None else credentials.credentials.strip()
+    if credentials is None or credentials.scheme.lower() != "bearer" or not token:
+        raise _unauthorized("Missing bearer token")
+    try:
+        return await get_verifier().verify_token(token)
+    except TokenVerificationError as exc:
+        logger.info("rejected bearer token: %s", exc)
+        raise _unauthorized(INVALID_TOKEN_DETAIL) from exc
+
+
+@dataclass(frozen=True, slots=True)
+class SignedInPerson:
+    """Who a verified token belongs to, wherever they may work."""
+
+    user_id: UUID
+    #: The tenant the token names. The person may be shut out of it by now.
+    tenant_id: str | None
+
+
+async def get_signed_in_person(
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer_scheme)],
+) -> SignedInPerson:
+    """FastAPI dependency for the way out of a tenant one can't work in any more.
+
+    Only for listing one's own tenants and switching to another: it proves an
+    identity and no membership. Service accounts are refused.
+    """
+    claims = await verified_claims(credentials)
+    if claims.get("principal_type") == "service":
+        raise service_account_refused()
+    tenant_id = claims.get("tenant_id")
+    try:
+        user_id = UUID(str(claims.get("sub")))
+    except ValueError as exc:
+        raise _unauthorized(INVALID_TOKEN_DETAIL) from exc
+    return SignedInPerson(user_id, tenant_id if isinstance(tenant_id, str) else None)
+
+
+CurrentPerson = Annotated[SignedInPerson, Depends(get_signed_in_person)]
 
 
 async def _current_account(ctx: RequestContext) -> AccountAccess:
@@ -270,8 +312,9 @@ async def _open_user_request(tenant_id: str, user_id: str) -> tuple[str, ...]:
         async with connection.transaction():
             try:
                 roles = await current_roles_for(connection, tenant_id=tenant_id, user_id=user_id)
-                if not await is_member_active(connection, tenant_id=tenant_id, user_id=user_id):
-                    raise MembershipRevokedError("user is deactivated in this tenant")
+                await require_open_membership(
+                    connection, tenant_id=UUID(tenant_id), user_id=UUID(user_id)
+                )
                 set_time_zone(
                     await person_time_zone(
                         connection, tenant_id=UUID(tenant_id), user_id=UUID(user_id)
@@ -312,11 +355,7 @@ async def get_request_transaction(
             yield tx
     except MembershipRevokedError as exc:
         logger.info("rejected revoked membership: %s", exc)
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail=INVALID_TOKEN_DETAIL,
-            headers={"WWW-Authenticate": "Bearer"},
-        ) from exc
+        raise _unauthorized(INVALID_TOKEN_DETAIL) from exc
 
 
 #: The request transaction. ``scope="function"`` closes it (``COMMIT`` or

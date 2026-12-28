@@ -14,7 +14,7 @@ role. Exports and anonymization runs are additionally requester-only: a
 Tenant Admin sees, downloads and deletes only their own jobs, never a
 colleague's (another tenant's jobs read as missing entirely).
 
-## Full tenant export
+## Full company export
 
 A full export is the GDPR access path and the hosted offboarding path:
 one ZIP per export with one NDJSON file per entity table (parents and

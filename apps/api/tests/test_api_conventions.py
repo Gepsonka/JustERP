@@ -29,7 +29,7 @@ from erp_api.idempotency import (
     fingerprint_for,
     idempotency_key_from,
 )
-from erp_api.main import create_app
+from erp_api.main import create_app, get_left_tenant
 from erp_api.ratelimit import RateLimiter
 from erp_core.db import close_pool
 from erp_core.deps import RequestContext, get_request_context
@@ -154,6 +154,7 @@ def test_covered_responses_carry_ratelimit_headers() -> None:
         return RequestContext(user_id="u-1", tenant_id="t-1", roles=("Tenant Admin",))
 
     app.dependency_overrides[get_request_context] = _override
+    app.dependency_overrides[get_left_tenant] = lambda: None  # no database here
     client = TestClient(app, raise_server_exceptions=False)
     response = client.get("/api/v1/me")
     assert response.status_code == 200
@@ -175,6 +176,7 @@ def test_rate_limited_problem_carries_headers_and_status() -> None:
         return RequestContext(user_id="u-1", tenant_id="t-1", roles=("Tenant Admin",))
 
     app.dependency_overrides[get_request_context] = _override
+    app.dependency_overrides[get_left_tenant] = lambda: None  # no database here
     client = TestClient(app, raise_server_exceptions=False)
     assert client.get("/api/v1/me").status_code == 200
     limited = client.get("/api/v1/me")
@@ -381,6 +383,7 @@ def _app_for(member: dict[str, UUID]) -> FastAPI:
         return _ctx_for(member)
 
     app.dependency_overrides[get_request_context] = _override
+    app.dependency_overrides[get_left_tenant] = lambda: None  # no database here
     return app
 
 
