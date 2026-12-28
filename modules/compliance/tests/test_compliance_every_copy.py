@@ -387,7 +387,8 @@ BELA = {
 async def anna(world: World) -> UUID:
     """Anna, who had another name, with personal custom fields of every kind; two others.
 
-    Mária's number ends like Anna's, so that the end alone leads to nobody.
+    Mária's number ends like Anna's, so that the end alone leads to nobody. The values
+    that Anna had before are in the history only.
     """
     for name, kind in (
         ("nickname", "data"),
@@ -405,7 +406,11 @@ async def anna(world: World) -> UUID:
         assert made.status_code in {200, 201}, made.text
     await Sent(world.app, PERSON_PATH, BELA).first()
     await Sent(world.app, PERSON_PATH, MARIA).first()
-    before = {"email": "anna.nagy@example.com", "phone": "+36 20 6120-7799", "given": "Erdős Anna"}
+    before = {
+        "email": "anna.nagy@example.com",
+        "phone": "+36 20 6120-7799, +36 30 555 0100",  # the second is Béla's too
+        "given": "Erdős Szabó Anna",
+    }
     made = await Sent(world.app, PERSON_PATH, {**ANNA, **before}).first()
     changed = await request(
         world.app,
@@ -440,20 +445,24 @@ async def anna(world: World) -> UUID:
         ("Both", {"and": [where("given", "like", "Kovács%"), where("phone", "like", "%9")]}, False),
         # What finds nobody, but shows Anna: a part of a value, or written in another way.
         ("Without the third", where("given", "=", "Kovács Anna"), False),
-        ("No accents", where("given", "like", "%kovacs anna%"), False),
+        ("No accents", where("given", "like", "%erdos%"), False),
         ("Digits only", where("phone", "=", "+36305550199"), False),
         ("From inside", where("phone", "like", "%0630 555 0199%"), False),
         ("Turned around", where("given", "=", "Anna Kovács"), False),
         # What Anna was called before.
         ("Old mail", where("email", "=", "anna.nagy@example.com"), False),
-        ("Old number", where("phone", "like", "%6120-7799"), False),
-        ("Old name", where("given", "=", "Erdős Anna"), False),
+        ("Old number", where("phone", "like", "%6120-7799%"), False),
+        ("Old name", where("given", "=", "Erdős Szabó Anna"), False),
         ("Old beginning", where("given", "like", "Erd%"), False),
-        ("Old, in two", {"and": [where("given", "like", "%Erdős%"), NEW]}, False),
+        (
+            "Old, in two",
+            {"and": [where("given", "like", "%Szabó%"), where("town", "=", "Szeged")]},
+            False,
+        ),
         # What leads to others as well, or to nobody.
         ("First name of two", where("given", "=", "Mária"), True),
         ("Someone else", where("given", "=", "Kovács Péter"), True),
-        ("Another number", where("phone", "=", "+36305550100"), True),
+        ("Number of two", where("phone", "=", "+36305550100"), True),
         ("Domain", where("email", "like", "%@example.com"), True),
         ("Shared town", where("town", "=", "Szeged"), True),
         ("Surname", where("given", "like", "Kovács%"), True),
@@ -474,7 +483,7 @@ async def anna(world: World) -> UUID:
         ("Over 1250", NEW, False),
         ("+36305550199", NEW, False),
         ("Kovacs Anna", NEW, False),
-        ("Erdos Anna, before the wedding", NEW, False),
+        ("Erdos, before the wedding", NEW, False),
         ("Kovács", NEW, True),
         ("Annual contracts", NEW, True),
         ("Blue ones", NEW, True),
