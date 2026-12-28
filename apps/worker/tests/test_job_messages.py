@@ -16,12 +16,14 @@ from typing import Any
 
 import pytest
 from erp_core import queue as job_queue
+from erp_core.custom_entities import upkeep
 from erp_core.jobs import JobRegistry, ScheduleRegistry, discover_jobs, get_jobs
 from erp_core.kernel import session_end
 from erp_core.metadata import custom_fields
 from erp_core.modules.discovery import discover_modules
 from erp_core.modules.registration import register_modules
 from erp_core.registries import module_entries
+from erp_worker import custom_entities as _custom_entities  # noqa: F401  registers its job
 from erp_worker import custom_fields as custom_field_jobs
 from erp_worker import sessions as _sessions  # noqa: F401  registers its job
 
@@ -44,6 +46,10 @@ async def _clear_values() -> None:
         actor=RECORD,
         after=RECORD,
     )
+
+
+async def _fill_copies() -> None:
+    await upkeep.queue_fill(NO_DATABASE, tenant_id=TENANT, entity_id=RECORD, after=RECORD)
 
 
 async def _drop_index() -> None:
@@ -84,6 +90,7 @@ async def _deliver() -> None:
 SENDERS: dict[str, Callable[[], Awaitable[None]]] = {
     custom_fields.CLEAR_VALUES_JOB: _clear_values,
     custom_fields.DROP_INDEX_JOB: _drop_index,
+    upkeep.FILL_JOB: _fill_copies,
     session_end.END_SESSIONS_JOB: _end_sessions,
     "exchange_rates.fetch_now": _fetch_now,
     "notifications.send_email": _send_email,
