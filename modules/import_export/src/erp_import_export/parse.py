@@ -23,8 +23,10 @@ import csv
 import io
 import re
 import zipfile
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any, Literal
+from decimal import Decimal
+from typing import Any, Final, Literal
 
 from erp_core import errors
 from erp_core.sdk.files import plain_cell, safe_cell
@@ -45,6 +47,8 @@ class ParsedFile:
     #: Row number as a spreadsheet shows it (the header is usually row 1), and its
     #: cells: at least one for each column, and more where the file has more.
     rows: list[tuple[int, list[Cell | None]]]
+    #: What stands between the cells of a CSV.
+    delimiter: str | None = None
 
 
 def detect_format(file_name: str, data: bytes) -> TransferFormat:
@@ -136,16 +140,19 @@ def _check_headers(columns: list[str]) -> None:
 def parse_csv(data: bytes) -> ParsedFile:
     """Parse CSV (UTF-8 with or without BOM; delimiter ``,`` / ``;`` / tab)."""
     text = data.decode("utf-8-sig")
-    lines = csv.reader(io.StringIO(text, newline=""), delimiter=csv_delimiter(text))
+    delimiter = csv_delimiter(text)
+    lines = csv.reader(io.StringIO(text, newline=""), delimiter=delimiter)
     try:
         grid = [(number, row) for number, row in enumerate(lines, start=1) if row]
     except csv.Error as exc:
         raise errors.ValidationError(
             f"Invalid file: {exc}", field_errors=[{"field": "file", "message": str(exc)}]
         ) from exc
-    return _table(
+    parsed = _table(
         "csv", [(number, [plain_cell(cell) or None for cell in row]) for number, row in grid]
     )
+    parsed.delimiter = delimiter
+    return parsed
 
 
 def _table(kind: TransferFormat, grid: list[tuple[int, list[Cell | None]]]) -> ParsedFile:
@@ -214,8 +221,9 @@ def parse_xlsx(data: bytes) -> ParsedFile:
                 field_errors=[{"field": "file", "message": "workbook has no worksheets"}],
             )
         grid: list[tuple[int, list[Cell | None]]] = []
+        long_numbers = _long_numbers(data)
         for number, record in enumerate(sheet.iter_rows(), start=1):
-            cells = [_xlsx_cell(cell) for cell in record]
+            cells = [_xlsx_cell(cell, long_numbers) for cell in record]
             while cells and cells[-1] is None:
                 cells.pop()
             if not cells:
@@ -233,13 +241,37 @@ def parse_xlsx(data: bytes) -> ParsedFile:
     return _table("xlsx", grid)
 
 
-def _xlsx_cell(cell: Any) -> Cell | None:
+#: The number of a cell in the XML of a sheet, if it has decimals and could have more
+#: than fifteen digits. A whole number comes from openpyxl with all of them.
+_LONG_NUMBER: Final = re.compile(rb"v>\s*(-?[0-9]*\.[0-9]+(?:[eE][-+]?[0-9]+)?)\s*</")
+_FLOAT_DIGITS: Final = 15
+
+
+def _long_numbers(data: bytes) -> dict[float, str]:
+    """Numbers with more digits than a float holds, by the float that openpyxl makes of them.
+
+    openpyxl has no way to the text of a number, so this reads the sheets once more.
+    """
+    found: dict[float, str] = {}
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        for name in archive.namelist():
+            if not (name.startswith("xl/worksheets/") and name.endswith(".xml")):
+                continue
+            for number in _LONG_NUMBER.findall(archive.read(name)):
+                text = number.decode()
+                if len(Decimal(text).as_tuple().digits) > _FLOAT_DIGITS:
+                    found.setdefault(float(text), text)
+    return found
+
+
+def _xlsx_cell(cell: Any, long_numbers: Mapping[float, str]) -> Cell | None:
     """What one workbook cell holds (formulas stay unevaluated data)."""
     value = cell.value
     if isinstance(value, str):
         value = plain_cell(value)
     is_number = isinstance(value, int | float) and not isinstance(value, bool)
-    return workbook_cell(value, percent=is_number and shows_percent(cell.number_format))
+    percent = is_number and shows_percent(cell.number_format)
+    return workbook_cell(value, percent=percent, long_numbers=long_numbers)
 
 
 def parse_file(file_name: str, data: bytes) -> ParsedFile:

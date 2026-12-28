@@ -7,9 +7,13 @@ database.
 
 from __future__ import annotations
 
+import json
 from datetime import date
 from decimal import Decimal
+from pathlib import Path
+from typing import Any
 
+import erp_payments
 import pytest
 from erp_core import errors
 from erp_core.sdk.written import DecimalSign
@@ -115,6 +119,75 @@ def test_dates_are_never_guessed() -> None:
             parse_statement_csv(csv_text=text, mapping=mapping, date_order=order)
 
 
+MAPPING = {"date": "Date", "description": "Description", "amount": "Amount"}
+
+
+def _lines(rows: str, **settings: Any) -> list[tuple[date, Decimal]]:
+    text = f"Date;Description;Amount\n{rows}"
+    parsed = parse_statement_csv(csv_text=text, mapping=MAPPING, **settings)
+    return [(line.line_date, line.amount) for line in parsed.lines]
+
+
+def _refusal(rows: str, **settings: Any) -> tuple[str | None, dict[str, str]]:
+    with pytest.raises(errors.ValidationError) as caught:
+        _lines(rows, **settings)
+    return caught.value.code, dict(caught.value.params)
+
+
+def test_the_file_proves_how_it_is_written() -> None:
+    """One value that can be read in one way only counts for all of them."""
+    assert _lines("03.04.2026;A;1.234\n13.04.2026;B;5,00\n") == [
+        (date(2026, 4, 3), Decimal(1234)),
+        (date(2026, 4, 13), Decimal("5.00")),
+    ]
+    assert _lines("04/13/2026;A;1,234.5\n") == [(date(2026, 4, 13), Decimal("1234.5"))]
+    # Every way gives the same here, so there is nothing to ask.
+    assert _lines("04.04.2026;A;+100\n2026-04-05;B;-7\n") == [
+        (date(2026, 4, 4), Decimal(100)),
+        (date(2026, 4, 5), Decimal(-7)),
+    ]
+
+
+def test_a_file_that_leaves_it_open_is_refused() -> None:
+    """``03.04.2026`` became 4 March in English, without a word."""
+    assert _refusal("04.04.2026;A;5,00\n03.04.2026;B;7,00\n") == (
+        "payments.import.date_undecided",
+        {"row": "3", "value": "03.04.2026"},
+    )
+    assert _refusal("2026-04-03;A;1.234\n") == (
+        "payments.import.amount_undecided",
+        {"row": "2", "value": "1.234"},
+    )
+    assert _lines("03.04.2026;A;1.234\n", date_order="dmy", decimal_sign=",") == [
+        (date(2026, 4, 3), Decimal(1234))
+    ]
+
+
+def test_a_file_that_is_written_in_two_ways_is_refused() -> None:
+    assert _refusal("2026-04-03;A;1\n2026-04-03;B;5,00\n2026-04-03;C;7.00\n") == (
+        "payments.import.amount_two_ways",
+        {"row": "3", "value": "5,00", "other": "7.00", "other_row": "4"},
+    )
+    assert _refusal("13.04.2026;A;1\n04/14/2026;B;2\n")[0] == "payments.import.date_two_ways"
+
+
+def test_a_currency_has_its_own_sentence() -> None:
+    for sign in (",", ".", None):
+        code, params = _refusal("2026-04-03;A;1 234,56 EUR\n", decimal_sign=sign)
+        assert (code, params["value"]) == ("payments.import.amount_currency", "1 234,56 EUR")
+
+
+@pytest.mark.parametrize("language", ["en", "hu"])
+def test_every_refusal_says_that_nothing_was_imported(language: str) -> None:
+    catalog = json.loads(
+        (Path(erp_payments.__file__).parent / "i18n" / f"{language}.json").read_text()
+    )
+    said = {key: text for key, text in catalog.items() if key.startswith("payments.import.")}
+    assert len(said) == 11
+    start = {"en": "Nothing was imported. ", "hu": "Semmi sem került be. "}[language]
+    assert [key for key, text in said.items() if not text.startswith(start)] == []
+
+
 def test_a_decimal_comma_without_quotes_is_no_shorter_amount() -> None:
     """``1234,56`` is two cells in a file with commas, and the first one is 1234."""
     with pytest.raises(errors.ValidationError, match="more cells than the header"):
@@ -163,7 +236,7 @@ def test_parser_caps_rows_and_bad_dates() -> None:
         )
     with pytest.raises(errors.ValidationError, match="row 2"):
         parse_statement_csv(
-            csv_text=HEADER + "15/02/2026,Wrong date,1.00\n",
+            csv_text=HEADER + "31/02/2026,Wrong date,1.00\n",
             mapping={"date": "Date", "description": "Description", "amount": "Amount"},
         )
     with pytest.raises(errors.ValidationError, match="row 2"):

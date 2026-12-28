@@ -89,6 +89,8 @@ class Reader:
     choices: Mapping[str, Mapping[str, str]] = field(default_factory=dict)
     #: How they write numbers and dates.
     writing: Writing = field(default_factory=Writing)
+    #: Whether commas stand between the cells, so that a value with a comma needs quotes.
+    comma_separated: bool = False
 
     def say(self, key: str, **values: str) -> str:
         """A text of this module."""
@@ -165,6 +167,7 @@ _READERS: Final[Mapping[str, Callable[[Cell, Writing], Any]]] = {
 }
 
 _NUMBER_EXAMPLES: Final = {",": "1234,56", ".": "1234.56", None: "1234.56"}
+_PERCENT_EXAMPLES: Final = {",": "27,5", ".": "27.5", None: "27.5"}
 _DATE_EXAMPLES: Final = {
     "ymd": "2026-01-31",
     "dmy": "31.01.2026",
@@ -183,7 +186,8 @@ def _refusal(kind: str, cell: Cell, text: str, reader: Reader) -> str:
         what = "number" if kind in NUMBER_TYPES else "date"
         return reader.say(f"import_export.cell.unsaid_{what}", value=text)
     message = _MESSAGES.get(kind, kind)
-    example = _DATE_EXAMPLES[order] if kind in DATE_TYPES else _NUMBER_EXAMPLES[sign]
+    numbers = _PERCENT_EXAMPLES if kind == "percent" else _NUMBER_EXAMPLES
+    example = _DATE_EXAMPLES[order] if kind in DATE_TYPES else numbers[sign]
     return reader.say(f"import_export.cell.{message}", value=text, example=example)
 
 
@@ -238,8 +242,9 @@ def build_values(
     full of blank cells that nobody meant as "empty this field".
     """
     if len(cells) > len(columns):  # An unquoted 1,5 in a CSV with commas is two cells.
+        key = "too_many_commas" if reader.comma_separated else "too_many"
         too_many = reader.say(
-            "import_export.cell.too_many", count=str(len(cells)), columns=str(len(columns))
+            f"import_export.cell.{key}", count=str(len(cells)), columns=str(len(columns))
         )
         return {}, [{"field": "", "message": too_many}]
     values: dict[str, Any] = {}

@@ -57,8 +57,8 @@ Stable prefix `/api/v1/payments` (plus the `/api/v1/m/payments` mount).
 - Statement files as written (issue #546). Breaking:
   `POST /statements/import` takes `decimal_sign` (`,` or `.`) and `date_order`
   (`ymd`, `dmy` or `mdy`) in place of `decimal_separator`,
-  `thousands_separator` and `date_format`. Without them only `1234.56` and ISO
-  dates are read. `delimiter` is found in the file when it is left out, and a
+  `thousands_separator` and `date_format`. Without them the values of the file
+  must prove how it is written; a file that leaves it open is a `400`. `delimiter` is found in the file when it is left out, and a
   row with more cells than the header is a `400`.
 
 - Routes that can be repeated (issue #421): `register-payment` and `create-payment` of a statement line take an additive
@@ -117,9 +117,10 @@ mount).
   only `1234.56` and ISO dates are read. Everything else is an error of its row,
   also `1.234`, `1e5`, `20260403` and dates with slashes, which were read by a
   guess (`1234,56` as 123456). A file that writes in two ways is a `400`, and so
-  is a NUL in a column heading. The additive path
+  is a setting that the file disproves, and a NUL in a column heading. The additive path
   `POST /import/{entity}/{job_id}/preview` reads an upload again with another
-  mapping or setting, and both previews answer `reading`. An export writes
+  mapping or setting, and both previews answer `reading`, with the `problem` of a
+  setting and a `hint` about cells that a comma may have cut. An export writes
   `1.234` as `1.2340`, so that it cannot be read as a thousand.
 
 - Files that end (issue #512): the job status has `available`, and an expired

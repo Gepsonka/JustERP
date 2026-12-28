@@ -5,6 +5,7 @@
  */
 import { useI18n } from "@justerp/engine";
 import { Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@justerp/ui";
+import { Loader2 } from "lucide-react";
 import type { JSX } from "react";
 import type {
   ChosenWriting,
@@ -26,11 +27,21 @@ const DATE_WAYS: { value: DateOrder; text: string }[] = [
 
 export interface ReadingSettingsProps {
   reading: FileReading;
+  /** What the person chose, which `reading` follows once the server has read the file again. */
+  chosen: ChosenWriting;
+  state: "read" | "loading" | "failed";
   onChoose: (chosen: Partial<ChosenWriting>) => void;
 }
 
-export function ReadingSettings({ reading, onChoose }: ReadingSettingsProps): JSX.Element | null {
+export function ReadingSettings({
+  reading,
+  chosen,
+  state,
+  onChoose,
+}: ReadingSettingsProps): JSX.Element | null {
   const { t } = useI18n();
+  // No setting helps against a contradiction, and it is not the reason that a value can't be read.
+  const helps = reading.contradictions.length === 0;
   if (reading.columns.length === 0) return null;
   return (
     <section aria-labelledby="import-reading" className="flex flex-col gap-3">
@@ -42,25 +53,45 @@ export function ReadingSettings({ reading, onChoose }: ReadingSettingsProps): JS
           {contradiction}
         </p>
       ))}
-      {reading.decimal_sign.matters ? (
+      {helps && reading.decimal_sign.matters ? (
         <WaySelect
           id="import-decimal-sign"
           label={t("import_export.import.reading.numbers")}
           setting={reading.decimal_sign}
+          chosen={chosen.decimalSign}
+          state={state}
           ways={NUMBER_WAYS}
           onChoose={(decimalSign) => onChoose({ decimalSign })}
         />
       ) : null}
-      {reading.date_order.matters ? (
+      {helps && reading.date_order.matters ? (
         <WaySelect
           id="import-date-order"
           label={t("import_export.import.reading.dates")}
           setting={reading.date_order}
+          chosen={chosen.dateOrder}
+          state={state}
           ways={DATE_WAYS}
           onChoose={(dateOrder) => onChoose({ dateOrder })}
         />
       ) : null}
-      <Samples columns={reading.columns} />
+      {helps && reading.hint !== null ? (
+        <p role="note" className="text-sm">
+          {reading.hint}
+        </p>
+      ) : null}
+      <p
+        role="status"
+        className="flex items-center gap-2 text-sm text-muted-foreground empty:hidden"
+      >
+        {state === "loading" ? (
+          <>
+            <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+            {t("import_export.import.reading")}
+          </>
+        ) : null}
+      </p>
+      {helps && state === "read" ? <Samples columns={reading.columns} /> : null}
     </section>
   );
 }
@@ -69,31 +100,40 @@ function WaySelect<Way extends string>({
   id,
   label,
   setting,
+  chosen,
+  state,
   ways,
   onChoose,
 }: {
   id: string;
   label: string;
   setting: WritingSetting<Way>;
+  chosen: Way | null;
+  state: ReadingSettingsProps["state"];
   ways: { value: Way; text: string }[];
   onChoose: (way: Way) => void;
 }): JSX.Element {
   const { t } = useI18n();
-  const undecided = setting.value === null;
+  const value = chosen ?? setting.value;
+  // What the last answer says about this setting; it is not about a choice made since.
+  const problem = state === "read" ? setting.problem : null;
+  const source = chosen === null && setting.source !== "chosen" ? setting.source : null;
+  const wrong = value === null || problem !== null;
+  const note = problem ?? (source === null ? null : t(SOURCE_TEXT[source]));
   return (
     <div className="flex flex-col gap-1.5">
       <Label htmlFor={id}>{label}</Label>
       <Select
-        value={setting.value ?? ""}
-        onValueChange={(value) => {
-          const way = ways.find((known) => known.value === value);
+        value={value ?? ""}
+        onValueChange={(picked) => {
+          const way = ways.find((known) => known.value === picked);
           if (way !== undefined) onChoose(way.value);
         }}
       >
         <SelectTrigger
           id={id}
-          aria-invalid={undecided}
-          aria-describedby={setting.source === "chosen" ? undefined : `${id}-source`}
+          aria-invalid={wrong}
+          aria-describedby={note === null ? undefined : `${id}-note`}
         >
           <SelectValue placeholder={t("import_export.import.reading.choose")} />
         </SelectTrigger>
@@ -105,12 +145,13 @@ function WaySelect<Way extends string>({
           ))}
         </SelectContent>
       </Select>
-      {setting.source === "chosen" ? null : (
+      {note === null ? null : (
         <p
-          id={`${id}-source`}
-          className={undecided ? "text-sm text-destructive" : "text-sm text-muted-foreground"}
+          id={`${id}-note`}
+          role={problem === null ? undefined : "alert"}
+          className={wrong ? "text-sm text-destructive" : "text-sm text-muted-foreground"}
         >
-          {t(SOURCE_TEXT[setting.source])}
+          {note}
         </p>
       )}
     </div>

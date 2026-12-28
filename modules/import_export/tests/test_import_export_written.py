@@ -7,6 +7,7 @@ import csv
 import io
 import json
 import re
+import zipfile
 from collections.abc import AsyncIterator, Callable
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
@@ -69,6 +70,11 @@ async def shop(seed: dict[str, Any]) -> AsyncIterator[tuple[Any, asyncpg.Connect
         yield _app_for(seed["tenant_a"]), db
     finally:
         await db.close()
+
+
+def _setting(value: str | None, source: str) -> dict[str, Any]:
+    """A way of writing in the preview that something in the file depends on."""
+    return {"value": value, "source": source, "matters": True, "problem": None}
 
 
 async def _preview(
@@ -137,8 +143,8 @@ async def test_a_hungarian_file_keeps_its_amounts(shop: Any) -> None:
     preview = await _preview(app, "\ufeff" + text)
     reading = preview["reading"]
     # The caller's language is English: the file tells.
-    assert reading["decimal_sign"] == {"value": ",", "source": "file", "matters": True}
-    assert reading["date_order"] == {"value": "ymd", "source": "file", "matters": True}
+    assert reading["decimal_sign"] == _setting(",", "file")
+    assert reading["date_order"] == _setting("ymd", "file")
     assert reading["contradictions"] == []
     assert preview["validation"]["invalid"] == 0
     by_column = {column["column"]: column["values"] for column in reading["columns"]}
@@ -163,14 +169,14 @@ async def test_without_evidence_the_language_decides_and_the_person_can_change_i
     app, db = shop
     text = "Widget name;Price;Day\nA;1,234;04/03/2026\n"
     hungarian = (await _preview(app, text, language="hu"))["reading"]
-    assert hungarian["decimal_sign"] == {"value": ",", "source": "language", "matters": True}
+    assert hungarian["decimal_sign"] == _setting(",", "language")
     # Year first is usual there, but this file can't be meant that way.
-    assert hungarian["date_order"] == {"value": None, "source": "undecided", "matters": True}
+    assert hungarian["date_order"] == _setting(None, "undecided")
 
     preview = await _preview(app, text)
     english = preview["reading"]
-    assert english["decimal_sign"] == {"value": ".", "source": "language", "matters": True}
-    assert english["date_order"] == {"value": "mdy", "source": "language", "matters": True}
+    assert english["decimal_sign"] == _setting(".", "language")
+    assert english["date_order"] == _setting("mdy", "language")
     assert [column["values"][0]["read"] for column in english["columns"]] == [
         "1,234",
         "April 3, 2026",
@@ -242,7 +248,7 @@ async def test_an_iso_date_stands_beside_any_order(shop: Any) -> None:
     assert (await _run_as_suggested(app, preview))["failed"] == 0
     assert await _stored(db, "day") == {"A": (date(2026, 12, 31),), "B": (date(2026, 4, 3),)}
     only_iso = await _preview(app, "Widget name;Day\nA;2026-04-03\n")
-    assert only_iso["reading"]["date_order"] == {"value": "ymd", "source": "file", "matters": True}
+    assert only_iso["reading"]["date_order"] == _setting("ymd", "file")
 
 
 @pytest.mark.db
@@ -317,6 +323,95 @@ async def test_another_mapping_is_read_again(shop: Any) -> None:
     assert "already ran" in late.text
 
 
+@pytest.mark.db
+@pytest.mark.parametrize(
+    ("rows", "way", "message"),
+    [
+        (
+            "A;1,234;\nB;1234,56;\n",
+            {"decimal_sign": "."},
+            "“1234,56” in row 3 (column Price) is not written in this way, so other numbers",
+        ),
+        (
+            "A;;03/04/2026\nB;;13/04/2026\n",
+            {"date_order": "mdy"},
+            "“13/04/2026” in row 3 (column Day) is not written in this way, so other dates",
+        ),
+    ],
+)
+async def test_a_way_that_the_file_disproves_is_refused(
+    shop: Any, rows: str, way: dict[str, str], message: str
+) -> None:
+    """The second value was an error of its row, and the first was stored as 1234."""
+    app, db = shop
+    preview = await _preview(app, f"Widget name;Price;Day\n{rows}")
+    path = f"{IMPORT}/{preview['job']['id']}/preview"
+    body = {"column_mapping": preview["suggested_mapping"], **way}
+    reading = (await _request(app, "POST", path, json=body)).json()["reading"]
+    setting = reading[next(iter(way))]
+    assert setting["source"] == "chosen"
+    assert setting["problem"].startswith(message)
+    # It is no contradiction of the file: another way helps.
+    assert reading["contradictions"] == []
+    refused = await _run(app, preview, **way)
+    assert refused.status_code == 400, refused.text
+    assert refused.json()["detail"] == setting["problem"]
+    assert await _stored(db, "price") == {}
+    assert (await _run_as_suggested(app, preview))["created"] == 2
+
+
+@pytest.mark.db
+async def test_a_whole_number_with_zeros_for_decimals_follows_the_file(shop: Any) -> None:
+    app, db = shop
+    preview = await _preview(app, "Widget name;Pieces;Price\nA;1.000;12.50\n", language="hu")
+    assert preview["reading"]["contradictions"] == []
+    assert preview["reading"]["decimal_sign"]["value"] == "."
+    assert (await _run_as_suggested(app, preview, language="hu"))["failed"] == 0
+    assert await _stored(db, "pieces", "price") == {"A": (1, Decimal("12.5"))}
+    # Alone it shows nothing, so the person is told to look.
+    for language, sign, read in (("hu", ",", "1 000"), ("en", ".", "1")):
+        alone = await _preview(app, "Widget name;Pieces\nA;1.000\n", language=language)
+        setting = alone["reading"]["decimal_sign"]
+        assert (setting["value"], setting["source"]) == (sign, "language")
+        [value] = alone["reading"]["columns"][0]["values"]
+        assert value["read"].replace("\u00a0", " ") == read
+
+
+@pytest.mark.db
+async def test_a_very_long_number_is_shown_in_full(shop: Any) -> None:
+    """Thirty digits were an answer 500, and twenty-nine were rounded."""
+    app, _ = shop
+    whole, cents = "1" * 30, "2" * 28 + ",5"
+    preview = await _preview(app, f"Widget name;Price\nA;{whole}\nB;{cents}\n")
+    read = [value["read"] for value in preview["reading"]["columns"][0]["values"]]
+    assert read == [",".join(["111"] * 10), "2," + ",".join(["222"] * 9) + ".5"]
+
+
+@pytest.mark.db
+async def test_samples_show_what_cannot_be_read_wherever_it_is(shop: Any) -> None:
+    app, _ = shop
+    rows = "".join(f"W{number};{number},5\n" for number in range(40))
+    preview = await _preview(app, f"Widget name;Price\n{rows}X;lots\n")
+    values = preview["reading"]["columns"][0]["values"]
+    assert values[0]["read"] == "0.5"
+    assert values[-1] == {"row": 42, "written": "lots", "read": None}
+    assert len(values) == 4
+
+
+@pytest.mark.db
+async def test_the_new_preview_needs_the_right_to_create(shop: Any, seed: dict[str, Any]) -> None:
+    """It answers with the fields and the checks of the record type."""
+    app, db = shop
+    preview = await _preview(app, "Widget name;Price\nA;5,5\n")
+    path = f"{IMPORT}/{preview['job']['id']}/preview"
+    body = {"column_mapping": preview["suggested_mapping"]}
+    assert (await _request(app, "POST", path, json=body)).status_code == 200
+    await db.execute("UPDATE meta.permission SET can_create = false WHERE entity_key = $1", WIDGET)
+    invalidate_all_cached()
+    refused = await _request(app, "POST", path, json=body)
+    assert refused.status_code == 403, refused.text
+
+
 # ---------------------------------------------------------------------------
 # Cells that would be read as something else
 # ---------------------------------------------------------------------------
@@ -329,6 +424,31 @@ async def test_a_decimal_comma_without_quotes_makes_a_row_too_long(shop: Any) ->
     [row] = _cells(await _request(app, "GET", f"{IMPORT}/{preview['job']['id']}/errors"))
     assert row["message"].startswith("This row has 3 cells, but there are 2 column headings.")
     assert await _stored(db, "price") == {"B": (Decimal(7),)}
+
+
+@pytest.mark.db
+async def test_the_preview_asks_about_a_number_that_a_comma_cut(shop: Any) -> None:
+    """With one more heading than columns, 1234 and 56 are both in their place."""
+    app, _ = shop
+    preview = await _preview(app, "Widget name,Price,Notes\nA,7,\nB,-1234,56\n")
+    assert preview["reading"]["hint"].startswith("In row 3, “-1234” and “56” are in two columns.")
+    assert "quotes" in preview["reading"]["hint"]
+    assert [row["values"].get("notes") for row in preview["rows"]] == [None, "56"]
+    for harmless in (
+        "Widget name;Price;Notes\nA;1234;56\n",  # no comma could have cut it
+        "Widget name,Price,Pieces\nA,1234,56\n",  # both are numbers of their own
+        "Widget name,Price,Notes\nA,1234,567\n",
+        'Widget name,Price,Notes\nA,"1234,56",\n',
+    ):
+        assert (await _preview(app, harmless))["reading"]["hint"] is None
+
+
+@pytest.mark.db
+async def test_quotes_are_no_advice_for_a_file_without_commas(shop: Any) -> None:
+    app, _ = shop
+    preview = await _preview(app, "Widget name;Price\nA;5;6\n")
+    [problem] = preview["rows"][0]["errors"]
+    assert problem["message"] == "This row has 3 cells, but there are 2 column headings."
 
 
 @pytest.mark.db
@@ -501,6 +621,42 @@ def test_a_computed_number_of_a_workbook_is_the_one_that_it_shows() -> None:
     """
     assert workbook_cell(0.1 + 0.2, percent=False) == Decimal("0.3")
     assert workbook_cell(1.1 * 1.1, percent=True) == Percentage(Decimal(121))
+    for written, read in (
+        ("0.30000000000000004", "0.3"),
+        ("1234.5600000000002", "1234.56"),
+        ("99.999999999999986", "100"),
+    ):
+        assert _number_in_a_workbook(written) == Decimal(read)
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        "12345678901234.56",
+        "1234567890123.401",
+        "-1234567890123456.78",
+        "0.12345678901234567890123456789012",
+        "33.333333333333336",
+        "12345678901234567890",
+    ],
+)
+def test_a_long_number_of_a_workbook_is_not_rounded(written: str) -> None:
+    """A float has fifteen sure digits, and 12345678901234.56 lost its last one."""
+    assert _number_in_a_workbook(written) == Decimal(written)
+    percent = _number_in_a_workbook(written, number_format="0%")
+    assert isinstance(percent, Percentage)
+    assert percent.value.as_tuple().digits == Decimal(written).as_tuple().digits
+
+
+def _number_in_a_workbook(written: str, *, number_format: str = "General") -> Any:
+    """What we read of a cell with this number, which openpyxl would round when it writes."""
+    made = _workbook([["n"], [7.25]], formats={"A2": number_format})
+    out = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(made)) as source, zipfile.ZipFile(out, "w") as target:
+        for name in source.namelist():
+            target.writestr(name, source.read(name).replace(b"<v>7.25<", f"<v>{written}<".encode()))
+    [(_, [cell])] = parse.parse_file("w.xlsx", out.getvalue()).rows
+    return cell
 
 
 # ---------------------------------------------------------------------------
@@ -643,29 +799,34 @@ async def test_a_corrected_error_report_is_read_the_same_way(shop: Any) -> None:
     """The report has the numbers of a workbook as the person writes them."""
     app, db = shop
     rows: list[list[Any]] = [
-        ["Widget name", "Price", "Status"],
-        ["A", 1.234, "Bogus"],
-        ["B", "5,25", "Bogus"],
-        ["=C", 1234.5, "Bogus"],
+        ["Widget name", "Price", "Status", "Discount"],
+        ["A", 1.234, "Bogus", 0.27125],
+        ["B", "5,25", "Bogus", None],
+        ["=C", 1234.5, "Bogus", 0.275],
     ]
-    data = _workbook([rows[0], *rows[1:3], ["'=C", *rows[3][1:]]])
+    data = _workbook(
+        [rows[0], *rows[1:3], ["'=C", *rows[3][1:]]], formats={"D2": "0.000%", "D4": "0.0%"}
+    )
     preview = await _preview(app, data, name="w.xlsx", language="hu")
     assert (await _run_as_suggested(app, preview, language="hu"))["failed"] == 3
     report = await _request(app, "GET", f"{IMPORT}/{preview['job']['id']}/errors")
     corrected = report.text.replace("Bogus", "Lead")
     assert '"1,2340"' in corrected
+    assert '"27,1250%"' in corrected
     again = await _preview(app, corrected, language="en")
     assert (await _run_as_suggested(app, again))["created"] == 3
-    assert await _stored(db, "price") == {
-        "A": (Decimal("1.234"),),
-        "B": (Decimal("5.25"),),
-        "=C": (Decimal("1234.5"),),
+    assert await _stored(db, "price", "discount") == {
+        "A": (Decimal("1.234"), Decimal("27.125")),
+        "B": (Decimal("5.25"), None),
+        "=C": (Decimal("1234.5"), Decimal("27.5")),
     }
 
 
 def test_the_report_writes_numbers_that_have_one_meaning() -> None:
     assert as_written(Decimal("1.2340"), Writing(",")) == "1,2340"
     assert as_written(Decimal("1234.50"), Writing()) == "1234.5"
+    assert as_written(Percentage(Decimal("27.125")), Writing(",")) == "27,1250%"
+    assert as_written(Percentage(Decimal("27.5")), Writing()) == "27.5%"
     assert as_written(None, Writing()) == ""
 
 

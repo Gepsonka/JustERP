@@ -30,6 +30,16 @@ from erp_core.i18n.formats import (
 )
 
 
+def test_a_number_of_any_length_is_formatted_in_full() -> None:
+    """Babel counts with 28 digits: one more was rounded, and two were an error."""
+    long = "-" + "9" * 40 + ".125"
+    assert decimal_places(long) == 3
+    shown = "-9," + ",".join(["999"] * 13)
+    assert format_number(long, locale="en", decimals=3) == f"{shown}.125"
+    assert format_number(long, locale="en") == f"{shown}.125"
+    assert format_number("1" * 30, locale="de", decimals=0) == ".".join(["111"] * 10)
+
+
 def test_format_number_groups_per_locale() -> None:
     assert format_number(1234.5, locale="en") == "1,234.5"
     assert format_number(1234.5, locale="de") == "1.234,5"

@@ -40,7 +40,13 @@ from erp_import_export import access, limits, parse, tables
 from erp_import_export.cells import NUMBER_TYPES, as_written
 from erp_import_export.mapping import Reader, build_values, suggest_mapping
 from erp_import_export.parse import ParsedFile, render_csv, render_xlsx
-from erp_import_export.reading import mapped_columns, reading_view, refuse_clashes, understand
+from erp_import_export.reading import (
+    cut_number,
+    mapped_columns,
+    reading_view,
+    refuse_what_misleads,
+    understand,
+)
 
 MODULE: Final = "import_export"
 
@@ -152,13 +158,18 @@ async def _shown(
         reader.writing,
         language=reader.language,
     )
-    reader = replace(reader, writing=reading.writing)
+    reader = replace(reader, writing=reading.writing, comma_separated=parsed.delimiter == ",")
+    cut = cut_number(parsed, reading.columns)
     sample: list[dict[str, Any]] = []
     for lineno, cells in parsed.rows[: limits.PREVIEW_ROWS]:
         values, cell_errors = build_values(mapping, parsed.columns, cells, fields_by_name, reader)
         sample.append({"row": lineno, "values": _jsonable(values), "errors": cell_errors})
     return {
-        "reading": reading_view(reading, reader=reader),
+        "reading": {
+            **reading_view(reading, reader=reader),
+            "hint": cut
+            and reader.say("import_export.reading.cut", row=str(cut[0]), one=cut[1], two=cut[2]),
+        },
         "rows": sample,
         "validation": await _dry_run(
             engine, entity_key, parsed, mapping, fields_by_name, reader=reader
@@ -306,6 +317,7 @@ async def run_import(
             f"Import {job_id} is running already", code="import_export.error.running"
         )
     parsed = await _stored_upload(engine, job_id)
+    reader = replace(reader, comma_separated=parsed.delimiter == ",")
     fields = await access.importable_fields(engine, entity_key)
     fields_by_name = {field["name"]: field for field in fields}
     _check_targets(column_mapping, fields)
@@ -319,7 +331,7 @@ async def run_import(
             f"Atomic import of {len(parsed.rows)} rows exceeds the cap of {limits.ATOMIC_MAX_ROWS}",
             field_errors=[{"field": "atomic", "message": "too many rows for an atomic import"}],
         )
-    refuse_clashes(
+    refuse_what_misleads(
         understand(
             mapped_columns(parsed, column_mapping, fields_by_name),
             reader.writing,

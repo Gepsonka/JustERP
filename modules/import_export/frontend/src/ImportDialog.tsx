@@ -62,7 +62,13 @@ function errorMessage(error: unknown, t: I18nContextValue["t"]): string {
   if (error instanceof ApiError && error.isForbidden()) return t("import_export.import.forbidden");
   if (error instanceof ApiError && error.status === 404) return t("import_export.import.gone");
   if (isAnonymizing(error)) return t("import_export.anonymizing");
-  return error instanceof Error ? error.message : t("import_export.import.failed");
+  if (!(error instanceof ApiError)) return t("files.request_failed");
+  return error.status >= 500 ? t("import_export.import.failed") : error.message;
+}
+
+/** Whether the same request may work the next time. */
+function isPassing(error: unknown): boolean {
+  return !(error instanceof ApiError) || error.status >= 500;
 }
 
 export function ImportDialog({
@@ -123,6 +129,8 @@ export function ImportDialog({
   );
   const mapped = useMappedPreview(entity, preview, mapping, writing);
   const understood = mapped.settled && mapped.data !== null && isUnderstood(mapped.data.reading);
+  /** Then nothing on this page helps but another file, or leaving a column out. */
+  const contradicts = (mapped.data?.reading.contradictions.length ?? 0) > 0;
   const canRun = preview !== null && missing.length === 0 && understood;
 
   function handleUpload(): void {
@@ -234,13 +242,13 @@ export function ImportDialog({
         ) : null}
 
         {step === "mapping" && preview !== null && mapped.data !== null ? (
-          <div className="flex flex-col gap-3">
+          <div className="flex min-w-0 flex-col gap-3 [overflow-wrap:anywhere]">
             <p className="text-sm text-muted-foreground" aria-live="polite">
               {t("import_export.import.read", {
                 file: fileName,
                 count: preview.columns.length,
               })}{" "}
-              {validationSummary(mapped.data, t)}
+              {contradicts ? null : validationSummary(mapped.data, t)}
             </p>
             {missing.length > 0 ? (
               <p role="alert" className="text-sm text-destructive">
@@ -286,15 +294,28 @@ export function ImportDialog({
               ))}
             </div>
             {mapped.error !== null ? (
-              <p role="alert" className="text-sm text-destructive">
-                {errorMessage(mapped.error, t)}
-              </p>
+              <div className="flex flex-col items-start gap-2">
+                <p role="alert" className="text-sm text-destructive">
+                  {isPassing(mapped.error)
+                    ? t("import_export.import.reading.failed")
+                    : errorMessage(mapped.error, t)}
+                </p>
+                {isPassing(mapped.error) ? (
+                  <Button type="button" variant="outline" size="sm" onClick={mapped.retry}>
+                    {t("import_export.import.reading.again")}
+                  </Button>
+                ) : null}
+              </div>
             ) : null}
             <ReadingSettings
               reading={mapped.data.reading}
+              chosen={writing}
+              state={mapped.settled ? "read" : mapped.error === null ? "loading" : "failed"}
               onChoose={(chosen) => setWriting((previous) => ({ ...previous, ...chosen }))}
             />
-            {mapped.data.rows.some((row) => row.errors.length > 0) ? (
+            {!contradicts &&
+            mapped.settled &&
+            mapped.data.rows.some((row) => row.errors.length > 0) ? (
               <div className="flex flex-col gap-1">
                 <h3 className="text-sm font-medium">{t("import_export.import.problems")}</h3>
                 <ul className="max-h-32 overflow-auto text-sm">

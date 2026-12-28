@@ -8,10 +8,12 @@ because half of its ambiguous values would be wrong without a word.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from decimal import Decimal
+from itertools import islice, pairwise
 from typing import Any, Final, Literal
 
 from erp_core import errors
@@ -22,6 +24,7 @@ from erp_import_export.cells import (
     DATE_TYPES,
     NUMBER_TYPES,
     Cell,
+    Evidence,
     Place,
     Writing,
     as_text,
@@ -37,6 +40,8 @@ from erp_import_export.parse import ParsedFile
 Clash = tuple[Literal["numbers", "dates", "currencies"], Place, Place]
 
 _READ_AS_WRITTEN: Final = NUMBER_TYPES | DATE_TYPES
+#: How an amount with two decimals looks when a comma cuts it.
+_HALVES: Final = re.compile(r"-?[0-9]+,[0-9]{2}")
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,10 +68,8 @@ class Setting:
     source: str
     #: Whether anything in the file depends on it.
     matters: bool
-
-    def view(self) -> dict[str, Any]:
-        """The setting in an API answer."""
-        return {"value": self.value, "source": self.source, "matters": self.matters}
+    #: A value that shows that the file is not written in the chosen way.
+    against: Place | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,6 +81,12 @@ class Reading:
     date_order: Setting
     columns: tuple[MappedColumn, ...]
     clashes: tuple[Clash, ...]
+
+    def disproved(self) -> Iterator[tuple[str, Place]]:
+        """What the person chose although the file can only be read in another way."""
+        for kind, setting in (("numbers", self.decimal_sign), ("dates", self.date_order)):
+            if setting.against is not None:
+                yield kind, setting.against
 
 
 def mapped_columns(
@@ -125,11 +134,22 @@ def understand(columns: tuple[MappedColumn, ...], chosen: Writing, *, language: 
     )
     return Reading(
         writing=Writing(sign, order),
-        decimal_sign=Setting(sign, sign_from, signs.texts),
-        date_order=Setting(order, order_from, orders.texts),
+        decimal_sign=Setting(sign, sign_from, signs.texts, _against(signs, chosen.decimal_sign)),
+        date_order=Setting(order, order_from, orders.texts, _against(orders, chosen.date_order)),
         columns=columns,
         clashes=tuple(clashes),
     )
+
+
+def _against[Way](evidence: Evidence[Way], chosen: Way | None) -> Place | None:
+    """What speaks against the chosen way. With a contradiction, every way has something."""
+    return None if chosen is None or evidence.clash else evidence.against(chosen)
+
+
+def _disproof(kind: str, place: Place) -> tuple[str, dict[str, str]]:
+    """The text key for a way that the file disproves, and what goes into it."""
+    values = {"value": place.text.strip(), "row": str(place.row), "column": place.column}
+    return f"import_export.error.disproved.{kind}", values
 
 
 def _clash_values(clash: Clash) -> tuple[str, dict[str, str]]:
@@ -141,8 +161,11 @@ def _clash_values(clash: Clash) -> tuple[str, dict[str, str]]:
     return f"import_export.error.two_ways.{kind}", values
 
 
-def refuse_clashes(reading: Reading) -> None:
-    """A 400 for a file that contradicts itself, with two of its values."""
+def refuse_what_misleads(reading: Reading) -> None:
+    """A 400 for a file that contradicts itself, or a way of writing that it disproves.
+
+    Some of its values would be wrong then, and not only fail their row.
+    """
     for clash in reading.clashes:
         key, values = _clash_values(clash)
         kind, one, two = clash
@@ -156,6 +179,17 @@ def refuse_clashes(reading: Reading) -> None:
                 for place in (one, two)
             ],
         )
+    for way, place in reading.disproved():
+        key, values = _disproof(way, place)
+        raise errors.ValidationError(
+            f"Invalid file: {place.text!r} in row {place.row} shows that its {way} are written"
+            " in another way",
+            code=key,
+            params=values,
+            field_errors=[
+                {"field": f"row_{place.row}", "message": f"{place.column}: {place.text}"}
+            ],
+        )
 
 
 def reading_view(reading: Reading, *, reader: Reader) -> dict[str, Any]:
@@ -164,41 +198,95 @@ def reading_view(reading: Reading, *, reader: Reader) -> dict[str, Any]:
     for clash in reading.clashes:
         key, values = _clash_values(clash)
         contradictions.append(reader.say(key, **values))
+    problems = {}
+    for kind, place in reading.disproved():
+        key, values = _disproof(kind, place)
+        problems[kind] = reader.say(key, **values)
     return {
-        "decimal_sign": reading.decimal_sign.view(),
-        "date_order": reading.date_order.view(),
+        "decimal_sign": _setting_view(reading.decimal_sign, problems.get("numbers")),
+        "date_order": _setting_view(reading.date_order, problems.get("dates")),
         "contradictions": contradictions,
         "columns": [
             {
                 "column": column.name,
                 "field": column.field,
-                "values": [_sample(column, row, cell, reader) for row, cell in _telling(column)],
+                "values": [
+                    {"row": row, "written": as_text(cell), "read": read}
+                    for row, cell, read in _telling(column, reader)
+                ],
             }
             for column in reading.columns
         ],
     }
 
 
-def _telling(column: MappedColumn) -> list[tuple[int, Cell]]:
-    """A few different cells: first those with more than digits, which show how they are read."""
+def _setting_view(setting: Setting, problem: str | None) -> dict[str, Any]:
+    return {
+        "value": setting.value,
+        "source": setting.source,
+        "matters": setting.matters,
+        "problem": problem,
+    }
+
+
+def _telling(column: MappedColumn, reader: Reader) -> list[tuple[int, Cell, str | None]]:
+    """A few different cells and how they are read, in the order of the file.
+
+    First some that can't be read, wherever they are, and then those with more
+    than digits, which show the way of reading.
+    """
     row_of: dict[Cell, int] = {}
     for row, cell in column.cells:
         row_of.setdefault(cell, row)
-    plain_last = sorted(row_of, key=lambda cell: as_text(cell).strip().isdigit())
-    return sorted(
-        ((row_of[cell], cell) for cell in plain_last[: limits.SAMPLE_VALUES]),
-        key=lambda found: found[0],
+    unreadable = list(
+        islice(
+            (cell for cell in row_of if not _is_read(column, cell, reader)),
+            limits.UNREADABLE_SAMPLES,
+        )
     )
+    rest = sorted(
+        (cell for cell in row_of if cell not in unreadable),
+        key=lambda cell: as_text(cell).strip().isdigit(),
+    )
+    chosen = sorted([*unreadable, *rest][: limits.SAMPLE_VALUES], key=row_of.__getitem__)
+    return [(row_of[cell], cell, _sample(column, cell, reader)) for cell in chosen]
 
 
-def _sample(column: MappedColumn, row: int, cell: Cell, reader: Reader) -> dict[str, Any]:
+def _is_read(column: MappedColumn, cell: Cell, reader: Reader) -> bool:
+    try:
+        coerce_value({"name": column.field, "type": column.type}, cell, reader)
+    except ValueError:
+        return False
+    return True
+
+
+def _sample(column: MappedColumn, cell: Cell, reader: Reader) -> str | None:
     try:
         value = coerce_value({"name": column.field, "type": column.type}, cell, reader)
     except ValueError:
-        read = None
-    else:
-        read = _shown(value, column.type, reader.language)
-    return {"row": row, "written": as_text(cell), "read": read}
+        return None
+    return _shown(value, column.type, reader.language)
+
+
+def cut_number(
+    parsed: ParsedFile, columns: tuple[MappedColumn, ...]
+) -> tuple[int, str, str] | None:
+    """A row with what may be the two halves of ``1234,56``: the comma split the cells.
+
+    Nobody can know it, because 1234 and 56 can be two values. So this is a hint,
+    and only where the second one goes into no number of its own.
+    """
+    if parsed.delimiter != ",":
+        return None
+    numbers = {column.name for column in columns if column.type in NUMBER_TYPES}
+    for index, (name, after) in enumerate(pairwise(parsed.columns)):
+        if name not in numbers or after in numbers:
+            continue
+        for row, cells in parsed.rows:
+            one, two = cells[index], cells[index + 1]
+            if isinstance(one, str) and isinstance(two, str) and _HALVES.fullmatch(f"{one},{two}"):
+                return row, one, two
+    return None
 
 
 def _shown(value: Any, kind: str, language: str) -> str:

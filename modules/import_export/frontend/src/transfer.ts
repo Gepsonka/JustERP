@@ -10,7 +10,8 @@ import {
   useSessionStore,
   type I18nContextValue,
 } from "@justerp/engine";
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
 import {
   downloadExport,
   downloadImportErrors,
@@ -56,7 +57,7 @@ export function usePreviewImport(entity: string) {
 /**
  * How the upload is read with this mapping and way of writing. The first
  * preview has the answer for the suggested ones. While a new answer is on its
- * way the last one stays, with `isPlaceholderData`.
+ * way, and when none came, the last one stays, and `settled` is false.
  */
 export function useMappedPreview(
   entity: string,
@@ -72,7 +73,6 @@ export function useMappedPreview(
   const query = useQuery({
     queryKey: [...transferKeys.job("import", entity, preview?.job.id ?? "none"), mapping, writing],
     enabled: preview !== null && !suggested,
-    placeholderData: keepPreviousData,
     gcTime: 0,
     retry: false,
     queryFn: ({ signal }): Promise<MappedPreview> => {
@@ -80,11 +80,16 @@ export function useMappedPreview(
       return previewImportAgain(entity, preview.job.id, mapping, writing, { signal });
     },
   });
-  if (suggested) return { data: preview, error: null, settled: true };
+  const [last, setLast] = useState<{ of: ImportPreview; answer: MappedPreview } | null>(null);
+  const current = suggested ? preview : query.data;
+  if (preview !== null && current && last?.answer !== current) {
+    setLast({ of: preview, answer: current });
+  }
   return {
-    data: query.data ?? preview,
-    error: query.error,
-    settled: query.isSuccess && !query.isPlaceholderData,
+    data: current ?? (last !== null && last.of === preview ? last.answer : preview),
+    error: suggested || query.isFetching ? null : query.error,
+    settled: suggested || query.isSuccess,
+    retry: () => void query.refetch(),
   };
 }
 

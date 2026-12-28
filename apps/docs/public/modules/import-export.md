@@ -107,11 +107,13 @@ The wizard suggests both from the file. Only a value that can be read in one way
 counts, such as `1.234,56` or `31.01.2026`. If the file has none, your language
 decides. If your language would not fit, you have to choose. The table below the
 settings shows a few values of each column as the file has them and as they are
-read, the dates with the name of the month. **Check them before you continue**,
-and change the setting if they are wrong.
+read, the dates with the name of the month. If some values of a column can't be read, the table has two of them. **Check
+the values before you continue**, and change the setting if they are wrong.
 
 A value that does not fit the setting is an error of its row, with the value and
-the column in the message. If the file writes numbers, dates or currencies in two
+the column in the message. If it shows that the file is written in the other way,
+the import does not start with this setting: other values would be stored wrong
+without a word. If the file writes numbers, dates or currencies in two
 ways, the wizard shows a row for each and the import does not start: correct the
 file first.
 
@@ -121,7 +123,7 @@ file first.
 | Negative numbers               | Takes `-5`, `5-` and `(5)`                                                                                                                                    |
 | Currency (`1 234,56 Ft`, `€5`) | Takes it in currency fields and **drops** it; the currency of the record is its own field. Two currencies in the import are refused                           |
 | Percent (`27%`)                | Takes it in percent fields, as `27`                                                                                                                           |
-| Whole numbers                  | Refuses decimals, also `5.0`                                                                                                                                  |
+| Whole numbers                  | Takes decimals only if they are zeros: `1.000` is one with a decimal point, and a thousand with a decimal comma                                               |
 | ISO dates (`2026-04-03`)       | Takes them with every setting                                                                                                                                 |
 | Dates                          | Takes points, slashes, hyphens and spaces: `2026. 04. 03.`, `3/4/2026`. Refuses years with two digits, names of months and `20260403`                         |
 | Anything else                  | Refuses it, such as `1e5`, `5,` or `12 kg`                                                                                                                    |
@@ -129,6 +131,14 @@ file first.
 In an **XLSX** file, cells that are numbers or dates in the spreadsheet are taken
 as they are, whatever the setting; it is only for cells with text. Dates before
 1 March 1900 are refused, because spreadsheet programs disagree about them.
+Spreadsheets keep about fifteen digits of a number. A remainder of computing behind
+them is dropped (`0.30000000000000004` is `0.3`); a number that really has more digits
+keeps them.
+
+In a **CSV** file with commas between the cells, an amount such as `1234,56` needs
+quotes (`"1234,56"`). Without them it is two cells. The import refuses a row with
+more cells than headings. If there is a heading for the second half, only you can
+tell, so the wizard asks when two cells look like one amount.
 
 A file that JustERP exported can be imported again without a loss, whatever the
 language of the person who exported it, and also after Excel opened and saved it.

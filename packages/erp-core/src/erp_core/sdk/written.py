@@ -151,7 +151,7 @@ def _plain_number(text: str) -> Decimal:
         other = _unsigned(text.removeprefix("-"), ",")
     except ValueError:
         return value
-    if other != abs(value):
+    if other != value.copy_abs():
         raise ValueError("can be read in two ways")
     return value
 
@@ -176,7 +176,8 @@ def read_amount(text: str, sign: DecimalSign | None) -> tuple[Decimal, str | Non
         if rest == before:
             break
     value = _unsigned(rest, sign)
-    return (-value if minus == "-" else value), currency
+    # Not `-value`, which rounds to 28 digits.
+    return (value.copy_negate() if minus == "-" and value else value), currency
 
 
 def read_number(text: str, sign: DecimalSign | None) -> Decimal:

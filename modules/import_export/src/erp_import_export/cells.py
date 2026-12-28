@@ -9,9 +9,10 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
+from types import MappingProxyType
 from typing import Any, Final
 
 from erp_core.sdk.written import (
@@ -90,9 +91,19 @@ def _without_zeros(value: Decimal) -> str:
 
 def as_written(cell: Cell | None, writing: Writing) -> str:
     """A cell of the file in the error report, which people correct and import again."""
-    if isinstance(cell, Decimal):
-        return write_number(Decimal(_without_zeros(cell)), writing.decimal_sign or ".")
-    return "" if cell is None else as_text(cell)
+    match cell:
+        case None:
+            return ""
+        case Decimal():
+            return _number_as_written(cell, writing)
+        case Percentage(value):
+            return f"{_number_as_written(value, writing)}%"
+        case _:
+            return as_text(cell)
+
+
+def _number_as_written(value: Decimal, writing: Writing) -> str:
+    return write_number(Decimal(_without_zeros(value)), writing.decimal_sign or ".")
 
 
 # ---------------------------------------------------------------------------
@@ -102,6 +113,8 @@ def as_written(cell: Cell | None, writing: Writing) -> str:
 _FORMAT_TEXT: Final = re.compile(r'"[^"]*"|\\.|\[[^\]]*\]|_.')
 #: Excel counts a 29 February 1900 that never was, and other programs don't.
 _FIRST_SURE_DAY: Final = date(1900, 3, 1)
+#: With at most so many digits left of fifteen, the rest is a remainder of computing.
+_SURELY_COMPUTED: Final = 12
 
 
 def shows_percent(number_format: str) -> bool:
@@ -109,14 +122,19 @@ def shows_percent(number_format: str) -> bool:
     return "%" in _FORMAT_TEXT.sub("", number_format)
 
 
-def workbook_cell(value: Any, *, percent: bool) -> Cell | None:
-    """A value of openpyxl. Empty texts are no value."""
+def workbook_cell(
+    value: Any, *, percent: bool, long_numbers: Mapping[float, str] = MappingProxyType({})
+) -> Cell | None:
+    """A value of openpyxl. Empty texts are no value.
+
+    ``long_numbers`` has the numbers that a float can't hold, as the file writes them.
+    """
     cell: Cell | None
     match value:
         case bool() | time():
             cell = value
         case int() | float():
-            cell = _workbook_number(value, percent=percent)
+            cell = _workbook_number(value, long_numbers.get(value), percent=percent)
         case datetime() | date():
             day = value.date() if isinstance(value, datetime) else value
             cell = value if day >= _FIRST_SURE_DAY else Doubtful(str(value))
@@ -128,21 +146,31 @@ def workbook_cell(value: Any, *, percent: bool) -> Cell | None:
     return cell
 
 
-def _workbook_number(value: float, *, percent: bool) -> Cell:
-    """A workbook holds 0.1 + 0.2 as 0.30000000000000004 and shows fifteen digits."""
+def _workbook_number(value: float, written: str | None, *, percent: bool) -> Cell:
+    """A workbook holds 0.1 + 0.2 as 0.30000000000000004 and shows fifteen digits.
+
+    Such a remainder comes behind zeros or nines. Any other digit behind the
+    fifteenth is a part of the number, and it stays.
+    """
     number = Decimal(value if isinstance(value, int) else format(value, ".15g"))
     if not number.is_finite():
         return str(value)
-    return Percentage(number * 100) if percent else number
+    if written is not None and len(number.normalize().as_tuple().digits) > _SURELY_COMPUTED:
+        number = Decimal(written)
+    if not percent:
+        return number
+    # Not `number * 100`, which rounds to 28 digits.
+    sign, digits, exponent = number.as_tuple()
+    return Percentage(Decimal((sign, digits, int(exponent) + 2)))
 
 
 # ---------------------------------------------------------------------------
 # Reading a cell for a field
 # ---------------------------------------------------------------------------
 def _read_whole(text: str, sign: DecimalSign | None) -> int:
-    """No decimals, also no zeros: ``1.000`` in a column of whole numbers is a thousand."""
+    """With a decimal point ``1.000`` is one, and with a comma it is a thousand."""
     number = read_number(text, sign)
-    if number.as_tuple().exponent != 0:
+    if number != int(number):
         raise ValueError("not a whole number")
     return int(number)
 
@@ -232,6 +260,12 @@ class Evidence[Way]:
     texts: bool = False
     standard: bool = False
     clash: tuple[Place, Place] | None = None
+    #: The first value of each set of ways that fits one.
+    first: Mapping[frozenset[Way], Place] = field(default_factory=dict)
+
+    def against(self, way: Way) -> Place | None:
+        """A value that can be read, but not in this ``way``."""
+        return next((place for fits, place in self.first.items() if way not in fits), None)
 
 
 def _gather[Way](
@@ -250,7 +284,7 @@ def _gather[Way](
     clash = next(
         ((a, b) for one, a in first.items() for two, b in first.items() if not one & two), None
     )
-    return Evidence(ways, texts, standard, clash)
+    return Evidence(ways, texts, standard, clash, first)
 
 
 def numbers_seen(cells: Iterable[tuple[Place, str]]) -> Evidence[DecimalSign]:

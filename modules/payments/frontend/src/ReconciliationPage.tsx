@@ -1,10 +1,4 @@
-import {
-  formatCurrencyDecimal,
-  formatDate,
-  getDecimalSeparators,
-  parseDecimalInput,
-  useI18n,
-} from "@justerp/engine";
+import { formatCurrencyDecimal, formatDate, parseDecimalInput, useI18n } from "@justerp/engine";
 import {
   Button,
   Dialog,
@@ -497,8 +491,9 @@ function ImportDialog({
   const [statementDate, setStatementDate] = useState("");
   const [opening, setOpening] = useState("");
   const [closing, setClosing] = useState("0");
-  const [decimalSign, setDecimalSign] = useState<DecimalSign>(() => usualDecimalSign(language));
-  const [dateOrder, setDateOrder] = useState<DateOrder>(() => usualDateOrder(language));
+  // Null leaves it to the file. What the file does not show is asked for, not guessed.
+  const [decimalSign, setDecimalSign] = useState<DecimalSign | null>(null);
+  const [dateOrder, setDateOrder] = useState<DateOrder | null>(null);
   const [dateColumn, setDateColumn] = useState("Date");
   const [descriptionColumn, setDescriptionColumn] = useState("Description");
   const [amountColumn, setAmountColumn] = useState("Amount");
@@ -510,6 +505,11 @@ function ImportDialog({
   async function onFile(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
     if (file === undefined) return;
+    // They were for the last file.
+    setDone(null);
+    setError(null);
+    setDecimalSign(null);
+    setDateOrder(null);
     setFileName(file.name);
     setCsv(
       await new Promise<string>((resolve, reject) => {
@@ -523,6 +523,7 @@ function ImportDialog({
   }
 
   async function onImport() {
+    setDone(null);
     if (csv === "" || statementDate === "") {
       setError(t("payments.reconciliation.import_failed"));
       return;
@@ -542,8 +543,8 @@ function ImportDialog({
         opening_balance: openingBalance,
         closing_balance: closingBalance,
         csv_text: csv,
-        decimal_sign: decimalSign,
-        date_order: dateOrder,
+        ...(decimalSign === null ? {} : { decimal_sign: decimalSign }),
+        ...(dateOrder === null ? {} : { date_order: dateOrder }),
         source_file_name: fileName === "" ? undefined : fileName,
         mapping: {
           date: dateColumn,
@@ -552,7 +553,11 @@ function ImportDialog({
           ...(referenceColumn === "" ? {} : { reference: referenceColumn }),
         },
       });
-      setDone(t("payments.reconciliation.import_done", { count: String(result.line_count) }));
+      setDone(
+        result.created
+          ? t("payments.reconciliation.import_done", { count: result.line_count })
+          : t("payments.reconciliation.import_repeated"),
+      );
       onImported();
     } catch (caught) {
       setError(
@@ -706,20 +711,9 @@ const DATE_WAYS: Record<DateOrder, string> = {
   mdy: "payments.reconciliation.import_dates_mdy",
 };
 
-function usualDecimalSign(language: string): DecimalSign {
-  return getDecimalSeparators(language).decimal === "," ? "," : ".";
-}
+const AS_THE_FILE_SHOWS = "file";
 
-function usualDateOrder(language: string): DateOrder {
-  const order = new Intl.DateTimeFormat(language)
-    .formatToParts()
-    .map(({ type }) => type.charAt(0))
-    .filter((part) => "ymd".includes(part))
-    .join("");
-  return order === "dmy" || order === "mdy" ? order : "ymd";
-}
-
-/** How the file writes something. What does not fit is refused, never guessed. */
+/** How the file writes something; null takes what the file proves. */
 function WaySelect<Way extends string>({
   id,
   label,
@@ -730,20 +724,27 @@ function WaySelect<Way extends string>({
 }: {
   id: string;
   label: string;
-  value: Way;
+  value: Way | null;
   ways: Record<Way, string>;
-  onChange: (way: Way) => void;
+  onChange: (way: Way | null) => void;
   disabled: boolean;
 }): JSX.Element {
   const { t } = useI18n();
   return (
     <div className="flex flex-col gap-1.5">
       <Label htmlFor={id}>{label}</Label>
-      <Select value={value} disabled={disabled} onValueChange={(way) => onChange(way as Way)}>
+      <Select
+        value={value ?? AS_THE_FILE_SHOWS}
+        disabled={disabled}
+        onValueChange={(way) => onChange(way === AS_THE_FILE_SHOWS ? null : (way as Way))}
+      >
         <SelectTrigger id={id}>
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
+          <SelectItem value={AS_THE_FILE_SHOWS}>
+            {t("payments.reconciliation.import_as_the_file_shows")}
+          </SelectItem>
           {(Object.keys(ways) as Way[]).map((way) => (
             <SelectItem key={way} value={way}>
               {t(ways[way])}

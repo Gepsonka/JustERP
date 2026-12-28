@@ -73,7 +73,7 @@ describe("validationSummary", () => {
 
   it("counts the problem rows for the review step", () => {
     expect(validationSummary(preview(8, 2), t)).toBe(
-      'import_export.import.sample.invalid {"invalid":2,"valid":8,"total":10}',
+      'import_export.import.sample.invalid {"invalid":2,"total":10}',
     );
   });
 
@@ -84,9 +84,10 @@ describe("validationSummary", () => {
 
 function understood(): FileReading {
   return {
-    decimal_sign: { value: ",", source: "file", matters: true },
-    date_order: { value: null, source: "undecided", matters: false },
+    decimal_sign: { value: ",", source: "file", matters: true, problem: null },
+    date_order: { value: null, source: "undecided", matters: false, problem: null },
     contradictions: [],
+    hint: null,
     columns: [],
   };
 }
@@ -98,5 +99,7 @@ describe("isUnderstood", () => {
     expect(isUnderstood({ ...reading, contradictions: ["two ways"] })).toBe(false);
     const date_order = { ...reading.date_order, matters: true };
     expect(isUnderstood({ ...reading, date_order })).toBe(false);
+    const decimal_sign = { ...reading.decimal_sign, problem: "The file is not written so." };
+    expect(isUnderstood({ ...reading, decimal_sign })).toBe(false);
   });
 });

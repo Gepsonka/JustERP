@@ -28,9 +28,10 @@ const COLUMNS = [
 ];
 const PREVIEW = {
   reading: {
-    decimal_sign: { value: ".", source: "language", matters: false },
-    date_order: { value: "mdy", source: "language", matters: false },
+    decimal_sign: { value: ".", source: "language", matters: false, problem: null },
+    date_order: { value: "mdy", source: "language", matters: false, problem: null },
     contradictions: [] as string[],
+    hint: null as string | null,
     columns: [],
   },
   job: { id: "job-1" },
@@ -270,7 +271,9 @@ describe("importing", () => {
     const dialog = await openDialog("Import");
     await userEvent.upload(dialog.getByLabelText("Spreadsheet file"), new File(["a"], "a.csv"));
     await userEvent.click(dialog.getByRole("button", { name: "Upload and preview" }));
-    expect(await dialog.findByText("a.csv: 1 column. 1 sample row looks valid.")).toBeVisible();
+    expect(
+      await dialog.findByText("a.csv: 1 column. 1 row checked, no problems found."),
+    ).toBeVisible();
     await userEvent.click(dialog.getByRole("button", { name: "Continue" }));
     expect(client.getQueryState(list)?.isInvalidated).toBe(false);
     await userEvent.click(dialog.getByRole("button", { name: "Run import" }));
@@ -286,8 +289,9 @@ describe("how the file writes numbers and dates", () => {
       ...PREVIEW,
       reading: {
         ...PREVIEW.reading,
-        decimal_sign: { value, source, matters: true },
+        decimal_sign: { value, source, matters: true, problem: null as string | null },
         contradictions: [] as string[],
+        hint: null as string | null,
         columns: [
           { column: "Credit", field: "credit", values: [{ row: 2, written: "1,234", read }] },
         ],
@@ -375,17 +379,143 @@ describe("how the file writes numbers and dates", () => {
     await waitFor(() => expect(dialog.getByRole("button", { name: "Continue" })).toBeEnabled());
   });
 
-  it("says that the file contradicts itself, and does not go on", async () => {
-    const preview = amount(",", "language", "1.234") as typeof PREVIEW;
+  it("says that the file contradicts itself, without advice that can't help", async () => {
+    const preview = amount(null, "undecided", null) as typeof PREVIEW;
     const contradiction = "The numbers in this file are written in two ways.";
-    serveReading({ ...preview, reading: { ...preview.reading, contradictions: [contradiction] } }, [
-      500,
-      {},
-    ]);
+    const rows = [{ row: 2, values: {}, errors: [{ field: "credit", message: "Say how." }] }];
+    serveReading(
+      { ...preview, rows, reading: { ...preview.reading, contradictions: [contradiction] } },
+      [500, {}],
+    );
     show();
     const dialog = await upload();
     expect(dialog.getByRole("alert")).toHaveTextContent(contradiction);
     expect(dialog.getByRole("button", { name: "Continue" })).toBeDisabled();
+    expect(dialog.queryByRole("combobox", { name: "Numbers are written" })).toBeNull();
+    expect(dialog.queryByText(/Choose the right one|Say how|checked/)).not.toBeInTheDocument();
+  });
+
+  it("asks about two cells that may be one number", async () => {
+    const preview = amount(",", "language", "1.234") as typeof PREVIEW;
+    const hint = "In row 2, “1234” and “56” are in two columns.";
+    serveReading({ ...preview, reading: { ...preview.reading, hint } }, [500, {}]);
+    show();
+    const dialog = await upload();
+    expect(dialog.getByText(hint)).toBeVisible();
+    expect(dialog.getByRole("button", { name: "Continue" })).toBeEnabled();
+  });
+
+  /** Answers of the new preview that the test gives when it wants to. */
+  function serveLater(first: object): ((answer: Response | Error) => void)[] {
+    const waiting: ((answer: Response | Error) => void)[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string) =>
+        url.endsWith("/preview")
+          ? new Promise<Response>((resolve, reject) => {
+              waiting.push((answer) =>
+                answer instanceof Error ? reject(answer) : resolve(answer),
+              );
+            })
+          : Promise.resolve(new Response(JSON.stringify(first), { status: 201 })),
+      ),
+    );
+    return waiting;
+  }
+
+  it("shows the choice at once, and waits for the values before it goes on", async () => {
+    const waiting = serveLater(amount(".", "language", "1,234"));
+    show();
+    const dialog = await upload();
+    expect(dialog.getByRole("button", { name: "Continue" })).toBeEnabled();
+    await choose(dialog, "With a decimal comma (1234,56)");
+    const numbers = dialog.getByRole("combobox", { name: "Numbers are written" });
+    expect(numbers).toHaveTextContent("With a decimal comma (1234,56)");
+    expect(numbers).not.toHaveAccessibleDescription();
+    expect(dialog.getByText("Reading…")).toBeVisible();
+    // The old values are not what this choice makes of the file.
+    expect(dialog.queryByRole("cell")).not.toBeInTheDocument();
+    expect(dialog.getByRole("button", { name: "Continue" })).toBeDisabled();
+    waiting[0]?.(new Response(JSON.stringify(amount(",", "chosen", "1.234")), { status: 200 }));
+    expect(await dialog.findByRole("cell", { name: "1.234" })).toBeVisible();
+    expect(dialog.getByRole("button", { name: "Continue" })).toBeEnabled();
+    expect(dialog.queryByText("Reading…")).not.toBeInTheDocument();
+  });
+
+  it("keeps the choice when reading again fails, and tries again", async () => {
+    const waiting = serveLater(amount(".", "language", "1,234"));
+    show();
+    const dialog = await upload();
+    await choose(dialog, "With a decimal comma (1234,56)");
+    waiting[0]?.(new TypeError("Failed to fetch"));
+    expect(await dialog.findByRole("alert")).toHaveTextContent(
+      "The file could not be read again. Your choices are kept.",
+    );
+    const numbers = dialog.getByRole("combobox", { name: "Numbers are written" });
+    expect(numbers).toHaveTextContent("With a decimal comma (1234,56)");
+    expect(dialog.queryByRole("cell")).not.toBeInTheDocument();
+    expect(dialog.getByRole("button", { name: "Continue" })).toBeDisabled();
+    await userEvent.click(dialog.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(waiting).toHaveLength(2));
+    waiting[1]?.(new Response(JSON.stringify(amount(",", "chosen", "1.234")), { status: 200 }));
+    expect(await dialog.findByRole("cell", { name: "1.234" })).toBeVisible();
+    expect(dialog.queryByRole("alert")).not.toBeInTheDocument();
+    expect(dialog.getByRole("button", { name: "Continue" })).toBeEnabled();
+  });
+
+  it("does not go on with a way that the file disproves, and says why", async () => {
+    const second = amount(".", "chosen", "1,234") as {
+      reading: { decimal_sign: { problem: string | null } };
+    };
+    second.reading.decimal_sign.problem = "“1234,56” in row 3 is not written in this way.";
+    const waiting = serveLater(amount(",", "file", "1.234"));
+    show();
+    const dialog = await upload();
+    await choose(dialog, "With a decimal point (1234.56)");
+    waiting[0]?.(new Response(JSON.stringify(second), { status: 200 }));
+    expect(await dialog.findByRole("alert")).toHaveTextContent("“1234,56” in row 3");
+    const numbers = dialog.getByRole("combobox", { name: "Numbers are written" });
+    expect(numbers).toBeInvalid();
+    expect(numbers).toHaveAccessibleDescription(/not written in this way/);
+    expect(dialog.getByRole("button", { name: "Continue" })).toBeDisabled();
+    // Choosing again takes the sentence away: it was about the other choice.
+    await choose(dialog, "With a decimal comma (1234,56)");
+    expect(numbers).not.toHaveAccessibleDescription(/not written in this way/);
+  });
+
+  it("does not take the choice for the next file", async () => {
+    const bodies = serveReading(amount(".", "language", "1,234"), [
+      200,
+      amount(",", "chosen", "1.234"),
+    ]);
+    show();
+    const dialog = await upload();
+    await choose(dialog, "With a decimal comma (1234,56)");
+    await dialog.findByRole("cell", { name: "1.234" });
+    await userEvent.click(dialog.getByRole("button", { name: "Back" }));
+    await userEvent.upload(dialog.getByLabelText("Spreadsheet file"), new File(["b"], "b.csv"));
+    await userEvent.click(dialog.getByRole("button", { name: "Upload and preview" }));
+    const numbers = await dialog.findByRole("combobox", { name: "Numbers are written" });
+    expect(numbers).toHaveTextContent("With a decimal point (1234.56)");
+    await userEvent.click(dialog.getByRole("button", { name: "Continue" }));
+    await userEvent.click(dialog.getByRole("button", { name: "Run import" }));
+    await dialog.findByText("1 created, 0 failed, of 1 rows.");
+    expect(bodies.at(-1)).toMatchObject({ decimal_sign: "." });
+  });
+
+  it("counts the problems of the last reading, and marks what can't be read", async () => {
+    const second = {
+      ...amount(",", "chosen", null),
+      validation: { rows_checked: 3, valid: 1, invalid: 2, row_errors: [] },
+    };
+    serveReading(amount(".", "language", "1,234"), [200, second]);
+    show();
+    const dialog = await upload();
+    expect(dialog.getAllByRole("cell")[1]).not.toHaveClass("text-destructive");
+    await choose(dialog, "With a decimal comma (1234,56)");
+    expect(await dialog.findByText(/3 rows checked, 2 with problems\./)).toBeVisible();
+    expect(dialog.getByRole("cell", { name: "Can't be read" })).toHaveClass("text-destructive");
+    expect(dialog.getByRole("cell", { name: "1,234" })).not.toHaveClass("text-destructive");
   });
 
   it("does not go on with an old answer when reading again failed", async () => {

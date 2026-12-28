@@ -17,9 +17,10 @@ const ENTITY = "test.Customer";
 /** The amount "1,234" as a person reads it with each decimal sign. */
 function reading(sign: "," | ".", source: "language" | "chosen"): object {
   return {
-    decimal_sign: { value: sign, source, matters: true },
-    date_order: { value: "mdy", source: "language", matters: false },
+    decimal_sign: { value: sign, source, matters: true, problem: null },
+    date_order: { value: "mdy", source: "language", matters: false, problem: null },
     contradictions: [],
+    hint: null,
     columns: [
       {
         column: "Credit",
@@ -240,7 +241,7 @@ test.describe("import and export", () => {
         buffer: Buffer.from("Customer name,Email,Phone\nAcme,acme@example.com,\n"),
       });
       await dialog.getByRole("button", { name: "Upload and preview" }).click();
-      await expect(dialog.getByText("2 sample rows look valid.")).toBeVisible();
+      await expect(dialog.getByText("2 rows checked, no problems found.")).toBeVisible();
 
       // Change the Phone mapping from skipped to the phone field.
       await dialog.getByLabel("Phone").click();

@@ -45,6 +45,8 @@ export interface WritingSetting<Way extends string> {
   source: "chosen" | "file" | "language" | "undecided";
   /** Whether anything in the file depends on it. */
   matters: boolean;
+  /** Why the chosen way can't be right, if the file disproves it; the import is refused. */
+  problem: string | null;
 }
 
 /** How the file writes numbers and dates, with a few of its values. */
@@ -53,6 +55,8 @@ export interface FileReading {
   date_order: WritingSetting<DateOrder>;
   /** Sentences about values that no single way fits; the import is refused. */
   contradictions: string[];
+  /** A question about two cells that may be one number, which no rule can answer. */
+  hint: string | null;
   columns: {
     column: string;
     field: string;

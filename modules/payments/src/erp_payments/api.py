@@ -136,11 +136,11 @@ class StatementImportRequest(BaseModel):
         default=None, min_length=1, max_length=1, description="Read from the file if left out"
     )
     date_order: Literal["ymd", "dmy", "mdy"] | None = Field(
-        default=None, description="How the file writes dates; without it only ISO dates are read"
+        default=None, description="How the file writes dates; left out, the file must show it"
     )
     decimal_sign: Literal[",", "."] | None = Field(
         default=None,
-        description="What the file puts before the decimals; without it only 1234.56 is read",
+        description="What the file puts before the decimals; left out, the file must show it",
     )
     source_file_name: str | None = Field(default=None, description="Original file name")
     period_start: date | None = Field(default=None, description="Statement period start")
@@ -263,7 +263,10 @@ async def import_statement_route(
     tx: TransactionContext,
     registries: RegistriesContext,
 ) -> ImportResponse:
-    """Import a CSV batch; re-importing the same file returns the same statement."""
+    """Import a CSV batch; re-importing the same file returns the same statement.
+
+    ``created`` is false then, and nothing changed, whatever the settings say.
+    """
     engine = _engine(ctx, tx, registries)
     bank = await read_document(engine, BANK_ACCOUNT, body.bank_account)
     if (

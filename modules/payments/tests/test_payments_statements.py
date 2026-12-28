@@ -438,7 +438,9 @@ async def test_import_uses_explicit_money_separators_and_currency_places(
     refused = await _import(app, bank["id"], csv_text=csv_text, delimiter=";")
     assert refused.status_code == 400, refused.text
     # One sentence for the person, and nothing beside it that the dialog would add.
-    assert refused.json()["detail"].startswith("Row 2: “1.234,56” is not an amount")
+    assert refused.json()["detail"].startswith(
+        "Nothing was imported. “1.234,56” in row 2 can't be read as an amount."
+    )
     assert not refused.json().get("errors")
 
 
@@ -969,6 +971,55 @@ async def test_statement_import_defaults_a_blank_opening_balance_to_zero(
     )
     assert nulled.status_code == 200, nulled.text
     assert Decimal(nulled.json()["statement"]["opening_balance"]) == Decimal(0)
+
+
+async def test_an_import_with_the_wrong_dates_can_be_made_good(
+    payments_tenants: dict[str, Any],
+) -> None:
+    """The way that the dialog describes when the file was imported before."""
+    tenants = payments_tenants
+    app = app_for(tenants["users"]["admin"], ("Tenant Admin",))
+    bank = await create_bank_account(app, account=tenants["accounts"]["6700"])
+    body = {
+        "bank_account": bank["id"],
+        "statement_date": "2026-04-30",
+        "closing_balance": "12",
+        "csv_text": "Date;Description;Amount\n03.04.2026;A;5,00\n05.04.2026;B;7,00\n",
+        "mapping": {"date": "Date", "description": "Description", "amount": "Amount"},
+    }
+
+    async def imported(**settings: str) -> Any:
+        return await api_request(
+            app, "POST", "/api/v1/payments/statements/import", json={**body, **settings}
+        )
+
+    async def lines() -> list[dict[str, Any]]:
+        listed = await api_request(app, "GET", f"/api/v1/resource/{LINE}?order_by=line_date")
+        found: list[dict[str, Any]] = listed.json()["items"]
+        return found
+
+    undecided = await imported()
+    assert undecided.status_code == 400, undecided.text
+    assert undecided.json()["detail"].startswith("Nothing was imported. “03.04.2026” in row 2")
+    assert await lines() == []
+    wrong = await imported(date_order="mdy")
+    assert wrong.json()["created"] is True, wrong.text
+    assert [line["line_date"] for line in await lines()] == ["2026-03-04", "2026-05-04"]
+    again = await imported(date_order="dmy")
+    assert again.json()["created"] is False
+    assert [line["line_date"] for line in await lines()] == ["2026-03-04", "2026-05-04"]
+
+    statement = again.json()["statement"]
+    for entity, document in (
+        *((LINE, line) for line in await lines()),
+        ("payments.BankStatement", statement),
+    ):
+        path = f"/api/v1/resource/{entity}/{document['id']}"
+        gone = await api_request(app, "DELETE", path, json={"version": document["version"]})
+        assert gone.status_code in (200, 204), gone.text
+    right = await imported(date_order="dmy")
+    assert right.json()["created"] is True, right.text
+    assert [line["line_date"] for line in await lines()] == ["2026-04-03", "2026-04-05"]
 
 
 async def test_fingerprint_keeps_lines_that_differ_in_one_field(

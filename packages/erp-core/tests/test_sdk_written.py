@@ -402,3 +402,12 @@ def test_a_single_column_keeps_its_decimal_commas() -> None:
 def test_the_quote_of_a_cell_comes_off_again(text: str) -> None:
     assert plain_cell(safe_cell(text)) == text
     assert not safe_cell(text).lstrip().startswith(("=", "+", "@"))
+
+
+def test_a_long_negative_number_keeps_all_its_digits() -> None:
+    """Python's own minus rounds to 28 digits."""
+    digits = "1" * 35
+    for text in (f"-{digits},55", f"({digits},55)", f"{digits},55-"):
+        assert str(read_number(text, ",")) == f"-{digits}.55"
+    assert str(read_number(f"-{digits}.55", None)) == f"-{digits}.55"
+    assert str(read_number("-0", ".")) == "0"

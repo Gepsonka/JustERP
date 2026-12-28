@@ -45,17 +45,19 @@ export function isFullyMapped(mapping: ColumnMapping): boolean {
   return unmappedColumns(mapping).length === 0;
 }
 
-/** Outcome of the dry run for the wizard, e.g. "10 sample rows look valid". */
+/** Outcome of the dry run for the wizard, e.g. "10 rows checked, no problems found." */
 export function validationSummary(preview: MappedPreview, t: I18nContextValue["t"]): string {
   const { valid, invalid } = preview.validation;
   const total = valid + invalid;
   if (total === 0) return t("import_export.import.sample.none");
   if (invalid === 0) return t("import_export.import.sample.valid", { total });
-  return t("import_export.import.sample.invalid", { invalid, valid, total });
+  return t("import_export.import.sample.invalid", { invalid, total });
 }
 
-/** Whether the file can be imported as it is read: every way is known, and nothing contradicts. */
+/** Whether the file can be imported as it is read: every way is known, and nothing speaks against it. */
 export function isUnderstood({ decimal_sign, date_order, contradictions }: FileReading): boolean {
-  const known = [decimal_sign, date_order].every((way) => way.value !== null || !way.matters);
+  const known = [decimal_sign, date_order].every(
+    (way) => (way.value !== null || !way.matters) && way.problem === null,
+  );
   return known && contradictions.length === 0;
 }

@@ -209,7 +209,7 @@
                 "type": "null"
               }
             ],
-            "description": "How the file writes dates; without it only ISO dates are read",
+            "description": "How the file writes dates; left out, the file must show it",
             "title": "Date Order"
           },
           "decimal_sign": {
@@ -225,7 +225,7 @@
                 "type": "null"
               }
             ],
-            "description": "What the file puts before the decimals; without it only 1234.56 is read",
+            "description": "What the file puts before the decimals; left out, the file must show it",
             "title": "Decimal Sign"
           },
           "delimiter": {
@@ -770,7 +770,7 @@
     },
     "/api/v1/payments/statements/import": {
       "post": {
-        "description": "Import a CSV batch; re-importing the same file returns the same statement.",
+        "description": "Import a CSV batch; re-importing the same file returns the same statement.\n\n``created`` is false then, and nothing changed, whatever the settings say.",
         "operationId": "payments_import_statement",
         "requestBody": {
           "content": {
