@@ -252,6 +252,24 @@ async def test_a_new_customer_with_a_typed_part_keeps_nothing_of_the_old(
     }
 
 
+@pytest.mark.parametrize("empty", [None, ""])
+async def test_saving_before_the_new_details_arrive_fills_them_in(
+    world: dict[str, Any], empty: str | None
+) -> None:
+    """The form empties the fields when another customer is picked, then asks for the new ones."""
+    app = world["app"]
+    invoice = await _invoice(app, world["alfa"])
+
+    beta = {"customer": "Beta", "customer_id": world["beta"]["id"]}
+    emptied = dict.fromkeys(EMPTY.keys() - beta.keys(), empty)
+    changed = await _patched(app, invoice, emptied | beta)
+    assert _party(changed) == _on_invoice(world["beta"])
+
+    # Once the customer is saved, emptying a field means it.
+    without = await _patched(app, changed, emptied)
+    assert {name: value or None for name, value in _party(without).items()} == EMPTY | beta
+
+
 async def test_a_customer_without_an_address_clears_the_old_one(world: dict[str, Any]) -> None:
     app = world["app"]
     invoice = await _invoice(app, world["alfa"])
