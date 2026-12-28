@@ -65,7 +65,8 @@ erp config apply --tenant acme-prod --dir ./acme-config \
 The server encrypts these secrets with its own key, so `erp config apply` needs the same
 `JUSTERP_WEBHOOK_SECRET_KEY` as the API and the worker (see
 [The server's key](../administration/webhooks.md#the-servers-key)). In a generated
-Compose file the `migrate` service has it.
+Compose file the `migrate` service has it. Without the key the command ends with an error
+that names the variable, before it stores a webhook.
 
 Applying never overwrites an existing subscription secret: creates
 provision from the target's store, and updates adopt the target value

@@ -46,6 +46,12 @@ on:
           tenant creation and a sign-in through the web origin
         type: boolean
         default: false
+      distribution:
+        description: >
+          Build the images of a distribution, start its generated Compose file
+          and use it once: customer, file, print and webhook (issue #608)
+        type: boolean
+        default: false
       licenses:
         type: boolean
         default: false
@@ -143,6 +149,10 @@ jobs:
           uv run pytest -q apps/api/tests/test_dependency_scope.py
           packages/erp-core/tests/test_connection_class.py
           packages/erp-core/tests/test_table_definitions.py
+      # Issue #608: a setting that a module reads but doesn't list in its
+      # module.yaml reaches no installation. Here for the same reason as above.
+      - name: settings of the modules (each in its module.yaml, all passed on)
+        run: uv run pytest tools/erp-cli/tests/test_module_settings.py -q
       - name: static tenant-scope proof of every SQL literal
         run: uv run python tools/ci/check_tenant_sql.py
       - name: guard self-tests
@@ -682,6 +692,26 @@ jobs:
       - name: compose logs
         if: failure()
         run: podman compose logs --no-color --tail 200
+
+  distribution:
+    if: inputs.distribution
+    name: built distribution (erp build, images, first use)
+    runs-on: ${{ vars.CI_RUNNER || 'ubicloud-standard-4' }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      # v10.3.0
+      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884
+        with:
+          version: 0.13.11
+          enable-cache: true
+      - uses: ./.github/actions/setup-podman
+      - run: uv sync --package erp-cli
+      # No other job builds these images: the quick start has development ones.
+      - name: build, start, sign in, attach a file, print, send a webhook
+        env:
+          COMPOSE: podman compose
+        run: uv run --no-sync python tools/ci/distribution_smoke.py
 
   i18n:
     if: inputs.i18n

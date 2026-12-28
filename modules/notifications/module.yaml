@@ -15,6 +15,14 @@ i18n:
   languages: [hu]
 provides:
   features: [notifications.send, notifications.inbox, notifications.email]
+settings:
+  - name: JUSTERP_SMTP_FROM_ADDRESS
+  - name: JUSTERP_SMTP_HOST
+  - name: JUSTERP_SMTP_PASSWORD
+  - name: JUSTERP_SMTP_PORT
+  - name: JUSTERP_SMTP_TIMEOUT_SECONDS
+  - name: JUSTERP_SMTP_USERNAME
+  - name: JUSTERP_SMTP_USE_STARTTLS
 navigation:
   - label: Notifications
     icon: Bell
