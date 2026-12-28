@@ -52,6 +52,13 @@ translation pass pending)`, never as `FAIL`. Wave-1 translations are
 - **Frontend**: `I18nProvider` (previous language paints until the next
   catalog lands), `LanguageSwitcher`, `dir`/`lang` on the document from
   day one, logical CSS properties in the shell chrome.
+- **Late catalogs**: the files of one language load at the same time, and
+  one that fails is skipped. Each module's texts go on screen as soon as
+  its own files are in, so nothing outside a module waits for it. Until
+  then `ModuleTexts` holds back the module's routes and slot
+  contributions, and `t()` answers an empty string, not the key. The wait
+  ends after `TEXTS_WAIT_LIMIT_MS` (5 s). A catalog registered after the
+  start (a runtime module) is loaded when it registers.
 - **Server formatting**: `RenderContext` (language + time zone) over
   Babel/CLDR; CSV/XLSX exports stay locale-neutral with an explicit
   opt-in. Money shows CLDR display digits only for whole amounts and the
