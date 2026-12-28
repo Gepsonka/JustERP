@@ -153,7 +153,8 @@ backups: with another key every webhook needs a new secret. With
 set `externalSecrets.backend.webhookSecretKey: null`.
 
 SMTP credentials, when the relay needs them, go into the same `justerp-auth`
-Secret as `JUSTERP_SMTP_USERNAME` / `JUSTERP_SMTP_PASSWORD`.
+Secret as `JUSTERP_SMTP_USERNAME` / `JUSTERP_SMTP_PASSWORD`. The workers use
+the same relay for notifications.
 
 To use your own Secrets, point the `database.*.existingSecret` /
 `s3.*.existingSecret` entries (and `auth.secretRef`) at them — the
@@ -215,6 +216,11 @@ subchart service. The subchart itself reads its root credentials from
 its `authSecret` (default `justerp-s3`, keys `access-key`/`secret-key`);
 point `s3.accessKey` / `s3.secretKey` `.existingSecret` at that same
 Secret so the app logs in with matching credentials.
+
+Browsers fetch files from the storage directly. Set `s3.publicUrl` when they
+reach it under another address than the pods do, which is always so with the
+subchart: it needs a route of your own, and `rustfs.corsAllowedOrigins` with
+the app's address for uploads.
 
 ## Dedicated tenant tier (ARCH §5)
 

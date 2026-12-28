@@ -358,6 +358,26 @@ paths = [
   "tools/ci/selfhost-smoke.sh",
 ]
 
+[scopes.distribution]
+kind = "distribution"
+# A distribution as `erp build` makes it (issue #608): its images, the web image
+# among them, and its Compose file, started and used once. Only for what decides
+# whether that works: the generator, the files it copies into the images, the
+# lock files and which modules there are. The code itself has its own jobs.
+# Changes to the test itself are covered by the global `all` above.
+paths = [
+  "tools/erp-cli/src/erp_cli/build*.py",
+  "distributions/**",
+  "modules/*/module.yaml",
+  "uv.lock",
+  "pnpm-lock.yaml",
+  ".dockerignore",
+  "apps/auth/Dockerfile",
+  "apps/web/nginx.conf",
+  # The web app reads the list of modules that `erp build` writes in its place.
+  "apps/web/src/modules/index.ts",
+]
+
 [scopes.licenses]
 kind = "licenses"
 # Python sources trigger the license job too: the platform-dependency gate
