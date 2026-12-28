@@ -150,6 +150,42 @@ export function needsValue(def: FieldDef): boolean {
   return def.required === true || (def.needs_value === true && def.type !== "check");
 }
 
+/** Whether a person fills the field in; anything else comes from the server. */
+export function isEditable(def: FieldDef): boolean {
+  return def.read_only !== true && def.type !== "computed";
+}
+
+/** The metadata with the `names` read-only for this person; a column of a table is `lines.rate`. */
+export function withReadOnlyFields(meta: EntityMeta, names: readonly string[]): EntityMeta {
+  if (names.length === 0) return meta;
+  const readOnly = new Set(names);
+  const close = (def: FieldDef, path: string): FieldDef => {
+    const columns = def.options?.fields;
+    return {
+      ...def,
+      ...(readOnly.has(path) ? { read_only: true } : {}),
+      ...(columns === undefined
+        ? {}
+        : {
+            options: {
+              ...def.options,
+              fields: columns.map((column) => close(column, `${path}.${column.name}`)),
+            },
+          }),
+    };
+  };
+  return { ...meta, fields: meta.fields.map((field) => close(field, field.name)) };
+}
+
+/**
+ * What a new document or row starts with in this field, or null. A field with
+ * `server_default` stays empty: the server knows better what belongs there.
+ */
+export function initialValue(def: FieldDef): unknown {
+  if (!isEditable(def) || def.server_default === true) return null;
+  return def.default ?? null;
+}
+
 /** `locked` fields may hold what is refused today: nobody can correct it, and it is not sent. */
 export function buildZodSchema(
   meta: EntityMeta,

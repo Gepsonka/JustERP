@@ -703,6 +703,7 @@ describe("another tab", () => {
         await delay("infinite");
         return HttpResponse.json(null);
       }),
+      http.get(`${RECORD}/rights`, () => HttpResponse.json({ title: "x" }, { status: 404 })),
     );
     const title = (loaded: string) =>
       renderHook(() => useLinkLabel("customer-1", () => Promise.resolve(loaded)), {

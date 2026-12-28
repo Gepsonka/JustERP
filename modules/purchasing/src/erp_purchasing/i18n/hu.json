@@ -91,5 +91,19 @@
   "purchasing.print.purchase_order": "Beszerzési rendelés",
   "purchasing.print.purchase_receipt": "Beszerzési átvétel",
   "purchasing.print.required_by": "Kért teljesítési dátum",
-  "purchasing.nav.section.purchasing": "Beszerzés"
+  "purchasing.nav.section.purchasing": "Beszerzés",
+  "purchasing.roles.Director": "Igazgató",
+  "purchasing.roles.Purchase Manager": "Beszerzési vezető",
+  "purchasing.roles.Purchase User": "Beszerző",
+  "purchasing.PurchaseOrder.workflow.states.Draft": "Piszkozat",
+  "purchasing.PurchaseOrder.workflow.states.Pending Approval": "Jóváhagyásra vár",
+  "purchasing.PurchaseOrder.workflow.states.Approved": "Jóváhagyva",
+  "purchasing.PurchaseOrder.workflow.states.Rejected": "Elutasítva",
+  "purchasing.PurchaseOrder.workflow.states.Cancelled": "Érvénytelenítve",
+  "purchasing.PurchaseOrder.workflow.actions.Submit for Approval": "Beküldés jóváhagyásra",
+  "purchasing.PurchaseOrder.workflow.actions.Approve": "Jóváhagyás",
+  "purchasing.PurchaseOrder.workflow.actions.Approve (Director)": "Jóváhagyás (igazgató)",
+  "purchasing.PurchaseOrder.workflow.actions.Reject": "Elutasítás",
+  "purchasing.PurchaseOrder.workflow.actions.Revise": "Átdolgozás",
+  "purchasing.PurchaseOrder.workflow.actions.Cancel": "Érvénytelenítés"
 }

@@ -234,5 +234,11 @@
   "labels.templates.shipped": "Shipped",
   "labels.templates.title": "Label templates",
   "labels.value.no": "No",
-  "labels.value.yes": "Yes"
+  "labels.value.yes": "Yes",
+  "labels.roles.Purchase Manager": "Purchase Manager",
+  "labels.roles.Purchase User": "Purchase User",
+  "labels.roles.Sales Manager": "Sales Manager",
+  "labels.roles.Sales User": "Sales User",
+  "labels.roles.Stock Manager": "Stock Manager",
+  "labels.roles.Stock User": "Stock User"
 }

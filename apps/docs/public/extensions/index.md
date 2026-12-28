@@ -188,6 +188,11 @@ operations (`insert_before`, `insert_after`, `insert_into`, `move`,
 `replace`, `hide`, `remove`, `set_props`), with tighten-only safety
 rules for customizations.
 
+A patch on a row entity (`is_child`) reaches the rows in every form that shows
+them: a new field, a changed label, a stricter rule. The new field is in the
+sheet of the row at once. The grid shows it when the form view does not choose
+its columns, or when a view patch adds a `column` below the table field.
+
 **Partly implemented.** The engine, schema (`schemas/patch.schema.json`)
 and tests exist, but there is no module-YAML authoring path yet: today
 patches are inserted into `meta.patch` with SQL and tracked in

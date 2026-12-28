@@ -66,7 +66,7 @@ describe("MultiSelectWidget", () => {
         value={[]}
         onChange={onChange}
         error="Pick one"
-        readOnly
+        disabled
       />,
     );
     expect(screen.getByLabelText("red")).toBeDisabled();

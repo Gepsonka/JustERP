@@ -109,6 +109,11 @@ export class RepeatSafeWrite<Content, Answer> {
     return this.open;
   }
 
+  /** What was sent last without an answer. */
+  get waiting(): Content | null {
+    return this.open ? (this.unanswered.at(-1) ?? null) : null;
+  }
+
   /**
    * Every failure that leaves the outcome open is one that {@link isAnswerMissing}
    * knows. One that {@link isAnswerGone} knows says that an earlier attempt with
@@ -116,11 +121,16 @@ export class RepeatSafeWrite<Content, Answer> {
    */
   async run(content: Content): Promise<RepeatSafeAnswer<Content, Answer>> {
     try {
-      return this.done(await this.attempt(content), null);
+      return { answer: this.done(await this.attempt(content)), earlier: null };
     } catch (caught) {
-      if (isAnswerGone(caught)) return this.done(await this.readInstead(content, caught), null);
+      if (isAnswerGone(caught)) {
+        return { answer: await this.readInstead(content, caught), earlier: null };
+      }
       if (!isKeyUsed(caught)) throw caught;
-      return await this.findEarlier(caught);
+      const { answer, sent } = await this.findSent((_sent, gone) => {
+        throw gone;
+      });
+      return { answer, earlier: sent };
     }
   }
 
@@ -158,7 +168,7 @@ export class RepeatSafeWrite<Content, Answer> {
       throw gone;
     }
     try {
-      return await this.read(record);
+      return this.done(await this.read(record));
     } catch (caught) {
       // The next attempt is told the same and reads again.
       if (isAnswerMissing(caught)) this.open = true;
@@ -166,21 +176,36 @@ export class RepeatSafeWrite<Content, Answer> {
     }
   }
 
-  private async findEarlier(refused: unknown): Promise<RepeatSafeAnswer<Content, Answer>> {
-    for (const content of [...this.unanswered]) {
+  /**
+   * Finds out what became of an unanswered attempt, for somebody who can send
+   * nothing new any more. If none had gone through, the last one is made now;
+   * an error is the API's answer to that.
+   */
+  settle(): Promise<{ answer: Answer; sent: Content }> {
+    return this.findSent((sent, gone) => this.readInstead(sent, gone));
+  }
+
+  /** `instead` gives what stands for an answer that is no longer kept. */
+  private async findSent(
+    instead: (sent: Content, gone: unknown) => Promise<Answer>,
+  ): Promise<{ answer: Answer; sent: Content }> {
+    let refused: unknown = new Error("Nothing was sent that waits for an answer");
+    for (const sent of [...this.unanswered].reverse()) {
       try {
-        return this.done(await this.attempt(content), content);
+        return { answer: this.done(await this.attempt(sent)), sent };
       } catch (caught) {
+        if (isAnswerGone(caught)) return { answer: await instead(sent, caught), sent };
         if (!isKeyUsed(caught)) throw caught;
+        refused = caught;
       }
     }
     this.open = false;
     throw refused;
   }
 
-  private done(answer: Answer, earlier: Content | null): RepeatSafeAnswer<Content, Answer> {
+  private done(answer: Answer): Answer {
     this.forget();
-    return { answer, earlier };
+    return answer;
   }
 }
 
@@ -219,22 +244,49 @@ export class RepeatSafeUpdate<Content, Stored extends { version?: unknown }> {
     return this.write.isOpen;
   }
 
-  /** `version` is what the caller has seen; it may not know of its own change yet. */
-  async run(content: Content, version: number): Promise<Stored> {
+  /** What was sent last without an answer. */
+  get waiting(): Content | null {
+    return this.write.waiting?.content ?? null;
+  }
+
+  /** {@link RepeatSafeWrite.settle}: the stored record, and the change that made it. */
+  async settle(): Promise<{ stored: Stored; sent: Content }> {
+    const { answer, sent } = await this.write.settle().catch(this.asConflict);
+    this.ownVersion = Number(answer.version);
+    return { stored: answer, sent: sent.content };
+  }
+
+  /**
+   * `version` is what the caller has seen; it may not know of its own change yet.
+   *
+   * `onFound` hears of an earlier change that turns out to be stored, before
+   * anything goes on top of it: that may be refused, and the earlier one stays.
+   * It returns what is left to send, or `null` for nothing.
+   */
+  async run(
+    content: Content,
+    version: number,
+    onFound: (stored: Stored, sent: Content) => Content | null = () => content,
+  ): Promise<Stored> {
     const base = Math.max(version, this.ownVersion);
     const { answer, earlier } = await this.write
       .run({ content, version: base })
-      .catch((caught: unknown) => {
-        if (!isAnswerGone(caught)) throw caught;
-        // The record was anonymized after the earlier change. This content may
-        // hold what was erased, so it must not go on top.
-        this.forget();
-        throw new ApiError(409, "The record was changed since");
-      });
+      .catch(this.asConflict);
     if (earlier === null) return answer;
     this.ownVersion = Number(answer.version);
-    return await this.run(content, version);
+    const rest = onFound(answer, earlier.content);
+    return rest === null ? answer : await this.run(rest, version, onFound);
   }
+
+  /**
+   * The record was anonymized after an earlier change. What was typed since may
+   * hold what was erased, so it must not go on top.
+   */
+  private readonly asConflict = (caught: unknown): never => {
+    if (!isAnswerGone(caught)) throw caught;
+    this.forget();
+    throw new ApiError(409, "The record was changed since");
+  };
 
   /** The caller has taken over the record as it is stored. */
   forget(): void {

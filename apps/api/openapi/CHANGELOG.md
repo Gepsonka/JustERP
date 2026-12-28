@@ -50,6 +50,17 @@ be adapted:
 - `GET /api/v1/session/tenants` gives the `status` of each tenant. It and
   `switch-tenant` also answer when the token's own tenant is suspended or has put
   the caller out. `GET /api/v1/me` has `left_tenant` (issue #397).
+- `GET /api/v1/resource/{entity}/{document_id}/rights` answers
+  `{"write": …, "read_only_fields": […]}`: whether the caller may change this
+  record, by roles, shares and record rules, and which fields they read but may
+  not change, by their permission level; a row column is `lines.rate` (issue #538).
+- Entity metadata has `caller_read_only_fields`: the same fields for a new record
+  (issue #538).
+- In entity metadata, the states and transitions of `workflow` have a `label`
+  where the caller's language has another word for the `name`. Documents and
+  actions keep using the `name` (issue #538).
+- `GET /api/v1/meta/strings` also has `roles.<name>`: what the roles of the
+  tenant's modules are called in that language (issue #538).
 - A repeated request with an `Idempotency-Key` answers `410` (`answer_gone`,
   `details.records`) when its stored answer is no longer kept, for example
   after an anonymization (issue #550).
@@ -59,7 +70,8 @@ be adapted:
 - The record types of `GET /api/v1/access/service-accounts/record-types` have `module_label`,
   the name of the module in the caller's language (issue #536).
 - The row columns in `options.fields` of a table field have `default`, and show
-  what the tenant changed on the row's fields (issue #514).
+  what the tenant (issue #514) and other modules (issue #538) changed on the
+  row's fields.
 - Entity metadata has `needs_value` on a field: it is not `required`, and the
   API still refuses to empty it (issue #449). A column in the `options.fields`
   of a table carries it only when it is true.

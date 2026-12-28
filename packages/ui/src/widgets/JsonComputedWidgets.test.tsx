@@ -43,11 +43,11 @@ describe("JsonWidget", () => {
     expect(onChange).toHaveBeenLastCalledWith(null);
   });
 
-  it("renders formatted JSON with no editor when locked", () => {
+  it("shows formatted JSON that cannot be changed when locked", () => {
     const onChange = vi.fn();
     render(<JsonWidget def={def()} value={{ a: 1 }} onChange={onChange} readOnly />);
-    expect(screen.getByLabelText("Meta")).toBeInTheDocument();
-    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Meta")).toHaveValue('{\n  "a": 1\n}');
+    expect(screen.getByLabelText("Meta")).toHaveAttribute("readonly");
     expect(onChange).not.toHaveBeenCalled();
   });
 });
@@ -60,19 +60,20 @@ describe("ComputedWidget", () => {
   it("displays text, numbers and stringified objects without editing", () => {
     const onChange = vi.fn();
     const { rerender } = render(<ComputedWidget def={def()} value="abc" onChange={onChange} />);
-    expect(screen.getByLabelText("Total")).toHaveTextContent("abc");
+    expect(screen.getByLabelText("Total")).toHaveValue("abc");
     rerender(<ComputedWidget def={def()} value={42} onChange={onChange} />);
-    expect(screen.getByLabelText("Total")).toHaveTextContent("42");
+    expect(screen.getByLabelText("Total")).toHaveValue("42");
     rerender(<ComputedWidget def={def()} value={{ sum: 1 }} onChange={onChange} />);
-    expect(screen.getByLabelText("Total")).toHaveTextContent('{"sum":1}');
-    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Total")).toHaveValue('{"sum":1}');
+    expect(screen.getByLabelText("Total")).toHaveAttribute("readonly");
     expect(onChange).not.toHaveBeenCalled();
   });
 
   it("shows a dash for empty values and announces errors", () => {
     const onChange = vi.fn();
     render(<ComputedWidget def={def()} value={null} onChange={onChange} error="Stale" />);
-    expect(screen.getByLabelText("Total")).toHaveTextContent("—");
+    expect(screen.getByLabelText("Total")).toHaveValue("");
+    expect(screen.getByPlaceholderText("—")).toBeInTheDocument();
     expect(screen.getByRole("alert")).toHaveTextContent("Stale");
   });
 });

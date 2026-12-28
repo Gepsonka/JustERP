@@ -195,6 +195,8 @@
   "invoicing.print.still_due": "Még fizetendő",
   "invoicing.nav.section.accounting": "Könyvelés",
   "invoicing.nav.section.invoicing": "Számlázás",
+  "invoicing.roles.Invoicing Manager": "Számlázási vezető",
+  "invoicing.roles.Invoicing User": "Számlázó",
   "invoicing.SalesInvoice.fields.delivery_date.label": "Teljesítés dátuma",
   "invoicing.SalesInvoice.fields.party_address_line1.label": "Cím 1. sora",
   "invoicing.SalesInvoice.fields.party_address_line2.label": "Cím 2. sora",
