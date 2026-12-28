@@ -158,7 +158,9 @@ error reports too. Anonymizing a person deletes every export, upload and error
 report of the tenant at once, because any of them can show the person; while it
 runs, imports and exports ask to try again in a moment. XLSX files are unpacked with a 64 MiB
 uncompressed cap, so hostile "zip bomb" files are rejected before they
-can use memory.
+can use memory. The texts of all cells together may have as many characters,
+because a workbook holds a text once however many cells show it. Of a workbook
+only the sheet is read that was open when it was saved.
 
 ## API
 
