@@ -29,6 +29,7 @@ function info(overrides?: Partial<RuntimeModuleInfo>): RuntimeModuleInfo {
     depends: [],
     signature: null,
     files: [],
+    pages: [],
     ...overrides,
   };
 }
@@ -188,7 +189,7 @@ describe("signature verification", () => {
   it("verifies a list-provided signature against the configured key", async () => {
     const { publicJwk, sign } = await keypair();
     const data = encoder.encode("bundle entry source");
-    const signed = info({ signature: { keyId: "2026-11", value: await sign(data) } });
+    const signed = info({ signature: { key_id: "2026-11", value: await sign(data) } });
     await expect(
       verifyBundleSignature(data, signed, {
         required: true,
@@ -238,7 +239,7 @@ describe("signature verification", () => {
   });
 
   function infoWithSignature(): RuntimeModuleInfo {
-    return info({ signature: { keyId: "2026-11", value: "AAAA" } });
+    return info({ signature: { key_id: "2026-11", value: "AAAA" } });
   }
 });
 
@@ -250,6 +251,16 @@ describe("parseFrontendModulesResponse", () => {
     });
     expect(parsed.modules).toHaveLength(1);
     expect(parsed.signing.required).toBe(true);
+  });
+
+  it("reads a signed module as the API sends it", () => {
+    const parsed = parseFrontendModulesResponse({
+      modules: [{ ...info(), signature: { key_id: "2026-11", value: "AAAA" } }],
+      signing: { required: true, key_id: "2026-11", public_key: null },
+    });
+    expect(parsed.modules.map((mod) => mod.signature)).toEqual([
+      { key_id: "2026-11", value: "AAAA" },
+    ]);
   });
 
   it("defaults a missing list to no runtime modules", () => {

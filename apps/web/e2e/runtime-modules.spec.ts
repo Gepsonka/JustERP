@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Page, Route } from "@playwright/test";
@@ -29,6 +29,9 @@ const thisDir = dirname(fileURLToPath(import.meta.url));
 const webDir = dirname(thisDir);
 
 const ENTRY_URL = "/api/v1/frontend-modules/xrt/0.1.0/index.js";
+
+/** The deployment's signing key: the list is signed as the hosted service signs it. */
+const signingKey = generateKeyPairSync("ed25519");
 
 function sha384Sri(data: Uint8Array): string {
   return `sha384-${createHash("sha384").update(data).digest("base64")}`;
@@ -68,6 +71,8 @@ interface RuntimeBackend {
   advertisedShared?: Record<string, string>;
   /** Whether the tenant list and navigation include the module. */
   enabled: boolean;
+  /** The bundle is not answered before this settles. */
+  entryGate?: Promise<void>;
 }
 
 /** Hermetic backend: auth, session, metadata, navigation, the bundle list and files. */
@@ -97,6 +102,7 @@ async function installRuntimeBackend(page: Page, backend: RuntimeBackend): Promi
     }
     return json(route, 200, { navigation });
   });
+  const signature = sign(null, backend.entryBytes, signingKey.privateKey).toString("base64");
   await page.route("**/api/v1/meta/frontend-modules", async (route) =>
     json(route, 200, {
       modules: backend.enabled
@@ -108,21 +114,27 @@ async function installRuntimeBackend(page: Page, backend: RuntimeBackend): Promi
               integrity: backend.advertisedIntegrity,
               shared: backend.advertisedShared ?? { react: "19.0.0" },
               depends: [],
-              signature: null,
+              signature: { key_id: "e2e", value: signature },
               files: [],
+              pages: ["/xrt"],
             },
           ]
         : [],
-      signing: { required: false, key_id: null, public_key: null },
+      signing: {
+        required: true,
+        key_id: "e2e",
+        public_key: signingKey.publicKey.export({ format: "jwk" }),
+      },
     }),
   );
-  await page.route(`**${ENTRY_URL}`, async (route) =>
-    route.fulfill({
+  await page.route(`**${ENTRY_URL}`, async (route) => {
+    await backend.entryGate;
+    await route.fulfill({
       status: 200,
       contentType: "text/javascript",
       body: Buffer.from(backend.entryBytes),
-    }),
-  );
+    });
+  });
   await stubFeatureVerdicts(page);
   await stubEmptyActivity(page);
 }
@@ -208,12 +220,12 @@ test("a tampered bundle is refused and logged without breaking the shell", async
     .toBe(1);
 
   // ...the module never registers, and the shell keeps working. The menu
-  // entry (backend data) may still show, but its page does not exist.
+  // entry (backend data) still shows, and its page says why it is empty.
   const sidebar = page.getByRole("navigation", { name: "Primary" });
   await expect(sidebar.getByRole("link", { name: "Customers" })).toBeVisible();
   await page.goto("/xrt");
-  await page.waitForTimeout(2500);
-  await expect(page.getByRole("alert")).toContainText("Page not found.");
+  await expect(page.getByRole("alert")).toContainText("This module failed to load.");
+  await expect(page.getByRole("alert")).toContainText("Module xrt was disabled");
   const unexpected = errors.filter((text) => !text.includes("integrity mismatch"));
   expect(unexpected).toEqual([]);
 });
@@ -238,8 +250,121 @@ test("a bundle built against incompatible shared dependencies is refused", async
   const sidebar = page.getByRole("navigation", { name: "Primary" });
   await expect(sidebar.getByRole("link", { name: "Customers" })).toBeVisible();
   await page.goto("/xrt");
-  await page.waitForTimeout(2500);
-  await expect(page.getByRole("alert")).toContainText("Page not found.");
+  await expect(page.getByRole("alert")).toContainText("This module failed to load.");
+  await expect(page.getByRole("alert")).toContainText("Module xrt was disabled");
   const unexpected = errors.filter((text) => !text.includes("incompatible shared dependencies"));
   expect(unexpected).toEqual([]);
+});
+
+/** A backend whose bundle stays on its way until `arrive` is called. */
+async function heldBack(page: Page): Promise<() => void> {
+  const { bytes, integrity } = await buildFixture();
+  let arrive = (): void => undefined;
+  const entryGate = new Promise<void>((resolve) => {
+    arrive = resolve;
+  });
+  await installRuntimeBackend(page, {
+    entryBytes: bytes,
+    advertisedIntegrity: integrity,
+    enabled: true,
+    entryGate,
+  });
+  return arrive;
+}
+
+test("a link to the page and a reload of it wait for the module", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const errors = collectConsoleErrors(page);
+  const arrive = await heldBack(page);
+
+  // Followed while signed out: sign-in leads back to the page that was asked for.
+  await page.goto("/xrt");
+  await page.getByLabel(/email/i).fill("admin@example.com");
+  await page.getByLabel(/password/i).fill("secret");
+  await page.getByRole("button", { name: "Sign in" }).click();
+
+  const board = page.getByRole("heading", { name: "XRT board" });
+  await expect(page.getByRole("status").filter({ hasText: "Loading page…" })).toBeVisible();
+  await expect(page.getByText("Page not found.")).toHaveCount(0);
+  arrive();
+  await expect(board).toBeVisible();
+
+  await page.reload();
+  await expect(board).toBeVisible();
+  await expect(page.getByText("Page not found.")).toHaveCount(0);
+  await expect(page).toHaveURL(/\/xrt$/);
+  expect(errors).toEqual([]);
+});
+
+test("a path no module has is not found once the modules are in", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const arrive = await heldBack(page);
+  await signIn(page);
+
+  await page.goto("/nothing-here");
+  await expect(page.getByRole("status").filter({ hasText: "Loading page…" })).toBeVisible();
+  await expect(page.getByText("Page not found.")).toHaveCount(0);
+  arrive();
+  await expect(page.getByRole("alert")).toContainText("Page not found.");
+});
+
+test("a module switched on in the Apps page works without a reload", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const errors = collectConsoleErrors(page);
+  const { bytes, integrity } = await buildFixture();
+  const backend: RuntimeBackend = {
+    entryBytes: bytes,
+    advertisedIntegrity: integrity,
+    enabled: false,
+  };
+  await installRuntimeBackend(page, backend);
+  const module = {
+    name: "xrt",
+    title: "XRT",
+    application: true,
+    category: "Extras",
+    summary: "A scratch module",
+    icon: null,
+    installed: true,
+    dependents: [],
+    unmet_uses: [],
+    description: null,
+    author: null,
+    website: null,
+    version: "0.1.0",
+    depends: [],
+    auto_install: false,
+    demo: [],
+    provides_entities: [],
+    provides_roles: [],
+    provides_features: [],
+    uses: [],
+  };
+  await page.route("**/api/v1/modules/xrt**", async (route) => {
+    if (route.request().method() === "GET") {
+      return json(route, 200, { ...module, enabled: backend.enabled });
+    }
+    const body = route.request().postDataJSON() as { preview?: boolean };
+    const applied = body.preview !== true;
+    if (applied) backend.enabled = true;
+    return json(route, 200, {
+      requested: "xrt",
+      to_enable: ["xrt"],
+      already_enabled: [],
+      applied,
+    });
+  });
+  await signIn(page);
+
+  await page.goto("/apps/xrt");
+  const sidebar = page.getByRole("navigation", { name: "Primary" });
+  await expect(sidebar.getByRole("link", { name: "Extras" })).toHaveCount(0);
+  await page.evaluate(() => Object.assign(window, { sameDocument: true }));
+  await page.getByRole("button", { name: "Enable", exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Enable", exact: true }).click();
+
+  await sidebar.getByRole("link", { name: "Extras" }).click();
+  await expect(page.getByRole("heading", { name: "XRT board" })).toBeVisible();
+  expect(await page.evaluate(() => "sameDocument" in window)).toBe(true);
+  expect(errors).toEqual([]);
 });
