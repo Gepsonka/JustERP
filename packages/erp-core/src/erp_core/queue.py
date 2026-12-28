@@ -69,6 +69,8 @@ __all__ = [
     "create_queue",
     "delete",
     "extend",
+    "names",
+    "neglected",
     "pop",
     "read",
     "release",
@@ -86,6 +88,10 @@ _NAME: Final = re.compile(r"[a-zA-Z_][a-zA-Z0-9_]*")
 QUEUES: Final = kernel_table("queue.queues")
 #: Which tenant had a place when (:func:`claim_in_turn`).
 TURNS: Final = kernel_table("queue.turns")
+
+#: How long Postgres waits for the next statement of a claim before it gives up
+#: on the worker, which would otherwise hold the queue's lock for hours.
+_CLAIM_IDLE_MILLISECONDS: Final = 5_000
 
 _DIALECT: Final = postgresql.asyncpg.dialect()  # type: ignore[no-untyped-call]
 
@@ -241,8 +247,37 @@ async def read(connection: Any, queue: str, *, vt: int, qty: int) -> list[QueueM
     return sorted((QueueMessage.from_row(row) for row in rows), key=lambda m: m.msg_id)
 
 
+async def names(connection: Any) -> list[str]:
+    """The registered queues."""
+    _allowed(connection, "read")
+    rows = await connection.fetch("SELECT name FROM queue.queues ORDER BY name")
+    return [str(row["name"]) for row in rows]
+
+
+async def neglected(connection: Any, queue: str, *, seconds: float) -> int:
+    """How many messages of ``queue`` have waited for ``seconds`` while no worker took any."""
+    _allowed(connection, "read")
+    messages, archived = _tables(_checked(queue))
+    with _known(queue):
+        number = await connection.fetchval(
+            f"SELECT count(*) FROM {messages.qualified}"  # noqa: S608 quoted names of a checked queue
+            " WHERE vt <= clock_timestamp() - make_interval(secs => $1::double precision)"
+            f" AND NOT EXISTS (SELECT 1 FROM {messages.qualified}"
+            " WHERE read_ct > 0 AND vt > clock_timestamp())"
+            f" AND NOT EXISTS (SELECT 1 FROM {archived.qualified}"
+            " WHERE archived_at > clock_timestamp() - make_interval(secs => $1::double precision))",
+            float(seconds),
+        )
+    return int(number)
+
+
 async def claim_in_turn(
-    connection: Any, queue: str, *, vt: int, skip: Collection[str] = ()
+    connection: Any,
+    queue: str,
+    *,
+    vt: int,
+    skip: Collection[str] = (),
+    kinds: Mapping[str, str] | None = None,
 ) -> QueueMessage | None:
     """Claim the one job of ``queue`` whose turn it is, for ``vt`` seconds.
 
@@ -251,8 +286,9 @@ async def claim_in_turn(
     - its handler is in ``skip``, because the caller has no place for it;
     - another job of the same tenant and handler is running, in any process.
 
-    Among the others a tenant with nothing running comes first, then the one
-    whose last turn is longest ago, then the oldest message.
+    Among the others a tenant with nothing running of the same kind comes first,
+    then the one whose last turn is longest ago, then the oldest message.
+    ``kinds`` names the kind of each handler; those it leaves out are of one kind.
 
     All of that is in the tables, so it holds between workers and after a crash.
     A message is running while its lease lasts, so claim only what starts at
@@ -263,6 +299,12 @@ async def claim_in_turn(
     messages, _ = _tables(_checked(queue))
     with _known(queue):
         async with connection.transaction():
+            # A worker cut off from the network keeps no other one from claiming.
+            await connection.execute(
+                f"SET LOCAL idle_in_transaction_session_timeout = {_CLAIM_IDLE_MILLISECONDS}"
+            )
+            # With thousands waiting Postgres would compile the query, for longer than it runs.
+            await connection.execute("SET LOCAL jit = off")
             await connection.execute(
                 "SELECT 1 FROM queue.queues WHERE name = $1 FOR NO KEY UPDATE", queue
             )
@@ -281,7 +323,8 @@ async def claim_in_turn(
                 " WHERE coalesce(w.handler, '') <> ALL($2::text[])"
                 " AND NOT EXISTS (SELECT 1 FROM running AS r"
                 " WHERE r.tenant = w.tenant AND r.handler = w.handler)"
-                " ORDER BY EXISTS (SELECT 1 FROM running AS r WHERE r.tenant = w.tenant),"
+                " ORDER BY EXISTS (SELECT 1 FROM running AS r WHERE r.tenant = w.tenant"
+                " AND $4::jsonb ->> r.handler IS NOT DISTINCT FROM $4::jsonb ->> w.handler),"
                 " t.started_at NULLS FIRST, w.msg_id LIMIT 1)"
                 f" UPDATE {messages.qualified} AS q"
                 " SET vt = clock_timestamp() + make_interval(secs => $3::double precision),"
@@ -291,6 +334,7 @@ async def claim_in_turn(
                 queue,
                 list(skip),
                 float(vt),
+                json.dumps(dict(kinds or {})),
                 op="update",
             )
             if not rows:

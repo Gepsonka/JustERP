@@ -77,6 +77,12 @@ findings = 2
 
 [[allow]]
 path = "packages/erp-core/src/erp_core/queue.py"
+scope = "neglected"
+reason = "Job queue tables (queue.q_<name>, queue.a_<name>) are global transport, not tenant tables: the table name comes from a checked queue name, and only the number of waiting messages leaves the query, for the worker's log."
+findings = 3
+
+[[allow]]
+path = "packages/erp-core/src/erp_core/queue.py"
 scope = "claim_in_turn"
 reason = "Job queue tables (queue.q_<name>) are global transport, not tenant tables: the claim chooses between the tenants, and each message carries its own tenant_id for the handler's scoped transaction."
 findings = 3

@@ -439,6 +439,10 @@ field indexes of decision 1 too. Until then lists work as before, only slower.
   use. The worker drops it in the next night (`drop_after`), or before the next
   try if that comes first, with `DROP INDEX CONCURRENTLY`, which no save waits
   for. If Postgres finished the index without the worker, it is kept.
+- **A database that goes away** during a build counts as a failed try, because the
+  build may be what took it down. The worker waits for the database and goes on
+  looking. If the connection dies without a word, the worker cuts it when the
+  claim ends.
 - **A worker that stops** gives its index back, and the next one goes on.
 - **An index with other columns under the engine's name** is not accepted: the
   sync stops with an error, and the worker reports it and leaves it alone.

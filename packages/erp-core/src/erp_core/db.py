@@ -21,8 +21,8 @@ import inspect
 import logging
 import os
 import threading
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
-from contextlib import asynccontextmanager, suppress
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping
+from contextlib import asynccontextmanager, contextmanager, suppress
 from typing import TYPE_CHECKING, Any, Final, Literal
 from uuid import UUID
 
@@ -57,6 +57,7 @@ __all__ = [
     "TransactionRolledBackError",
     "cancel_requested",
     "close_pool",
+    "cut_after",
     "engine_transaction_for",
     "get_naming_pool",
     "get_pool",
@@ -336,6 +337,29 @@ def cancel_requested() -> bool:
     return task is not None and task.cancelling() > 0
 
 
+@contextmanager
+def cut_after(connection: EngineConnection, seconds: float | None) -> Iterator[None]:
+    """Cut ``connection`` when the block is still running after ``seconds`` (``None``: never).
+
+    For a connection that died without anybody being told. A timeout around the
+    statement does not help there: asyncpg would ask the dead server to cancel
+    it, and wait for the answer.
+    """
+    if seconds is None:
+        yield
+        return
+
+    def cut() -> None:
+        with suppress(asyncpg.InterfaceError):  # closed or returned to its pool already
+            connection.terminate()
+
+    limit = asyncio.get_running_loop().call_later(seconds, cut)
+    try:
+        yield
+    finally:
+        limit.cancel()
+
+
 async def _enforce_membership(
     connection: EngineConnection,
     *,
@@ -501,6 +525,7 @@ async def engine_transaction_for_job(
     user_id: str | None = None,
     pool: asyncpg.Pool | None = None,
     acquire_timeout: float | None = None,
+    step_timeout: float | None = None,
 ) -> AsyncIterator[EngineTransaction]:
     """Open one tenant-scoped transaction for a worker job or handler.
 
@@ -511,7 +536,8 @@ async def engine_transaction_for_job(
     job) that already proved access. ``user_id`` records the actor of the
     audit rows when the message carries one; ``None`` records none. Waiting
     longer than ``acquire_timeout`` seconds for a connection raises
-    :class:`NoFreeConnectionError`.
+    :class:`NoFreeConnectionError`. ``step_timeout`` limits each thing done here
+    around the caller's block, such as the commit: the connection is cut then.
     """
     resolved_pool = pool if pool is not None else await get_pool()
     try:
@@ -525,10 +551,12 @@ async def engine_transaction_for_job(
         ) from exc
     try:
         transaction = connection.transaction()
-        await transaction.start()
+        with cut_after(connection, step_timeout):
+            await transaction.start()
         publishes = PublishScope.open(connection)
         try:
-            await ensure_catalog_hooks(connection)
+            with cut_after(connection, step_timeout):
+                await ensure_catalog_hooks(connection)
             tx = EngineTransaction(connection, tenant_id=UUID(str(tenant_id)))
             # A job transaction is engine work, even inside the worker process.
             with audit_actor(user_id), acting_as(Component.ENGINE):
@@ -537,15 +565,23 @@ async def engine_transaction_for_job(
             publishes.rolled_back()
             # On a closed connection there is nothing left to roll back. The
             # worker closes that of a handler that will not stop (issue #403).
-            with suppress(asyncpg.InterfaceError):
+            with (
+                suppress(asyncpg.InterfaceError, asyncpg.PostgresConnectionError, OSError),
+                cut_after(connection, step_timeout),
+            ):
                 await transaction.rollback()
             raise
-        await _commit(tx, transaction, publishes)
+        with cut_after(connection, step_timeout):
+            await _commit(tx, transaction, publishes)
     except BaseException:
         await resolved_pool.release(connection)
         raise
     await _release_committed(resolved_pool, connection)
-    await tx._run_after_commit()
+    try:
+        async with asyncio.timeout(step_timeout):
+            await tx._run_after_commit()
+    except TimeoutError:
+        logger.warning("after_commit callbacks took over %gs; going on without them", step_timeout)
 
 
 class CommitOutcomeUnknownError(Exception):

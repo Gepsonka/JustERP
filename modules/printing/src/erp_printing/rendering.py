@@ -67,11 +67,16 @@ _TEXTS: Final[dict[FailureReason, str]] = {
 
 #: How long a person waits for a place, before the time their work takes itself.
 _REQUEST_WAIT_SECONDS: Final = 3.0
+_CONNECTED_WAIT_SECONDS: Final = 0.3
 
 
-def waiting_request(tenant_id: UUID) -> ChildCaller:
-    """The caller of a child process while a person waits for the answer."""
-    return ChildCaller(tenant_id, _REQUEST_WAIT_SECONDS, "request")
+def waiting_request(tenant_id: UUID, *, holds_connection: bool = False) -> ChildCaller:
+    """The caller of a child process while a person waits for the answer.
+
+    With a database connection, which others need, the request waits hardly at all.
+    """
+    seconds = _CONNECTED_WAIT_SECONDS if holds_connection else _REQUEST_WAIT_SECONDS
+    return ChildCaller(tenant_id, seconds, "request")
 
 
 class PdfLayoutError(Exception):

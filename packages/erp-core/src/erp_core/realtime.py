@@ -40,7 +40,7 @@ LISTENER_BACKOFF_MAX: Final[float] = 30.0
 ListenerNotification = Callable[[Any, int, str, str], Any]
 
 
-async def supervise_channel_listener(  # noqa: C901 reconnect state machine; backoff and subscribed flags are shared across the branches
+async def supervise_channel_listener(  # noqa: C901, PLR0915 reconnect state machine; backoff and subscribed flags are shared across the branches
     url: str,
     channel: str,
     on_notification: ListenerNotification,
@@ -67,6 +67,7 @@ async def supervise_channel_listener(  # noqa: C901 reconnect state machine; bac
     connection = seed
     backoff = LISTENER_BACKOFF_INITIAL
     subscribed = False
+    is_away = False
     try:
         while not stopping():
             if connection is None:
@@ -78,12 +79,14 @@ async def supervise_channel_listener(  # noqa: C901 reconnect state machine; bac
                         connection_class=CheckedConnection,
                     )
                 except Exception:
-                    logger.warning(
-                        "%s listener: connect failed; retrying in %.1fs",
+                    # Said once, however long it takes.
+                    logger.log(
+                        logging.DEBUG if is_away else logging.WARNING,
+                        "%s listener: connect failed; trying again until it works",
                         channel,
-                        backoff,
                         exc_info=True,
                     )
+                    is_away = True
                     await asyncio.sleep(backoff)
                     backoff = min(backoff * 2, LISTENER_BACKOFF_MAX)
                     continue
@@ -118,6 +121,7 @@ async def supervise_channel_listener(  # noqa: C901 reconnect state machine; bac
                 continue
             backoff = LISTENER_BACKOFF_INITIAL
             subscribed = True
+            is_away = False
             if on_connected is not None:
                 on_connected()
             await terminated

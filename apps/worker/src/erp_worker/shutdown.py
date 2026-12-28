@@ -69,6 +69,11 @@ class Shutdown:
         self._exit_timer: threading.Timer | None = None
         self._exit_at = math.inf
 
+    @property
+    def owns_process(self) -> bool:
+        """Whether the process may be ended by force."""
+        return self._force_exit
+
     def install_signal_handlers(self) -> None:
         """Route SIGTERM and SIGINT of the running loop here."""
         loop = asyncio.get_running_loop()
