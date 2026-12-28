@@ -147,3 +147,30 @@ async def test_a_cleared_field_takes_the_copies_that_have_a_value_in_it(
 )
 async def test_what_counts_as_a_value(db: asyncpg.Connection, text: str, has_value: bool) -> None:
     assert await db.fetchval("SELECT $1::text ~ $2", text, value_of("shoe_size")) == has_value
+
+
+@pytest.mark.parametrize("analyzed", [False, True])
+async def test_a_run_of_many_records_finds_its_copies_quickly(
+    db: asyncpg.Connection, analyzed: bool
+) -> None:
+    """Whatever Postgres knows of the tables: a bad plan takes minutes, a good one a second."""
+    tenant_id, records = await make_tenant(db), [uuid.uuid4() for _ in range(20_000)]
+    names = [record_name(LEAD, record) for record in records]
+    rows = " FROM unnest($2::text[]) WITH ORDINALITY AS record(name, place)"
+    await db.execute(
+        "INSERT INTO events.outbox (tenant_id, event_type, entity_key, payload, records)"
+        f" SELECT $1, 'crm.Lead.updated', 'crm.Lead', '{{\"a\": 1}}', ARRAY[name]{rows}",
+        tenant_id,
+        names,
+    )
+    await db.execute(
+        "INSERT INTO core.idempotency_key"
+        " (tenant_id, user_id, key, fingerprint, status_code, response_body, records)"
+        f" SELECT $1, gen_random_uuid(), place::text, 'f', 200, '{{\"a\": 1}}', ARRAY[name]{rows}",
+        tenant_id,
+        names,
+    )
+    if analyzed:
+        await db.execute("ANALYZE events.outbox, core.idempotency_key")
+    await db.execute("SET LOCAL statement_timeout = '10s'")
+    assert await forget_copies(db, tenant_id=tenant_id, records={LEAD: records}) == 40_000

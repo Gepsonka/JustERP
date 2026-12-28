@@ -103,16 +103,7 @@ async def forget_copies(
     names.append(ANY_RECORD)
     emptied = await stored_answers.empty_answers(connection, tenant_id=tenant_id, names=names)
     for table in await _installed(connection):
-        emptied += await _empty(
-            connection,
-            table,
-            tenant_id,
-            # A join: asking row by row takes minutes for a run of many records.
-            f"id IN (SELECT copy.id FROM {table.table.name} AS copy"  # noqa: S608 a declared table
-            " CROSS JOIN LATERAL unnest(copy.records) AS held"
-            " JOIN unnest($2::text[]) AS name ON name = held WHERE copy.tenant_id = $1)",
-            names,
-        )
+        emptied += await _empty(connection, table, tenant_id, stored_answers.NAMES_ONE_OF, names)
     return emptied
 
 

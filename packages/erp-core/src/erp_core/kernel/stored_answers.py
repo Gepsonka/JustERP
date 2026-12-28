@@ -24,11 +24,12 @@ from collections.abc import Collection
 from typing import Any, Final
 from uuid import UUID
 
-from erp_core.data import InRows, raw_write, update_where
+from erp_core.data import raw_write
 from erp_core.kernel.erasures import no_erasure_since, record_name
 from erp_core.tables import IDEMPOTENCY_KEY
 
 __all__ = [
+    "NAMES_ONE_OF",
     "OF_ENTITIES",
     "delete_expired_answers",
     "empty_answers",
@@ -38,13 +39,16 @@ __all__ = [
     "value_of",
 ]
 
+#: SQL: the copy names a record of ``$2``. Postgres makes a hash table of the list, once.
+#: With a join it may go through all names for every row instead, which takes minutes for
+#: thousands of them: what it expects of a table can be far from what is there.
+NAMES_ONE_OF: Final = "EXISTS (SELECT 1 FROM unnest(records) AS held WHERE held = ANY($2::text[]))"
+
 #: SQL: the copy names a record of the entities ``$2``, or any record.
 OF_ENTITIES: Final = (
     "EXISTS (SELECT 1 FROM unnest(records) AS held"
     " WHERE split_part(held, ':', 1) = ANY($2::text[] || '*'::text))"
 )
-
-_KEYS_PER_UPDATE: Final = 1000
 
 
 def value_of(field: str) -> str:
@@ -84,15 +88,7 @@ async def forget_answers(
 
 async def empty_answers(connection: Any, *, tenant_id: UUID, names: list[str]) -> int:
     """Empty the stored answers that hold a record of ``names``; their number."""
-    # A join: looking up thousands of names in the index takes half a minute.
-    return await _empty(
-        connection,
-        tenant_id,
-        "(user_id, key) IN (SELECT answer.user_id, answer.key FROM core.idempotency_key AS answer"
-        " CROSS JOIN LATERAL unnest(answer.records) AS held"
-        " JOIN unnest($2::text[]) AS name ON name = held WHERE answer.tenant_id = $1)",
-        names,
-    )
+    return await _empty(connection, tenant_id, NAMES_ONE_OF, names)
 
 
 async def empty_answers_with_field(
@@ -109,21 +105,24 @@ async def empty_answers_with_field(
 
 
 async def _empty(connection: Any, tenant_id: UUID, condition: str, *arguments: Any) -> int:
+    # The condition is fixed text of this module.
+    which = f"tenant_id = $1 AND response_body IS NOT NULL AND {condition}"
     # One order for everybody who empties several: two of them could wait for each other.
     held = await connection.fetch(
-        "SELECT user_id, key FROM core.idempotency_key"  # noqa: S608 fixed conditions
-        f" WHERE tenant_id = $1 AND response_body IS NOT NULL AND {condition}"
+        f"SELECT key FROM core.idempotency_key WHERE {which}"  # noqa: S608
         " ORDER BY user_id, key FOR UPDATE",
         tenant_id,
         *arguments,
     )
-    keys = [(row["user_id"], row["key"]) for row in held]
-    for start in range(0, len(keys), _KEYS_PER_UPDATE):
-        await update_where(
+    if held:
+        await raw_write(
             connection,
             IDEMPOTENCY_KEY,
-            {"response_body": None, "fingerprint": None},
-            {("user_id", "key"): InRows(keys[start : start + _KEYS_PER_UPDATE])},
+            "UPDATE core.idempotency_key SET response_body = NULL, fingerprint = NULL"  # noqa: S608
+            f" WHERE {which}",
+            tenant_id,
+            *arguments,
+            op="update",
             tenant_id=tenant_id,
         )
     return len(held)

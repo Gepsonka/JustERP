@@ -25,6 +25,11 @@ __all__ = ["ANY_RECORD", "count_erasure", "erasures_so_far", "no_erasure_since",
 #: Names every record, for a copy with texts that may quote any of them.
 ANY_RECORD: Final = "*"
 
+_HAS_ROW: Final = (
+    "SELECT e.tenant_id IS NOT NULL FROM core.tenant AS t"
+    " LEFT JOIN core.tenant_erasures AS e ON e.tenant_id = t.id WHERE t.id = $1"
+)
+
 
 def record_name(entity_key: str, record_id: UUID | str) -> str:
     """How a copy names a record it holds."""
@@ -47,11 +52,17 @@ async def no_erasure_since(connection: Any, *, tenant_id: UUID, before: int) -> 
     """
     sql = "SELECT erasures FROM core.tenant_erasures WHERE tenant_id = $1 FOR SHARE SKIP LOCKED"
     now = await connection.fetchval(sql, tenant_id)
-    if now is None and await _has_no_row(connection, tenant_id):
-        # A new tenant gets its row with the tenant. Without one, a first anonymization
-        # under way cannot be seen; writing the row waits for it.
-        await upsert(connection, TENANT_ERASURES, {}, conflict=["tenant_id"], tenant_id=tenant_id)
-        now = await connection.fetchval(sql, tenant_id)
+    if now is None:
+        has_row = await connection.fetchval(_HAS_ROW, tenant_id)
+        if has_row is None:
+            return before == 0  # no such tenant: nobody can anonymize there
+        if not has_row:
+            # A new tenant gets its row with the tenant. Without one, a first
+            # anonymization under way cannot be seen; writing the row waits for it.
+            await upsert(
+                connection, TENANT_ERASURES, {}, conflict=["tenant_id"], tenant_id=tenant_id
+            )
+            now = await connection.fetchval(sql, tenant_id)
     return now is not None and now == before
 
 
@@ -65,10 +76,3 @@ async def count_erasure(connection: Any, *, tenant_id: UUID) -> None:
         update={"erasures": Increment(1)},
         tenant_id=tenant_id,
     )
-
-
-async def _has_no_row(connection: Any, tenant_id: UUID) -> bool:
-    found = await connection.fetchval(
-        "SELECT 1 FROM core.tenant_erasures WHERE tenant_id = $1", tenant_id
-    )
-    return found is None
