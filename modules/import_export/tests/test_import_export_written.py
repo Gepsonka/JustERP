@@ -19,7 +19,7 @@ import pytest_asyncio
 from erp_core import errors
 from erp_core.metadata.compiler import invalidate_all_cached
 from erp_import_export import parse
-from erp_import_export.cells import Doubtful, Percentage, Writing, as_written
+from erp_import_export.cells import Doubtful, Percentage, Writing, as_written, workbook_cell
 from erp_import_export.mapping import Reader, coerce_value, suggest_mapping
 from openpyxl import Workbook  # type: ignore[import-untyped]
 from openpyxl.utils.datetime import CALENDAR_MAC_1904  # type: ignore[import-untyped]
@@ -492,6 +492,15 @@ def test_workbook_cells_in_a_text_field_read_as_they_look() -> None:
     [(_, cells)] = parse.parse_file("w.xlsx", data).rows
     texts = [coerce_value({"name": "n", "type": "data"}, cell, Reader()) for cell in cells]
     assert texts == ["1000", "27%", "2026-04-03", "09:00:00", "0.0000001"]
+
+
+def test_a_computed_number_of_a_workbook_is_the_one_that_it_shows() -> None:
+    """Excel stores 0.1 + 0.2 as 0.30000000000000004, which has too many decimals.
+
+    ``openpyxl`` rounds when it writes, so a file made here could not show this.
+    """
+    assert workbook_cell(0.1 + 0.2, percent=False) == Decimal("0.3")
+    assert workbook_cell(1.1 * 1.1, percent=True) == Percentage(Decimal(121))
 
 
 # ---------------------------------------------------------------------------
