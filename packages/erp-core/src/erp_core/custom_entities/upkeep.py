@@ -50,13 +50,13 @@ async def queue_fill(
     connection: Any, *, tenant_id: UUID, entity_id: UUID, after: UUID = _START
 ) -> None:
     """Have the worker fill the copies of an entity, from the record behind ``after`` on."""
-    message = {
-        "handler": FILL_JOB,
-        "tenant_id": str(tenant_id),
-        "payload": {"entity_id": str(entity_id), "after": str(after)},
-        "attempts": 0,
-    }
-    await queue.send(connection, _QUEUE, message)
+    await queue.enqueue_job(
+        connection,
+        queue=_QUEUE,
+        handler=FILL_JOB,
+        tenant_id=tenant_id,
+        kwargs={"entity_id": str(entity_id), "after": str(after)},
+    )
 
 
 # ---------------------------------------------------------------------------

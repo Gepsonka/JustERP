@@ -195,7 +195,7 @@ async def test_a_long_fill_goes_on_where_it_stopped(
         await jobs.fill_record_copies(ctx, str(entity.id), str(after))
         runs += 1
         following = await admin.fetchval(
-            "SELECT message -> 'payload' ->> 'after' FROM queue.q_default"
+            "SELECT message #>> '{payload,kwargs,after}' FROM queue.q_default"
             " WHERE message ->> 'handler' = $1 AND message ->> 'tenant_id' = $2",
             FILL_JOB,
             str(company.tenant_id),

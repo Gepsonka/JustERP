@@ -22,7 +22,8 @@ async def linking_entity(
 ) -> str | None:
     """An entity with a record that links to this one without a foreign key, if there is any.
 
-    Records in the trash count too: they can come back.
+    Records in the trash count too: they can come back. A record's own rows don't:
+    they go with it.
     """
     for entity in (await applied_entities(connection, tenant_id=tenant_id)).values():
         fields = [
@@ -39,7 +40,7 @@ async def _linked_by_custom_field(
     connection: Any, tenant_id: UUID, entity_key: str, record_id: UUID
 ) -> str | None:
     rows = await connection.fetch(
-        "SELECT e.key, e.table_name, c.payload ->> 'name' AS field"
+        "SELECT e.key, e.table_name, e.is_child, c.payload ->> 'name' AS field"
         " FROM meta.customization c JOIN meta.entity e ON e.key = c.target"
         " WHERE c.tenant_id = $1 AND c.kind = 'custom_field'"
         " AND c.payload ->> 'type' = 'link' AND c.payload ->> 'target' = $2",
@@ -50,7 +51,8 @@ async def _linked_by_custom_field(
         table = ".".join(quote_identifier(part) for part in str(row["table_name"]).split("."))
         found = await connection.fetchval(
             f"SELECT EXISTS (SELECT 1 FROM {table}"  # noqa: S608 the catalog's own table
-            " WHERE tenant_id = $1 AND id <> $2 AND custom ->> $3 = $4)",
+            f" WHERE tenant_id = $1 AND {_owner(is_child=row['is_child'])} <> $2"
+            " AND custom ->> $3 = $4)",
             tenant_id,
             record_id,
             str(row["field"]),
@@ -61,11 +63,16 @@ async def _linked_by_custom_field(
     return None
 
 
+def _owner(*, is_child: bool) -> str:
+    """The column with the id of the record that a row is or belongs to."""
+    return "parent_id" if is_child else "id"
+
+
 async def _links(connection: Any, entity: CustomEntity, fields: list[str], record_id: UUID) -> bool:
     condition = " OR ".join(f'"{name}" = $2' for name in fields)
     found = await connection.fetchval(
         f"SELECT EXISTS (SELECT 1 FROM {record_source(entity).sql()}"  # noqa: S608 the kernel's source and checked field names
-        f" WHERE tenant_id = $1 AND id <> $2 AND ({condition}))",
+        f" WHERE tenant_id = $1 AND {_owner(is_child=entity.is_child)} <> $2 AND ({condition}))",
         entity.tenant_id,
         record_id,
     )
