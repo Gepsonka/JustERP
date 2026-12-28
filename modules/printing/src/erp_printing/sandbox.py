@@ -968,6 +968,21 @@ def _compile(source: str, env: SandboxedEnvironment) -> Any:
         raise TemplateSecurityError(f"blocked template construct: {exc}") from exc
 
 
+#: The word, and not an offset such as ``UTC+1``.
+_SAYS_UTC: Final = re.compile(r"\bUTC\b(?!\s*[+-]\s*\d)")
+
+
+def _time_zone_for(source: str, context: Mapping[str, Any]) -> str:
+    """Whose clock the times of a template are on: UTC if it writes that itself.
+
+    A format that a tenant wrote may have ``UTC`` behind a time. It prints UTC then,
+    so that the word and the time agree.
+    """
+    if _SAYS_UTC.search(source):
+        return "UTC"
+    return context.get("time_zone") or "UTC"
+
+
 def _render_in_process(
     source: str,
     context: Mapping[str, Any],
@@ -981,10 +996,11 @@ def _render_in_process(
     """
     raw_locale = context.get("locale")
     locale = raw_locale if isinstance(raw_locale, str) and raw_locale.strip() else None
-    env = build_environment(locale, context.get("time_zone") or "UTC")
+    time_zone = _time_zone_for(source, context)
+    env = build_environment(locale, time_zone)
     template = _compile(source, env)
     try:
-        rendered = template.render(dict(context))
+        rendered = template.render({**context, "time_zone": time_zone})
     except JinjaSyntaxError as exc:
         raise TemplateSyntaxError(f"invalid template: {exc}") from exc
     except JinjaSecurityError as exc:

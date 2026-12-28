@@ -182,7 +182,9 @@ so letterheads stay consistent with the screen. Useful filters:
   second argument for another shape, for example `"%d.%m.%Y"`).
 - `{{ doc.approved_at|format_datetime }}` — a point in time on the clock of the
   person who prints, or of the company when a job prints. `time_zone` is the name
-  of that zone, for example to write it beside the time.
+  of that zone, for example to write it beside the time. In a template that
+  contains the word `UTC`, all times are in UTC instead, so that a format with
+  `UTC` behind a time stays right. Remove the word to print local times.
 - `{{ doc.total|format_number(2) }}` — thousands separators, two decimals;
   `format_number(none)` keeps the digits of the value.
 - `{{ doc.total|format_currency(doc.currency) }}` — with a currency symbol. A

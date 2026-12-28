@@ -46,6 +46,23 @@ def test_a_template_shows_the_clock_it_is_given(
     assert render_html(template, context) == shown
 
 
+@pytest.mark.parametrize(
+    ("template", "shown"),
+    [
+        # How the shipped footer was written before: a tenant may have it in a format.
+        ("{{ at|format_datetime }} UTC", "2026-10-25 00:30 UTC"),
+        ("{{ at|format_datetime }} (UTC), {{ time_zone }}", "2026-10-25 00:30 (UTC), UTC"),
+        ("{{ at|format_datetime('%H:%M UTC') }}", "00:30 UTC"),
+        ("<b>{{ at|format_time }}</b>&nbsp;UTC", "<b>00:30</b>&nbsp;UTC"),
+        ("{{ now().strftime('%z') }} UTC", "+0000 UTC"),
+        ("{{ at|format_datetime }} UTC+1", "2026-10-25 02:30 UTC+1"),
+        ("{{ at|format_datetime }} OUTCOME", "2026-10-25 02:30 OUTCOME"),
+    ],
+)
+def test_a_template_that_says_utc_prints_utc(template: str, shown: str) -> None:
+    assert render_html(template, {"at": FIRST, "time_zone": BUDAPEST}) == shown
+
+
 def test_a_value_that_is_no_text_is_shown_the_same_way() -> None:
     env = build_environment("en", BUDAPEST)
     moment = datetime(2026, 10, 25, 1, 30, tzinfo=UTC)
