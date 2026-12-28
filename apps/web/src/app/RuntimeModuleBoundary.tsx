@@ -33,13 +33,25 @@ export function RuntimeModuleBoundary({
         }
         frontendRegistry.unregisterModule(module);
         reportError(error, { boundary: `runtime-module:${module}` });
-        toast.error(`Module ${module} failed and was disabled. Reload to try again.`);
+        toast.error(<ModuleMessage id="shell.module.crashed_toast" values={{ module }} />);
       }}
       fallback={({ error }) => <RuntimeModuleFallback module={module} error={error} />}
     >
       {children}
     </ErrorBoundary>
   );
+}
+
+/** A toast's text, in the reader's language also when that arrives after the toast does. */
+export function ModuleMessage({
+  id,
+  values,
+}: {
+  id: string;
+  values: Record<string, string>;
+}): string {
+  const { t } = useI18n();
+  return t(id, values);
 }
 
 /** Visible fallback: the module disabled itself, never the shell. */

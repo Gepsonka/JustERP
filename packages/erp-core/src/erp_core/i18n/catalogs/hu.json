@@ -26,6 +26,8 @@
   "shell.module.failed_hint": "A(z) {module} modult kikapcsoltuk, hogy az alkalmazás többi része tovább működjön.",
   "shell.module.details": "Műszaki részletek",
   "shell.module.missing_hint": "A(z) {module} modulnak olyan modulokra van szüksége, amelyek nincsenek telepítve: {missing}.",
+  "shell.module.load_failed_toast": "A(z) {module} modult nem sikerült betölteni: {reason}",
+  "shell.module.crashed_toast": "A(z) {module} modul hibát okozott, ezért kikapcsoltuk. Az újrapróbáláshoz töltse újra az oldalt.",
   "shell.nav.load_failed": "Nem sikerült betölteni a navigációt.",
   "shell.nav.empty": "Nincsenek menüelemek — engedélyezzen modult ehhez a céghez.",
   "shell.nav.retry": "Újra",

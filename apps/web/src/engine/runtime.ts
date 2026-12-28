@@ -12,10 +12,10 @@ import {
 } from "@justerp/engine";
 import { toast } from "@justerp/ui";
 import { useIsFetching, useQuery, type Query } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef } from "react";
+import { createElement, useEffect, useMemo, useRef } from "react";
 import { getApi } from "../app/api.js";
 import { reportError } from "../app/reportError.js";
-import { wrapRuntimeModule } from "../app/RuntimeModuleBoundary.js";
+import { ModuleMessage, wrapRuntimeModule } from "../app/RuntimeModuleBoundary.js";
 import { frontendModules, frontendModuleVersions } from "../modules/index.js";
 import { SHARED_VERSIONS } from "../shared/versions.js";
 import { crashedModules } from "./crashedModules.js";
@@ -203,7 +203,15 @@ export function useRuntimeModules(): RuntimeModuleStatus {
       reportError(new Error(`runtime module ${failure.module} disabled: ${failure.reason}`), {
         boundary: `runtime-module:${failure.module}`,
       });
-      toast.error(`Module ${failure.module} could not load: ${failure.reason}`);
+      const { module, reason, missing } = failure;
+      toast.error(
+        createElement(
+          ModuleMessage,
+          missing === undefined
+            ? { id: "shell.module.load_failed_toast", values: { module, reason } }
+            : { id: "shell.module.missing_hint", values: { module, missing: missing.join(", ") } },
+        ),
+      );
     }
   }, [failures]);
   const listError = query.error;

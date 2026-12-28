@@ -26,6 +26,8 @@
   "shell.module.failed_hint": "Module {module} was disabled so the rest of the app keeps working.",
   "shell.module.details": "Technical details",
   "shell.module.missing_hint": "Module {module} needs modules that are not installed: {missing}.",
+  "shell.module.load_failed_toast": "Module {module} could not load: {reason}",
+  "shell.module.crashed_toast": "Module {module} failed and was disabled. Reload to try again.",
   "shell.nav.load_failed": "Could not load navigation.",
   "shell.nav.empty": "No navigation entries — enable a module for this company.",
   "shell.nav.retry": "Retry",

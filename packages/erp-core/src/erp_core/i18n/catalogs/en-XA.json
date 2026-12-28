@@ -26,6 +26,8 @@
   "shell.module.failed_hint": "⟦Ḿôd̃ūl̅ĕ ~~{module} ẃâs̃ d̄i̅s̆ȧb̈l̉e̊d̋ šȍ t̽h́ê r̃ēs̅t̆ ȯf̈ t̉h̊e̋ ǎp̏p̽ ḱêẽp̄s̅ w̆ȯr̈k̉i̊n̋ǧ.~~~~~~~~~~~~~~~~~⟧",
   "shell.module.details": "⟦T́êc̃h̄n̅ĭċäl̉ d̊e̋ťȁi̽ĺŝ~~~~~⟧",
   "shell.module.missing_hint": "⟦Ḿôd̃ūl̅ĕ ~~{module} ńêẽd̄s̅ m̆ȯd̈ủl̊e̋š t̏h̽át̂ ãr̄e̅ n̆ȯẗ ỉn̊s̋ťȁl̽ĺêd̃: ~~~~~~~~~~~~~{missing}.~~⟧",
+  "shell.module.load_failed_toast": "⟦Ḿôd̃ūl̅ĕ ~~{module} ćôũl̄d̅ n̆ȯẗ l̉o̊a̋ď: ~~~~~{reason}⟧",
+  "shell.module.crashed_toast": "⟦Ḿôd̃ūl̅ĕ ~~{module} f́âĩl̄e̅d̆ ȧn̈d̉ ẘa̋š d̏i̽śâb̃l̄e̅d̆. Ṙël̉o̊a̋ď t̏o̽ t́r̂ỹ āg̅ăi̇n̈.~~~~~~~~~~~~~~~⟧",
   "shell.nav.load_failed": "⟦Ćôũl̄d̅ n̆ȯẗ l̉o̊a̋ď n̏a̽v́îg̃āt̅ĭȯn̈.~~~~~~~~⟧",
   "shell.nav.empty": "⟦Ńô ñāv̅ĭġät̉i̊őň ȅn̽t́r̂ĩēs̅ — ĕṅäb̉l̊e̋ ǎ m̏o̽d́ûl̃ē f̅ŏṙ ẗh̉i̊s̋ čȍm̽ṕâñȳ.~~~~~~~~~~~~~~~~~~~⟧",
   "shell.nav.retry": "⟦Ŕêt̃r̄y̅~~⟧",

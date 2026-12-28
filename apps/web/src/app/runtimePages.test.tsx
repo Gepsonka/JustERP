@@ -9,12 +9,14 @@ import {
   frontendRegistry,
   navigationKeys,
   sha384Sri,
+  useI18n,
   type FrontendModule,
 } from "@justerp/engine";
+import { toast } from "@justerp/ui";
 import type { QueryClient } from "@tanstack/react-query";
 import { act, screen, waitFor } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
-import { useState, type JSX } from "react";
+import { useEffect, useState, type JSX } from "react";
 import { useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppRoutes } from "../App.js";
@@ -70,7 +72,13 @@ function xrt(component: () => JSX.Element = XrtPage, paths = ["/xrt"]): Frontend
   });
 }
 
+let switchLanguage: (language: string) => void = () => undefined;
+
 function Where(): JSX.Element {
+  const { setLanguage } = useI18n();
+  useEffect(() => {
+    switchLanguage = setLanguage;
+  }, [setLanguage]);
   return <output aria-label="Address">{useLocation().pathname}</output>;
 }
 
@@ -132,13 +140,17 @@ function runtimeBackend({
   return release;
 }
 
-function open(route: string, queryClient: QueryClient = testQueryClient()): QueryClient {
+function open(
+  route: string,
+  queryClient: QueryClient = testQueryClient(),
+  language = "en",
+): QueryClient {
   renderWithProviders(
     <AuthProvider>
       <AppRoutes />
       <Where />
     </AuthProvider>,
-    { route, queryClient },
+    { route, queryClient, language },
   );
   return queryClient;
 }
@@ -148,6 +160,8 @@ beforeEach(() => {
   listed = 0;
   importing = Promise.resolve();
   reportError.mockClear();
+  // Toasts outlive the screen that showed them.
+  toast.dismiss();
   bundles.set("xrt", xrt());
 });
 
@@ -319,6 +333,93 @@ describe("a page of a run-time module", () => {
       await screen.findByText("Module xrt needs modules that are not installed: inventory."),
     ).toBeVisible();
     expect(imported).toEqual([]);
+  });
+
+  it.each([
+    ["on", ["xrt"]],
+    ["off", []],
+  ])("shows nothing of itself before the menu says it is %s", async (state, enabled) => {
+    let answer = (): void => undefined;
+    const menu = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    runtimeBackend()();
+    server.use(
+      http.get("/api/v1/meta/navigation", async () => {
+        await menu;
+        return HttpResponse.json({ navigation: [], enabled_modules: enabled });
+      }),
+    );
+    open("/xrt");
+
+    await waitFor(() => expect(frontendRegistry.hasModule("xrt")).toBe(true));
+    expect(screen.getByText("Loading page…")).toBeVisible();
+    expect(screen.queryByRole("heading", { name: "XRT board" })).not.toBeInTheDocument();
+    answer();
+    expect(
+      state === "on"
+        ? await screen.findByRole("heading", { name: "XRT board" })
+        : await screen.findByText("Page not found."),
+    ).toBeVisible();
+  });
+
+  it("keeps what is typed in it when the menu is asked for again in another language", async () => {
+    runtimeBackend()();
+    let asked = 0;
+    server.use(
+      http.get("/api/v1/meta/navigation", async () => {
+        asked += 1;
+        // The menu in the new language never comes.
+        if (asked > 1) await new Promise(() => undefined);
+        return HttpResponse.json({ navigation: [], enabled_modules: ["xrt"] });
+      }),
+    );
+    open("/xrt");
+    const note = await screen.findByLabelText("Note");
+    const { default: userEvent } = await import("@testing-library/user-event");
+    await userEvent.type(note, "half a sentence");
+
+    act(() => switchLanguage("hu"));
+    await waitFor(() => expect(asked).toBe(2));
+    expect(screen.getByLabelText("Note")).toHaveValue("half a sentence");
+  });
+
+  it.each([
+    ["en", "Module xrt could not load: "],
+    ["hu", "A(z) xrt modult nem sikerült betölteni: "],
+  ])("announces that it could not load, in %s", async (language, message) => {
+    runtimeBackend({ integrity: await sha384Sri(new Uint8Array([1])) })();
+    open("/", testQueryClient(), language);
+
+    // The reason follows, as the loader words it.
+    expect(await screen.findByText((text) => text.startsWith(message))).toBeVisible();
+  });
+
+  it("announces the modules that are missing in the reader's language", async () => {
+    runtimeBackend({ entry: { depends: ["inventory"], missing_depends: ["inventory"] } })();
+    open("/", testQueryClient(), "hu");
+
+    expect(
+      await screen.findByText(
+        "A(z) xrt modulnak olyan modulokra van szüksége, amelyek nincsenek telepítve: inventory.",
+      ),
+    ).toBeVisible();
+  });
+
+  it.each([
+    ["en", "Module xrt failed and was disabled. Reload to try again."],
+    [
+      "hu",
+      "A(z) xrt modul hibát okozott, ezért kikapcsoltuk. Az újrapróbáláshoz töltse újra az oldalt.",
+    ],
+  ])("announces that its page crashed, in %s", async (language, message) => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    bundles.set("xrt", xrt(Exploding));
+    runtimeBackend()();
+    open("/xrt", testQueryClient(), language);
+
+    expect(await screen.findByText(message)).toBeVisible();
+    vi.mocked(console.error).mockRestore();
   });
 
   it("loads with a dependency that has no frontend of its own", async () => {

@@ -382,6 +382,8 @@ does not call a path unknown before that:
 - A reload, a bookmark or a link to such a page shows **Loading page…**
   until the tenant's bundles are loaded. **Page not found.** comes only
   after that.
+- No module page shows before the menu has answered, built-in modules
+  included: the menu says which modules this person may use.
 - A module that could not be loaded (or that crashed) says so on its
   pages, and names the modules that have to be installed first where that
   is the reason. For a bundle that never ran, the shell knows the pages
