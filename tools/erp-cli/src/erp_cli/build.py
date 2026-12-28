@@ -20,7 +20,7 @@ import tomllib
 from dataclasses import dataclass
 from importlib import metadata as importlib_metadata
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Final, Literal
 
 import typer
 import yaml
@@ -1766,6 +1766,103 @@ EXPOSE 80
 """
 
 
+#: Settings for which the program has a default, by the services that read them.
+#: The Compose file names them without a value: a container has one only when the
+#: operator set it. ``test_module_settings.py`` compares them with the code.
+_BACKEND_SETTINGS: Final = (
+    "ATTACHMENTS_ALLOWED_TYPES",
+    "ATTACHMENTS_CLEANUP_BATCH",
+    "ATTACHMENTS_IMAGE_TYPES",
+    "ATTACHMENTS_MAX_BYTES",
+    "ATTACHMENTS_PENDING_TTL_HOURS",
+    "ATTACHMENTS_RETENTION_DAYS",
+    "ATTACHMENTS_URL_EXPIRY_SECONDS",
+    "COMPLIANCE_DEFAULT_RETENTION_DAYS",
+    "COMPLIANCE_DOWNLOAD_URL_TTL_SECONDS",
+    "COMPLIANCE_EXPORT_CHUNK_ROWS",
+    "COMPLIANCE_EXTRA_TABLE_PAGE_ROWS",
+    "COMPLIANCE_MAX_ATTACHMENT_BYTES",
+    "COMPLIANCE_MAX_CONCURRENT_REQUESTS",
+    "COMPLIANCE_MAX_EXPORT_BYTES",
+    "COMPLIANCE_PREVIEW_TTL_MINUTES",
+    "COMPLIANCE_SCOPE_PAGE_ROWS",
+    "COMPLIANCE_SIDE_POOL_ACQUIRE_TIMEOUT_S",
+    "COMPLIANCE_SIDE_POOL_MAX_SIZE",
+    "COMPLIANCE_STREAM_CHUNK_BYTES",
+    "COMPLIANCE_SUBJECT_INLINE_MAX_BYTES",
+    "ERP_TENANT_SQL_GUARD",
+    "JUSTERP_FRONTEND_BUNDLES_DIR",
+    "JUSTERP_FRONTEND_SIGNING_KEY_ID",
+    "JUSTERP_FRONTEND_SIGNING_PREVIOUS_PUBLIC_KEY",
+    "JUSTERP_FRONTEND_SIGNING_PUBLIC_KEY",
+    "JUSTERP_FRONTEND_SIGNING_REQUIRED",
+    "JUSTERP_WEBHOOK_ALLOW_HOSTS",
+    "JUSTERP_WEBHOOK_ALLOW_HTTP",
+    "JUSTERP_WEBHOOK_DELIVERY_LOG_RETENTION_DAYS",
+    "TRANSFER_ATOMIC_MAX_ROWS",
+    "TRANSFER_DRY_RUN_ROWS",
+    "TRANSFER_ERROR_REPORT_MAX_ROWS",
+    "TRANSFER_EXPORT_DEFAULT_ROWS",
+    "TRANSFER_EXPORT_MAX_ROWS",
+    "TRANSFER_MAX_IMPORT_COLUMNS",
+    "TRANSFER_MAX_IMPORT_ROWS",
+    "TRANSFER_MAX_RESULT_BYTES",
+    "TRANSFER_MAX_UPLOAD_BYTES",
+    "TRANSFER_MAX_XLSX_ARCHIVE_FILES",
+    "TRANSFER_MAX_XLSX_UNCOMPRESSED_BYTES",
+    "TRANSFER_PREVIEW_ROWS",
+    "TRANSFER_RESULT_TTL_DAYS",
+)
+_API_SETTINGS: Final = (
+    "CORS_ALLOW_ORIGINS",
+    "RATE_LIMIT_ENABLED",
+    "RATE_LIMIT_IP_MAX_REQUESTS",
+    "RATE_LIMIT_IP_WINDOW_SECONDS",
+    "RATE_LIMIT_MAX_REQUESTS",
+    "RATE_LIMIT_STREAMS_PER_TENANT",
+    "RATE_LIMIT_STREAMS_PER_USER",
+    "RATE_LIMIT_TENANT_MAX_REQUESTS",
+    "RATE_LIMIT_TENANT_WINDOW_SECONDS",
+    "RATE_LIMIT_WINDOW_SECONDS",
+    "STRICT_GLOBAL_DECORATORS",
+)
+#: The mail relay: notifications (worker) and sign-in mail (auth).
+_MAIL_SETTINGS: Final = (
+    "JUSTERP_SMTP_FROM_ADDRESS",
+    "JUSTERP_SMTP_HOST",
+    "JUSTERP_SMTP_PASSWORD",
+    "JUSTERP_SMTP_PORT",
+    "JUSTERP_SMTP_TIMEOUT_SECONDS",
+    "JUSTERP_SMTP_USERNAME",
+    "JUSTERP_SMTP_USE_STARTTLS",
+)
+_WORKER_SETTINGS: Final = (
+    "AUDIT_RETENTION_MONTHS",
+    "CUSTOM_FIELD_INDEX_ROW_THRESHOLD",
+    "WORKER_BATCH_SIZE",
+    "WORKER_MESSAGE_BATCH_SIZE",
+    "WORKER_POLL_INTERVAL_SECONDS",
+    "WORKER_POOL_MAX_SIZE",
+    "WORKER_QUEUES",
+    "WORKER_SCHEDULE_INTERVAL_SECONDS",
+    "WORKER_VISIBILITY_TIMEOUT_SECONDS",
+)
+_AUTH_SETTINGS: Final = (
+    "AUTH_REQUIRE_EMAIL_VERIFICATION",
+    "AUTH_SERVICE_TOKEN_RATE_LIMIT",
+    "AUTH_SIGNUP_ENABLED",
+    "AUTH_SIGN_IN_RATE_LIMIT",
+    "AUTH_TRUSTED_ORIGINS",
+)
+
+
+def _when_set(*groups: tuple[str, ...]) -> str:
+    """Environment entries without a value, which Compose passes on when they are set."""
+    names = sorted(name for group in groups for name in group)
+    note = "      # Passed on when they are set; the program has defaults."
+    return "\n".join([note, *(f"      {name}:" for name in names)])
+
+
 def render_compose(
     dist: Distribution,
     order: list[str],
@@ -1778,13 +1875,8 @@ def render_compose(
     The bundled ``db`` service is plain ``postgres:17`` (no extension beyond
     pgcrypto, which every Postgres ships); ``migrate`` applies the platform
     and module migrations before ``auth``, ``api`` and ``worker`` start.
-    Environment variables match the settings classes exactly: every backend
-    service reads the one application database URL ``DATABASE_URL``
-    (``erp_core.db.EngineSettings``, the worker's settings, ``erp modules
-    upgrade --database-url``; issue #362), the api also the ``JWT_*`` JWKS
-    settings (``erp_core.auth.JwtSettings``) and the worker ``WORKER_*``
-    (``erp_worker.dispatcher.DispatcherSettings``). Every name is covered by
-    ``test_generated_compose_uses_known_variables``.
+    Every service gets each setting that its program reads, or
+    ``test_module_settings.py`` says why not.
     """
     _ = fetched
     admin_default = "postgresql://postgres:postgres@db:5432/justerp"
@@ -1825,6 +1917,18 @@ def render_compose(
     # The web image is Alpine, whose resolver takes `timeout` for the whole
     # lookup and spreads the attempts over it.
     web_resolver = '    dns_opt: ["timeout:5", "attempts:5"]\n'
+    storage = """\
+      S3_ENDPOINT_URL: ${S3_ENDPOINT_URL:-http://rustfs:9000}
+      # Browsers fetch files from the storage itself, under the published port.
+      S3_PUBLIC_URL: ${S3_PUBLIC_URL:-${S3_ENDPOINT_URL:-http://127.0.0.1:${RUSTFS_PORT:-9000}}}
+      S3_BUCKET: ${S3_BUCKET:-justerp}
+      S3_REGION: ${S3_REGION:-us-east-1}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:?set S3_ACCESS_KEY}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:?set S3_SECRET_KEY}
+"""
+    api_settings = _when_set(_BACKEND_SETTINGS, _API_SETTINGS)
+    worker_settings = _when_set(_BACKEND_SETTINGS, _WORKER_SETTINGS, _MAIL_SETTINGS)
+    auth_settings = _when_set(_AUTH_SETTINGS, _MAIL_SETTINGS)
     return f"""# {_header(dist)}
 # Modules: {modules_comment}.
 # Starts a working stack on its own Postgres 17 (`db`, data in the `pgdata`
@@ -1836,10 +1940,14 @@ def render_compose(
 # elsewhere) and drop the `db` service and the dependencies on it. The `auth` sidecar
 # issues the tokens: JWT_ISS must be the same on `auth` and `api`, and
 # JWT_JWKS_URL only needs to be reachable from inside the container.
-# AUTH_SECRET and AUTH_INTERNAL_SECRET have no defaults on purpose: set
-# them (long random values) before `docker compose up`. Webhooks also need
-# JUSTERP_WEBHOOK_SECRET_KEY (`openssl rand -base64 32 | tr '+/' '-_'`); the rest
-# works without it. Passwords below are the
+# AUTH_SECRET, AUTH_INTERNAL_SECRET, S3_ACCESS_KEY and S3_SECRET_KEY have no
+# defaults on purpose: set them (long random values) before `docker compose up`.
+# Webhooks also need JUSTERP_WEBHOOK_SECRET_KEY (`openssl rand -base64 32 | tr
+# '+/' '-_'`), and mail needs JUSTERP_SMTP_HOST; the rest works without them.
+# Files are kept in `rustfs` (data in the `rustfs-data` volume). Browsers upload
+# and download there directly: set S3_PUBLIC_URL to the address they reach it
+# under. For another S3 storage set S3_ENDPOINT_URL and drop the `rustfs`
+# service and the dependency on it. Passwords below are the
 # `.env.example` local-dev defaults; deployments override every variable
 # from their secrets manager. Re-run the upgrade after a new release with
 # `docker compose run --rm migrate` (never against a shared database).
@@ -1868,8 +1976,9 @@ services:
       CHILD_PROCESSES: ${{CHILD_PROCESSES:-2}}
       JUSTERP_WEBHOOK_SECRET_KEY: ${{JUSTERP_WEBHOOK_SECRET_KEY:-}}
       JUSTERP_MODULE_STORE: {store_default}
+{storage}{api_settings}
     ports:
-      - "8000:8000"
+      - "${{API_PORT:-8000}}:8000"
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -1893,6 +2002,7 @@ services:
       JUSTERP_WEBHOOK_SECRET_KEY: ${{JUSTERP_WEBHOOK_SECRET_KEY:-}}
       PRINTING_PDF_MEMORY_MB: ${{PRINTING_PDF_MEMORY_MB:-2048}}
       WORKER_HEALTH_PORT: "8004"
+{storage}{worker_settings}
     # Restarts it also when it ends itself: a job blocked it for five minutes.
     restart: on-failure
     # Unhealthy while the database is away; nothing restarts it for that.
@@ -1929,13 +2039,14 @@ services:
       ENGINE_INTERNAL_URL: ${{ENGINE_INTERNAL_URL:-http://api:8003}}
       JWT_AUD: ${{JWT_AUD:-authenticated}}
       JWT_ISS: ${{JWT_ISS:-{public_default}/auth}}
+{auth_settings}
     depends_on:
       migrate:
         condition: service_completed_successfully
   web:
     image: {web_tag(dist)}
 {web_resolver}{web_build}    ports:
-      - "8080:80"
+      - "${{WEB_PORT:-8080}}:80"
     networks:
       default:
         ipv4_address: ${{JUSTERP_WEB_ADDRESS:-{web_address_default}}}
@@ -1967,8 +2078,13 @@ services:
   rustfs:
     image: rustfs/rustfs:1.0.4
     command: ["--console-address", ":9001"]
+    environment:
+      RUSTFS_ACCESS_KEY: ${{S3_ACCESS_KEY:?set S3_ACCESS_KEY}}
+      RUSTFS_SECRET_KEY: ${{S3_SECRET_KEY:?set S3_SECRET_KEY}}
+      # Without this a browser may not upload from the web app's address.
+      RUSTFS_CORS_ALLOWED_ORIGINS: ${{AUTH_WEB_URL:-{public_default}}}
     ports:
-      - "9000:9000"
+      - "${{RUSTFS_PORT:-9000}}:9000"
     volumes:
       - rustfs-data:/data
 networks:

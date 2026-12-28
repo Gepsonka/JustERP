@@ -30,6 +30,7 @@ from erp_cli.build import (
 )
 from erp_cli.cli import app
 from erp_cli.common import repo_root
+from settings_in_code import read_by, read_by_modules
 from typer.testing import CliRunner
 
 REAL_DEPLOY_SCHEMA = repo_root() / "schemas" / "justerp.deploy.schema.json"
@@ -634,37 +635,19 @@ def test_extra_frontends(tmp_path: Path) -> None:
 
 
 def _known_env_vars() -> set[str]:
-    """Variable names the backend reads: `.env.example` plus settings aliases.
+    """What the services read: `.env.example` plus every setting found in the code.
 
-    `.env.example` is the documented source of truth; the settings classes
-    (`EngineSettings`, `JwtSettings`, `ApiSettings`, `DispatcherSettings`)
-    bind a subset of those names via `validation_alias`/`env_prefix`.
     `ERP_ROLE`/`PORT` are consumed by the image entrypoint, not Python.
     """
-    root = repo_root()
-    env_example = (root / ".env.example").read_text(encoding="utf-8")
+    env_example = (repo_root() / ".env.example").read_text(encoding="utf-8")
     known = {
         line.split("=", 1)[0]
         for line in env_example.splitlines()
         if line and not line.startswith("#") and "=" in line
     }
-    settings_files = [
-        root / "packages/erp-core/src/erp_core/db.py",
-        root / "packages/erp-core/src/erp_core/auth.py",
-        root / "apps/api/src/erp_api/settings.py",
-        root / "apps/worker/src/erp_worker/dispatcher.py",
-        root / "apps/worker/src/erp_worker/health.py",
-        root / "apps/worker/src/erp_worker/shutdown.py",
-    ]
-    for settings_file in settings_files:
-        text = settings_file.read_text(encoding="utf-8")
-        known.update(re.findall(r'validation_alias="([A-Z][A-Z0-9_]*)"', text))
-        if 'env_prefix="WORKER_"' in text:
-            known.update(
-                f"WORKER_{name.upper()}"
-                for name in re.findall(r"^    ([a-z][a-z0-9_]*):", text, flags=re.MULTILINE)
-            )
-    known.update({"ERP_ROLE", "PORT"})
+    known.update(read_by_modules(), {"ERP_ROLE", "PORT"})
+    for package in ("erp_core", "erp_api", "erp_worker"):
+        known.update(read_by(package))
     return known
 
 
@@ -719,6 +702,31 @@ def test_compose_runs_on_its_own_plain_postgres() -> None:
     for name in ("api", "worker"):
         assert "AUTH_INTERNAL_URL" in services[name]["environment"]
     assert "54322" not in text
+
+
+def test_compose_keeps_files_in_a_storage_of_its_own() -> None:
+    """Issue #608: nothing led to the storage, and it had the password everyone knows."""
+    rendered = yaml.safe_load(
+        build_module.render_compose(_demo_distribution(), [], {}, "build", "..")
+    )
+    services = rendered["services"]
+    storage = services["rustfs"]
+    assert storage["volumes"] == ["rustfs-data:/data"]
+    assert "rustfs-data" in rendered["volumes"]
+    for name in ("S3_ACCESS_KEY", "S3_SECRET_KEY"):
+        required = f"${{{name}:?set {name}}}"
+        assert storage["environment"][name.replace("S3", "RUSTFS")] == required
+        for service in ("api", "worker"):
+            assert services[service]["environment"][name] == required
+    for service in ("api", "worker"):
+        environment = services[service]["environment"]
+        assert environment["S3_ENDPOINT_URL"] == "${S3_ENDPOINT_URL:-http://rustfs:9000}"
+        # A browser can't look up `rustfs`: links name the published port.
+        assert environment["S3_PUBLIC_URL"].endswith("http://127.0.0.1:${RUSTFS_PORT:-9000}}}")
+    assert storage["ports"] == ["${RUSTFS_PORT:-9000}:9000"]
+    # It may upload from the web app's address, which is the sidecar's AUTH_WEB_URL.
+    origins = storage["environment"]["RUSTFS_CORS_ALLOWED_ORIGINS"]
+    assert origins == services["auth"]["environment"]["AUTH_WEB_URL"]
 
 
 def test_compose_repeats_a_lost_name_lookup_quickly() -> None:
