@@ -11,7 +11,8 @@ Next steps:
        kubectl create secret generic {{ .Values.secrets.backend }} \
          --from-literal=databaseUrl='postgresql://justerp:…' \
          --from-literal=s3AccessKey='…' \
-         --from-literal=s3SecretKey='…'
+         --from-literal=s3SecretKey='…' \
+         --from-literal=webhookSecretKey='<openssl rand -base64 32 | tr "+/" "-_">'
        kubectl create secret generic {{ .Values.auth.secretRef }} \
          --from-literal=databaseUrl='postgresql://erp_auth:…@…/justerp_identity' \
          --from-literal=AUTH_SECRET='<long random value>' \

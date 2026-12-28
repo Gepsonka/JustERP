@@ -118,14 +118,15 @@ prepared-statement caching.
 Secrets never live in values. Every secret env var references an
 existing Secret via `secretKeyRef`:
 
-| Consumer                                     | Value                                             | Default Secret / key                             |
-| -------------------------------------------- | ------------------------------------------------- | ------------------------------------------------ |
-| api/worker/migrate `DATABASE_URL`            | `database.url.existingSecret`                     | `justerp-backend` / `databaseUrl`                |
-| api/worker `S3_ACCESS_KEY` / `S3_SECRET_KEY` | `s3.accessKey` / `s3.secretKey` `.existingSecret` | `justerp-backend` / `s3AccessKey`, `s3SecretKey` |
-| migrate `IDENTITY_DATABASE_URL` (optional)   | `database.identityUrl.existingSecret`             | unset: derived from `DATABASE_URL`               |
-| auth `AUTH_DATABASE_URL` (identity database) | `database.authUrl.existingSecret`                 | `justerp-auth` / `databaseUrl`                   |
-| auth `AUTH_SECRET`, `AUTH_INTERNAL_SECRET`   | `auth.secretRef` (all keys, as env vars)          | `justerp-auth`                                   |
-| api/worker `AUTH_INTERNAL_SECRET`            | `auth.secretRef`                                  | `justerp-auth` / `AUTH_INTERNAL_SECRET`          |
+| Consumer                                           | Value                                             | Default Secret / key                             |
+| -------------------------------------------------- | ------------------------------------------------- | ------------------------------------------------ |
+| api/worker/migrate `DATABASE_URL`                  | `database.url.existingSecret`                     | `justerp-backend` / `databaseUrl`                |
+| api/worker `S3_ACCESS_KEY` / `S3_SECRET_KEY`       | `s3.accessKey` / `s3.secretKey` `.existingSecret` | `justerp-backend` / `s3AccessKey`, `s3SecretKey` |
+| api/worker `JUSTERP_WEBHOOK_SECRET_KEY` (optional) | `webhooks.secretKey.existingSecret`               | `justerp-backend` / `webhookSecretKey`           |
+| migrate `IDENTITY_DATABASE_URL` (optional)         | `database.identityUrl.existingSecret`             | unset: derived from `DATABASE_URL`               |
+| auth `AUTH_DATABASE_URL` (identity database)       | `database.authUrl.existingSecret`                 | `justerp-auth` / `databaseUrl`                   |
+| auth `AUTH_SECRET`, `AUTH_INTERNAL_SECRET`         | `auth.secretRef` (all keys, as env vars)          | `justerp-auth`                                   |
+| api/worker `AUTH_INTERNAL_SECRET`                  | `auth.secretRef`                                  | `justerp-auth` / `AUTH_INTERNAL_SECRET`          |
 
 Pre-create the Secrets (or set `externalSecrets.enabled: true` with
 External Secrets Operator installed — the chart then creates
@@ -137,12 +138,19 @@ the defaults above, so no extra config is needed):
 kubectl create secret generic justerp-backend \
   --from-literal=databaseUrl='postgresql://justerp:…@…/justerp' \
   --from-literal=s3AccessKey='…' \
-  --from-literal=s3SecretKey='…'
+  --from-literal=s3SecretKey='…' \
+  --from-literal=webhookSecretKey="$(openssl rand -base64 32 | tr '+/' '-_')"
 kubectl create secret generic justerp-auth \
   --from-literal=databaseUrl='postgresql://erp_auth:…@…/justerp_identity' \
   --from-literal=AUTH_SECRET="$(openssl rand -hex 32)" \
   --from-literal=AUTH_INTERNAL_SECRET="$(openssl rand -hex 32)"
 ```
+
+`webhookSecretKey` encrypts the signing secrets of outgoing webhooks. The pods
+start without it, but webhooks can then not be created or sent. Keep it with your
+backups: with another key every webhook needs a new secret. With
+`externalSecrets.enabled: true` your store must hold it as well; without webhooks
+set `externalSecrets.backend.webhookSecretKey: null`.
 
 SMTP credentials, when the relay needs them, go into the same `justerp-auth`
 Secret as `JUSTERP_SMTP_USERNAME` / `JUSTERP_SMTP_PASSWORD`.

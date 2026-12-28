@@ -1826,7 +1826,9 @@ def render_compose(
 # issues the tokens: JWT_ISS must be the same on `auth` and `api`, and
 # JWT_JWKS_URL only needs to be reachable from inside the container.
 # AUTH_SECRET and AUTH_INTERNAL_SECRET have no defaults on purpose: set
-# them (long random values) before `docker compose up`. Passwords below are the
+# them (long random values) before `docker compose up`. Webhooks also need
+# JUSTERP_WEBHOOK_SECRET_KEY (`openssl rand -base64 32 | tr '+/' '-_'`); the rest
+# works without it. Passwords below are the
 # `.env.example` local-dev defaults; deployments override every variable
 # from their secrets manager. Re-run the upgrade after a new release with
 # `docker compose run --rm migrate` (never against a shared database).
@@ -1853,6 +1855,7 @@ services:
       ENGINE_INTERNAL_PORT: "8003"
       LOG_LEVEL: ${{LOG_LEVEL:-INFO}}
       CHILD_PROCESSES: ${{CHILD_PROCESSES:-2}}
+      JUSTERP_WEBHOOK_SECRET_KEY: ${{JUSTERP_WEBHOOK_SECRET_KEY:-}}
       JUSTERP_MODULE_STORE: {store_default}
     ports:
       - "8000:8000"
@@ -1876,6 +1879,7 @@ services:
       WORKER_SHUTDOWN_GRACE_SECONDS: ${{WORKER_SHUTDOWN_GRACE_SECONDS:-5}}
       LOG_LEVEL: ${{LOG_LEVEL:-INFO}}
       CHILD_PROCESSES: ${{CHILD_PROCESSES:-2}}
+      JUSTERP_WEBHOOK_SECRET_KEY: ${{JUSTERP_WEBHOOK_SECRET_KEY:-}}
       PRINTING_PDF_MEMORY_MB: ${{PRINTING_PDF_MEMORY_MB:-2048}}
       WORKER_HEALTH_PORT: "8004"
     # Restarts it also when it ends itself: a job blocked it for five minutes.

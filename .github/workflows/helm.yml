@@ -137,6 +137,24 @@ jobs:
             --show-only templates/migrate-job.yaml \
             | grep -A4 "name: IDENTITY_DATABASE_URL" \
             | grep -q "name: custom-identity"
+      - name: api and workers get the webhook key, and start without it
+        run: |
+          for t in api-deployment worker-deployment; do
+            helm template justerp "$CHART_DIR" \
+              -f "$CHART_DIR/ci/kind-values.yaml" \
+              --set webhooks.secretKey.existingSecret.name=custom-webhooks \
+              --show-only "templates/$t.yaml" \
+              | grep -A5 "name: JUSTERP_WEBHOOK_SECRET_KEY" > /tmp/webhook-key
+            grep -q "name: custom-webhooks" /tmp/webhook-key
+            grep -q "optional: true" /tmp/webhook-key
+          done
+          helm template justerp "$CHART_DIR" \
+            -f "$CHART_DIR/ci/kind-values.yaml" \
+            --set externalSecrets.enabled=true \
+            --set externalSecrets.backend.webhookSecretKey=null \
+            --show-only templates/externalsecrets.yaml > /tmp/external
+          grep -q "s3SecretKey" /tmp/external
+          grep -q "webhookSecretKey" /tmp/external && exit 1 || true
       - name: every worker pool says whether it is ready, and none is restarted for the database
         run: |
           out=$(helm template justerp "$CHART_DIR" \
