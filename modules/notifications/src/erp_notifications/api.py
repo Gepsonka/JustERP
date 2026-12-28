@@ -71,6 +71,9 @@ class UnreadCount(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     count: int
+    #: The newest row, read or not: another one says that something arrived,
+    #: also when the number stayed the same.
+    newest_id: str | None = None
 
 
 class ReadAllResult(BaseModel):
@@ -174,13 +177,17 @@ async def list_notifications(
 async def unread_count(ctx: CurrentContext, tx: TransactionContext) -> UnreadCount:
     """Return the caller's unread badge number."""
     user_id = _caller_user_id(ctx)
-    count = await tx.connection.fetchval(
-        "SELECT count(*) FROM notifications.notification"
-        " WHERE tenant_id = $1::uuid AND user_id = $2 AND read_at IS NULL",
+    row = await tx.connection.fetchrow(
+        "SELECT (SELECT count(*) FROM notifications.notification"
+        "         WHERE tenant_id = $1::uuid AND user_id = $2 AND read_at IS NULL) AS count,"
+        "       (SELECT id FROM notifications.notification"
+        "         WHERE tenant_id = $1::uuid AND user_id = $2"
+        "         ORDER BY created_at DESC, id DESC LIMIT 1) AS newest_id",
         ctx.tenant_id,
         user_id,
     )
-    return UnreadCount(count=int(count or 0))
+    newest = row["newest_id"]
+    return UnreadCount(count=row["count"], newest_id=None if newest is None else str(newest))
 
 
 @router.get(

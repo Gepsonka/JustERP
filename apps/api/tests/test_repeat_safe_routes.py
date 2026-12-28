@@ -33,6 +33,7 @@ WITHOUT_A_KEY: Final = {
     "only reads or tries out": {
         "compliance/anonymizations/preview",
         "config/plan",
+        "import_export/import/{entity}/{job_id}/preview",
         "m/labels/preview",
         "m/labels/rows",
         "m/labels/templates/preview",

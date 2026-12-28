@@ -46,6 +46,8 @@ fields:
   - name: tax_id
     type: data
     label: Tax ID
+    # A sole trader's number names a person, and nothing here says who is one.
+    personal_data: true
 
   - name: website
     type: data

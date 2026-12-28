@@ -6,6 +6,10 @@ their S3 objects and read as ``expired``, and preview runs past their
 TTL cancel so a stale confirmation can never execute. The job is
 idempotent (re-running finds nothing) and best-effort on storage (a
 missing object is already gone).
+
+``compliance.erase_kept_records`` finishes anonymizations: records that a run had
+to keep as they were issued, such as invoices, lose the personal data on the day
+after their time is over (issue #527).
 """
 
 from __future__ import annotations
@@ -14,13 +18,18 @@ import logging
 from typing import Any, Final
 from uuid import UUID
 
+from erp_core.controllers import ControllerRegistry
+from erp_core.db import EngineTransaction
+from erp_core.hooks import HookRegistry
 from erp_core.jobs import JobRegistry, ScheduleRegistry, scheduled
+from erp_core.sdk import EngineHandle, EngineRegistries
+from erp_core.services import get_service_registry
 from erp_core.storage import get_s3_client, s3_settings_from_env
 
-from erp_compliance import common
+from erp_compliance import common, kept
 from erp_compliance import tables as compliance_tables
 
-__all__ = ["PURGE_JOB", "jobs", "purge_expired", "schedules"]
+__all__ = ["ERASE_JOB", "PURGE_JOB", "erase_kept_records", "jobs", "purge_expired", "schedules"]
 
 logger = logging.getLogger(__name__)
 
@@ -34,6 +43,9 @@ PURGE_JOB: Final = "compliance.purge_expired"
 
 #: Five-field cron (pg_cron style): shortly after midnight.
 PURGE_CRON: Final = "0 1 * * *"
+
+ERASE_JOB: Final = "compliance.erase_kept_records"
+ERASE_CRON: Final = "30 1 * * *"
 
 
 @scheduled(
@@ -82,3 +94,42 @@ async def purge_expired(ctx: Any) -> dict[str, Any]:
         stale,
     )
     return {"exports_deleted": deleted, "previews_cancelled": stale}
+
+
+@scheduled(
+    ERASE_CRON,
+    name=ERASE_JOB,
+    queue="default",
+    timeout=900.0,
+    retries=1,
+    base_delay_seconds=60.0,
+    backoff="constant",
+    registry=jobs,
+    schedule_registry=schedules,
+)
+async def erase_kept_records(ctx: Any) -> dict[str, Any]:
+    """Anonymize the records of finished runs whose time to be kept is over (per tenant)."""
+    connection = ctx.connection
+    tenant_id = UUID(str(ctx.tenant_id))
+    erased = failed = 0
+    for run in await compliance_tables.runs_with_kept_records(connection, tenant_id=tenant_id):
+        engine = EngineHandle(
+            tx=EngineTransaction(connection, tenant_id=tenant_id),
+            registries=EngineRegistries(
+                controllers=ControllerRegistry(),
+                hooks=HookRegistry(),
+                services=get_service_registry(),
+            ),
+            tenant_id=tenant_id,
+            # Who confirmed the run. It reads nothing with their rights.
+            user_id=UUID(str(run["requested_by"])),
+            roles=(),
+        )
+        try:
+            async with connection.transaction():
+                erased += await kept.erase_due(engine, run)
+        except Exception:
+            # The next run is about somebody else; this one is tried again tomorrow.
+            logger.exception("compliance: kept records of run %s stay for now", run["id"])
+            failed += 1
+    return {"records_erased": erased, "runs_failed": failed}

@@ -74,19 +74,70 @@ export, then delete — in that order.
 Every entity table carries the engine's default access-path indexes
 (`(tenant_id, id)` for keyset paging, `(tenant_id, modified_at)` for the
 default sort, one `(tenant_id, column, id)` per sortable `in_list_view` /
-search column; [ADR 0006](../adr/0006-index-management.md)). The
+search column, one for the lists of a status and one for those of an owner; [ADR 0006](../adr/0006-index-management.md)). The
 generated module migrations hold the first two and the index of every foreign
 key; the metadata sync adds the rest, and skips a link that already has its
 index.
 
 ### New indexes on a big tenant
 
-A module migration and the metadata sync build an index with plain
-`CREATE INDEX` inside a transaction (`CONCURRENTLY` cannot run in one), which
-takes a `SHARE` lock that blocks writes until the build ends. That is fine for
-small tables; with large ones, run the upgrade in a quiet hour. Do not build the
-index of a list or search column by hand first: the sync stops at an index that
-it did not make (`already exists and is not engine-managed`).
+A module migration builds an index with plain `CREATE INDEX` inside a
+transaction (`CONCURRENTLY` cannot run in one), which blocks writes to the table
+until the build ends. With large tables, run an upgrade whose migrations add
+indexes in a quiet hour.
+
+Stop the workers before an upgrade that changes a large table. While a worker
+builds an index on it (see below), which can take an hour, an `ALTER TABLE` gives
+up after 5 seconds and the upgrade fails, and everybody who reads or saves
+records of that table waits for those seconds. A worker that stops gives its
+build back at once, and goes on with it when it starts again.
+
+The metadata sync does so only for tables up to 16 MB. For a larger one it
+registers the index, and the worker builds it from the next night on (02:15 UTC),
+one index at a time, while people go on working. The upgrade is complete before
+that; only the lists the index is for stay slower until then. This shows what is
+still missing:
+
+```sql
+SELECT m.index_name, m.build_after, m.build_attempts, m.build_claimed_until,
+       m.build_error, i.indisvalid -- NULL: not there, false: being built or broken
+  FROM core.managed_index m
+  LEFT JOIN pg_index i ON i.indexrelid = to_regclass(m.index_name)
+ WHERE m.build_after IS NOT NULL OR (m.kind = 'field' AND i.indisvalid IS NOT TRUE);
+```
+
+The build waits for transactions that are open when it starts. If one stays open
+for an hour (a forgotten `idle in transaction` connection, a long backup), or the
+table needs more than an hour, the worker logs the error `index ... was not
+built`, writes it to `build_error`, and tries again after 2 nights, then after 4,
+8 and so on. The broken index that is left (`indisvalid` is false) goes in the
+next night. Look for the open transaction in `pg_stat_activity`. To build now,
+or with more time than an hour, run this with `DATABASE_URL` set. It does nothing
+while a worker builds, and the worker does nothing while this runs:
+
+```python
+import asyncio, os
+
+import asyncpg
+from erp_core.data import Component, acting_as
+from erp_core.metadata.index_builds import build_waiting_indexes
+
+
+async def main() -> None:
+    connection = await asyncpg.connect(os.environ["DATABASE_URL"])
+    try:
+        with acting_as(Component.PLATFORM):
+            print(await build_waiting_indexes(connection, at_once=True, seconds=4 * 3600))
+    finally:
+        await connection.close()
+
+
+asyncio.run(main())
+```
+
+Do not build the index of a list or search column by hand under the engine's
+name: the sync stops at an index that it did not make (`already exists and is
+not engine-managed`) or that has other columns (`is not on the columns`).
 
 ### Custom-field indexes
 

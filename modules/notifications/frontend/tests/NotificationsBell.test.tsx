@@ -20,9 +20,11 @@ const NOTICE = {
 };
 
 let count = 0;
+let newest: string | null = null;
 
 beforeEach(() => {
   count = 1;
+  newest = "n1";
   useSessionStore.setState({ tenantId: "tenant-1", accessToken: "test" });
   useFeatureStore.setState({ availableIds: ["notifications.inbox"] });
   vi.stubGlobal(
@@ -31,7 +33,9 @@ beforeEach(() => {
       Promise.resolve(
         new Response(
           JSON.stringify(
-            url.includes("unread") ? { count } : { items: [NOTICE], next_cursor: null },
+            url.includes("unread")
+              ? { count, newest_id: newest }
+              : { items: [NOTICE], next_cursor: null },
           ),
         ),
       ),
@@ -67,8 +71,24 @@ it("reads the files again when a notice arrives, not when one was read", async (
   await screen.findByRole("button", { name: "Notifications" });
   expect(outdated()).toBe(false);
   count = 1;
+  newest = "n2";
   await act(() => vi.advanceTimersByTimeAsync(UNREAD_POLL_MS));
   await screen.findByRole("button", { name: "Notifications, 1 unread" });
+  await waitFor(() => expect(outdated()).toBe(true));
+});
+
+it.each([
+  ["another one was read meanwhile", "n1"],
+  ["it is the first one", null],
+])("notices a new notice when %s", async (_, first) => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  newest = first;
+  const outdated = showBell();
+  await screen.findByRole("button", { name: "Notifications, 1 unread" });
+  await act(() => vi.advanceTimersByTimeAsync(UNREAD_POLL_MS));
+  expect(outdated()).toBe(false);
+  newest = "n2"; // the count is still 1
+  await act(() => vi.advanceTimersByTimeAsync(UNREAD_POLL_MS));
   await waitFor(() => expect(outdated()).toBe(true));
 });
 

@@ -32,6 +32,7 @@ a hidden document is a `404` like the document (`ARCHITECTURE.md` §15.3).
 | `POST /api/v1/resource/{entity}/{id}/actions/amend`           | Create an amend draft                  | `200`                             | Requires `create` grant                                                                                                                                                                                                                             |
 | `POST /api/v1/resource/{entity}/bulk`                         | Bulk create/update, max 200 items      | `201` / `200` / `207`             | `?atomic=false` returns per-item results; larger sets belong to import/export jobs; `Idempotency-Key` supported (#104)                                                                                                                              |
 | `POST /api/v1/import_export/import/{entity}`                  | Upload a CSV/XLSX file, get a preview  | `201` job + mapping preview       | Multipart `file`; returns suggested mapping, coerced sample rows, dry-run validation; see [Import and export](#import-and-export)                                                                                                                   |
+| `POST /api/v1/import_export/import/{entity}/{job}/preview`    | Read the upload in another way         | `200` reading + sample rows       | `column_mapping`, `decimal_sign`, `date_order`; a missing setting is suggested; writes nothing                                                                                                                                                      |
 | `POST /api/v1/import_export/import/{entity}/{job}/run`        | Run a previewed import                 | `200` summary + error report      | Same write path as create/update (hooks, naming, permission levels, record rules); per-row by default, `atomic` up to 1,000 rows                                                                                                                    |
 | `GET /api/v1/import_export/import/{entity}/{job}`             | Import job status                      | `200` job                         | 404 for another tenant's or another user's job, or under another record type                                                                                                                                                                        |
 | `GET /api/v1/import_export/import/{entity}/{job}/errors`      | Failed rows as CSV                     | `200` download                    | Original values plus `row`, `field`, `message`                                                                                                                                                                                                      |
@@ -141,12 +142,19 @@ transaction rolls back) and `atomic` additionally caps the file at 1,000
 rows. Exports page through `list_documents`, so record rules and field
 permission levels apply exactly as in the list.
 
+Numbers and dates are read in one way for the whole import (`decimal_sign`,
+`date_order`; `erp_import_export/reading.py`, rules in `erp_core.sdk.written`).
+The preview suggests it from values that can be read in one way only, then from
+the person's language. A run without the settings reads only `1234.56` and ISO
+dates; a file that contradicts itself is a `400` before anything is written.
+Cells of an XLSX file keep their type and do not depend on the settings.
+
 Defaults (all capped by environment overrides, see `erp_import_export/limits.py`):
 uploads 10 MiB / 10,000 rows / 100 columns, XLSX unpack 64 MiB and 1,000
 archive members, export default 5,000 rows max 20,000, error reports keep
 the first 1,000 failures, results expire after 7 days.
 
-Security notes: CSV delimiter sniffing is limited to comma, semicolon
+Security notes: CSV delimiters are limited to comma, semicolon
 and tab; XLSX parsing is read-only with external entities disabled;
 export cells starting with `=`, `+`, `-`, `@`, tab or CR are prefixed
 with a single quote; error messages never carry other tenants' data; the

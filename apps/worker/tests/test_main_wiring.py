@@ -13,8 +13,11 @@ Both tests run the worker entrypoint in a subprocess with a stubbed
 from __future__ import annotations
 
 import os
+import signal
 import subprocess
 import sys
+import time
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -49,18 +52,76 @@ def _write_store_module(store: Path, name: str = "workerprobe") -> Path:
     return lib
 
 
+#: The probe's standard input ends when the test process does, however that ends.
+_END_WITH_THE_TEST = (
+    "import os, threading\n"
+    "threading.Thread(target=lambda: (os.read(0, 1), os._exit(70)), daemon=True).start()\n"
+)
+
+
 def _run_worker_probe(store: Path, body: str) -> subprocess.CompletedProcess[str]:
     """Run ``body`` in a fresh interpreter with the store configured."""
     env = dict(os.environ)
     env["JUSTERP_MODULE_STORE"] = str(store)
-    return subprocess.run(
-        [sys.executable, "-c", body],
-        capture_output=True,
-        text=True,
-        timeout=300,
-        env=env,
-        check=False,
+    probes_end, ours = os.pipe()
+    try:
+        return subprocess.run(
+            [sys.executable, "-c", _END_WITH_THE_TEST + body],
+            stdin=probes_end,
+            capture_output=True,
+            text=True,
+            timeout=300,
+            env=env,
+            check=False,
+        )
+    finally:
+        os.close(probes_end)
+        os.close(ours)
+
+
+@posix_only
+def test_a_probe_does_not_outlive_a_killed_test(tmp_path: Path) -> None:
+    told = tmp_path / "pid"
+    body = (
+        "import os, pathlib, time\n"
+        f"told = pathlib.Path({str(told)!r})\n"
+        "told.with_suffix('.new').write_text(str(os.getpid()))\n"
+        "told.with_suffix('.new').rename(told)\n"
+        "time.sleep(120)\n"
     )
+    script = (
+        f"import sys; sys.path.insert(0, {str(Path(__file__).parent)!r})\n"
+        "from pathlib import Path\n"
+        "from test_main_wiring import _run_worker_probe\n"
+        f"_run_worker_probe(Path({str(tmp_path)!r}), {body!r})\n"
+    )
+    test = subprocess.Popen([sys.executable, "-c", script])
+    try:
+        assert _within(60, told.exists), "the probe did not start"
+    finally:
+        test.kill()
+        test.wait()
+    probe = int(told.read_text())
+    if not _within(20, lambda: not _runs(probe)):
+        os.kill(probe, signal.SIGKILL)
+        pytest.fail("the probe went on without its test")
+
+
+def _within(seconds: float, happened: Callable[[], bool]) -> bool:
+    end = time.monotonic() + seconds
+    while not happened():
+        if time.monotonic() > end:
+            return False
+        time.sleep(0.02)
+    return True
+
+
+def _runs(pid: int) -> bool:
+    """Whether the process still runs; one that ended may wait for its new parent (``Z``)."""
+    state = subprocess.run(
+        ["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True, check=False
+    ).stdout.strip()
+    return bool(state) and not state.startswith("Z")
 
 
 @posix_only
@@ -116,6 +177,7 @@ def test_worker_run_registers_store_module(tmp_path: Path) -> None:
         "main.run_forever = no_loop\n"
         "main.run_forever_runner = no_loop\n"
         "main.run_forever_scheduler = no_loop\n"
+        "main.run_forever_index_builder = no_loop\n"
         "main.run_forever_cleanup = no_loop\n"
         "asyncio.run(main.run())\n"
         "assert 'workerrunnerprobe' in registered, registered\n"

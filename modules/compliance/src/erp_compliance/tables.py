@@ -578,9 +578,40 @@ async def finish_run(
         connection,
         ANONYMIZATION_RUN,
         run_id,
-        {"status": "done", "result": json.dumps(result), "updated_at": NOW, "finished_at": NOW},
+        {
+            "status": "done",
+            # A request that came too late: nothing is left to cancel.
+            "cancel_requested": False,
+            "result": json.dumps(result),
+            "updated_at": NOW,
+            "finished_at": NOW,
+        },
         tenant_id=tenant_id,
     )
+
+
+async def update_result(
+    connection: Any, *, tenant_id: UUID, run_id: UUID, result: dict[str, Any]
+) -> None:
+    """Store what a later step added to the result of a finished run."""
+    await update(
+        connection,
+        ANONYMIZATION_RUN,
+        run_id,
+        {"result": json.dumps(result), "updated_at": NOW},
+        where={"status": "done"},
+        tenant_id=tenant_id,
+    )
+
+
+async def runs_with_kept_records(connection: Any, *, tenant_id: UUID) -> list[dict[str, Any]]:
+    """Finished runs that had to keep records, oldest first."""
+    rows = await connection.fetch(
+        "SELECT * FROM compliance.anonymization_run WHERE tenant_id = $1 AND status = 'done'"
+        " AND (result ->> 'kept_rows')::int > 0 ORDER BY finished_at, id",
+        tenant_id,
+    )
+    return [_render(row) for row in rows]
 
 
 async def fail_run(connection: Any, *, tenant_id: UUID, run_id: UUID, error: str) -> None:

@@ -16,3 +16,6 @@ layout:
       - field: { id: f_payable_account, field: payable_account }
       - field: { id: f_expense_account, field: expense_account }
       - field: { id: f_tax_receivable_account, field: tax_receivable_account }
+  - section: { id: sec_retention, label: Keeping invoices, columns: 2 }
+    children:
+      - field: { id: f_retention_years, field: retention_years }
