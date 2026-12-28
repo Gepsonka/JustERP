@@ -49,6 +49,7 @@ from pathlib import Path
 from typing import Any, Final
 from uuid import UUID
 
+from babel import Locale, UnknownLocaleError
 from babel.numbers import get_currency_precision
 from erp_core.child_process import (
     ChildCaller,
@@ -376,6 +377,33 @@ def format_currency(
     return f"{_CURRENCY_SYMBOLS.get(code, f'{code} ')}{number:,.{places}f}"
 
 
+def minus(value: Any, other: Any) -> Any:
+    """An amount less another, exactly (``{{ doc.subtotal|minus(doc.discount_total) }}``).
+
+    Nothing where one of them is missing or no number.
+    """
+    try:
+        return Decimal(str(value)) - Decimal(str(other))
+    except InvalidOperation:
+        return None
+
+
+def country_name(value: Any, *, locale: str | None = None) -> str:
+    """The name of a country code (``{{ doc.company_country|country_name }}``).
+
+    What is no known code is printed as it is: the field may hold a name.
+    """
+    text = "" if value is None or value is False else str(value).strip()
+    code = text.upper()
+    if len(code) != 2 or not code.isalpha():
+        return text
+    try:
+        names = Locale.parse(locale or "en", sep="-" if "-" in (locale or "") else "_")
+    except (UnknownLocaleError, ValueError):
+        names = Locale("en")
+    return str(names.territories.get(code, text))
+
+
 #: Longest value a barcode/QR filter encodes, in UTF-8 bytes (output
 #: stays bounded; the bound applies to the encoded length, not the
 #: character count, so multi-byte values cannot smuggle larger payloads).
@@ -574,6 +602,7 @@ ALLOWED_FILTERS: Final[frozenset[str]] = frozenset(
         "qrcode",
         "blank",
         "by_number",
+        "minus",
     }
 )
 
@@ -924,6 +953,7 @@ def build_environment(locale: str | None = None) -> SandboxedEnvironment:
     env.filters["format_time"] = functools.partial(format_time, locale=locale)
     env.filters["format_number"] = functools.partial(format_number, locale=locale)
     env.filters["format_currency"] = functools.partial(format_currency, locale=locale)
+    env.filters["country_name"] = functools.partial(country_name, locale=locale)
     env.filters["barcode"] = barcode_svg
     env.filters["qrcode"] = qrcode_svg
     env.filters["format"] = _checked_format(env.filters["format"])
@@ -933,6 +963,7 @@ def build_environment(locale: str | None = None) -> SandboxedEnvironment:
     env.filters["join"] = _join_what_is_there(env.filters["join"])
     env.filters["blank"] = _blank
     env.filters["by_number"] = _in_order
+    env.filters["minus"] = minus
     for name in list(env.globals.keys()):
         if name not in ALLOWED_GLOBALS:
             del env.globals[name]
