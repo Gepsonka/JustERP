@@ -7,7 +7,6 @@ import signal
 import zipfile
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import datetime
 from decimal import Decimal
 
 import pytest
@@ -124,7 +123,7 @@ def test_a_format_has_at_most_255_characters(code: str, cell: object) -> None:
 def test_a_format_makes_a_number_a_day_or_a_length_of_time() -> None:
     rows = '<row r="2"><c r="B2" s="1"><v>50000.5</v></c></row>'
     [(_, [_, moment])] = read(workbook(rows, styles=style_one("yyyy-mm-dd hh:mm"))).rows
-    assert moment == datetime(2036, 11, 21, 12)
+    assert str(moment) == "2036-11-21 12:00:00"
     [(_, [_, hours])] = read(
         workbook(rows.replace("50000.5", "1.5"), styles=style_one("[h]:mm"))
     ).rows
