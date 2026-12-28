@@ -35,7 +35,7 @@ from typing import Any, Final
 
 import asyncpg
 from erp_core.custom_entities.source import filled_first
-from erp_core.data.pages import page_sql
+from erp_core.data.pages import EVERYTHING, Reached, page_sql
 
 RECORDS: Final = int(
     os.environ.get("BENCH_RECORDS", "700000")
@@ -235,6 +235,7 @@ def queries(layout: str, *, big: bool = True) -> dict[str, str]:
             source=table,
             name="record",
             where=[scope],
+            reached=Reached(EVERYTHING),
             parts=filled_first(f(field), direction, "id"),
             order_sql=f"sort_value {direction} NULLS LAST, id ASC",
             limit="51",

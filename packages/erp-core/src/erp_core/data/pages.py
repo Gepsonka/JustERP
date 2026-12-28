@@ -15,8 +15,12 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import Final
 
-__all__ = ["PagePart", "page_sql", "values_sql"]
+__all__ = ["EVERYTHING", "PagePart", "Reached", "page_sql", "values_sql"]
+
+#: :attr:`Reached.where` for somebody from whom nothing is hidden.
+EVERYTHING: Final = "TRUE"
 
 
 @dataclass(frozen=True, slots=True)
@@ -35,12 +39,42 @@ class PagePart:
     each: str | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class Reached:
+    """Which rows of a list somebody may see.
+
+    The condition and the parts that hold it instead are one value, and
+    :func:`page_sql` always asks for it: nobody can replace the parts, or leave the
+    condition out because of them, and show everybody's rows (issue #573).
+    """
+
+    #: Holds for every row. ``None``: each of ``parts`` says it, so there must be some.
+    #: :data:`EVERYTHING` has to be said.
+    where: str | None
+    #: How the list divides. ``where`` is added to each of them.
+    parts: tuple[PagePart, ...] = ()
+    #: Whether ``parts`` also say all that the filter of the list says. Then leave it
+    #: out of the statement: Postgres takes two conditions on one column for
+    #: independent, expects far too few rows and may read the whole table.
+    filtered: bool = False
+
+    def __post_init__(self) -> None:
+        if self.where is None and not self.parts:
+            raise ValueError("neither a condition nor parts say who may see the list")
+
+
+def _all_of(conditions: Sequence[str]) -> str:
+    """In brackets: an ``OR`` in one of them must not get around the others."""
+    return " AND ".join(f"({one})" for one in conditions)
+
+
 def page_sql(
     *,
     columns: str,
     source: str,
     name: str,
     where: Sequence[str],
+    reached: Reached,
     parts: Sequence[PagePart] = (),
     order_sql: str,
     limit: str,
@@ -50,13 +84,20 @@ def page_sql(
     ``source`` is what follows ``FROM``, and ``name`` what the conditions call it.
     ``columns`` must have those of ``order_sql`` among them. ``limit`` is a
     placeholder; placeholders may repeat, so ``where`` is bound once for all parts.
+
+    ``parts`` divide a list for its order. It can't be divided by ``reached`` as well.
     """
+    if parts and reached.parts:
+        raise ValueError("a list is divided either by who may see it or by its order")
+    parts = reached.parts or parts
+    if reached.where is not None:
+        where = [*where, reached.where]
 
     def read(part: PagePart | None, *room: str) -> str:
         conditions = [*where, *([] if part is None else [part.where]), *room]
         order = order_sql if part is None else part.order_sql or order_sql
         page = (
-            f"SELECT {columns} FROM {source} WHERE {' AND '.join(conditions)}"  # noqa: S608 the callers' SQL
+            f"SELECT {columns} FROM {source} WHERE {_all_of(conditions)}"  # noqa: S608 the callers' SQL
             f" ORDER BY {order} LIMIT {limit}"
         )
         if part is None or part.each is None:
@@ -99,7 +140,7 @@ def values_sql(*, column: str, source: str, where: str, wanted: str = "TRUE") ->
     For :attr:`PagePart.each`. Each value is one step in an index that begins with
     the columns of ``where`` and ``column``; ``SELECT DISTINCT`` would read all rows.
     """
-    first = f"SELECT {column} FROM {source} WHERE {where} AND {column}"  # noqa: S608 the callers' SQL
+    first = f"SELECT {column} FROM {source} WHERE ({where}) AND {column}"  # noqa: S608 the callers' SQL
     smallest = f"ORDER BY {column} LIMIT 1"
     return (
         f'WITH RECURSIVE "found" ("value") AS (({first} IS NOT NULL {smallest}) UNION ALL'  # noqa: S608 the callers' SQL

@@ -308,3 +308,9 @@ path = "apps/api/src/erp_api/resource/filters.py"
 scope = "_resolve_tree_anchor"
 reason = "Finds the id a tree filter names. The records the filter then selects go through the record clause, and nothing of the anchor is shown."
 findings = 1
+
+[[allow]]
+path = "apps/api/src/erp_api/resource/parts.py"
+scope = "_by_value"
+reason = "The values of a column for the parts of a list, which only the query compares with; list_parts returns the parts together with the record clause."
+findings = 1

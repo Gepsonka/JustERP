@@ -55,8 +55,8 @@ logger = logging.getLogger(__name__)
 #: How many children one process runs at a time, unless ``CHILD_PROCESSES`` says
 #: otherwise: several heavy ones together would take the whole machine. A tenant
 #: gets one of these places for each kind of work, so it waits for itself and
-#: not everybody for it.
-_PLACES: Final = 3
+#: not everybody for it. Two are one for batches and one for single prints.
+_PLACES: Final = 2
 #: A killed child is gone at once. Only a disk or a driver that hangs can hold it.
 _END_SECONDS: Final = 5.0
 #: Of what a child writes to its standard error, for finding out why it ended.

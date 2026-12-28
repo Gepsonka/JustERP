@@ -39,9 +39,11 @@ from erp_core.permissions import PermissionBundle
 from erp_core.sdk import EngineHandle, ReadSpec, ensure_any_grant, permission_bundle
 from erp_core.sdk.language import choice_labels
 from erp_core.sdk.query import (
+    EVERYTHING,
     OTHER_KEY,
     AmountCurrency,
     PagePart,
+    Reached,
     aggregate_sql,
     amount_currency,
     check_identifier,
@@ -208,8 +210,10 @@ async def run_builder(
 
 async def _base_where(
     engine: EngineHandle, *, bundle: Any, grants: Any, entity_key: str, filters: Any
-) -> tuple[list[str], list[Any]]:
-    """Soft-delete guard, filters DSL and record rules, with the tenant as ``$1``.
+) -> tuple[list[str], str, list[Any]]:
+    """Soft-delete guard and filters DSL, then who may see what, with the tenant as ``$1``.
+
+    The second condition is one of its own, so that no caller takes it for a filter.
 
     The tenant predicate itself (``"_base".tenant_id = $1``) is spelled
     out in each caller's statement so the CI tenant-SQL guard can prove it.
@@ -234,10 +238,10 @@ async def _base_where(
         offset=len(params),
         table_alias=bundle.alias,
     )
-    if clause is not None:
-        params.extend(record_params)
-        clauses.append(clause)
-    return clauses, params
+    if clause is None:
+        return clauses, EVERYTHING, params
+    params.extend(record_params)
+    return clauses, clause, params
 
 
 async def _ensure_may_report(
@@ -290,7 +294,7 @@ async def _run_table(
                 for name in unreadable
             ],
         )
-    clauses, params = await _base_where(
+    clauses, may_see, params = await _base_where(
         engine, bundle=bundle, grants=grants, entity_key=entity_key, filters=cleaned["filters"]
     )
     filtered = len(params)
@@ -337,6 +341,7 @@ async def _run_table(
             source=f'{qualified(bundle)} AS "_base"',
             name="_base",
             where=['"_base".tenant_id = $1', *clauses],
+            reached=Reached(may_see),
             parts=parts,
             order_sql=order_clause,
             limit=f"${len(params)}",
@@ -349,7 +354,7 @@ async def _run_table(
     if overflow:
         total_rows = await engine.tx.connection.fetchval(
             f'SELECT COUNT(*) FROM {qualified(bundle)} AS "_base"'
-            f""" WHERE "_base".tenant_id = $1 AND {" AND ".join(clauses)}""",
+            f""" WHERE "_base".tenant_id = $1 AND {" AND ".join(clauses)} AND ({may_see})""",
             *params[:filtered],
         )
     numeric = await _numeric_columns(engine, bundle, cleaned["fields"])
@@ -490,10 +495,10 @@ async def _run_grouped(
         selects.append(_average_sql(reduced) if measure == "avg" else reduced)
     select_list = ", ".join(f"{part} AS v{i}" for i, part in enumerate(selects))
     currencies = await of_measures(engine, bundle=bundle, grants=grants, asked=asked)
-    clauses, params = await _base_where(
+    clauses, may_see, params = await _base_where(
         engine, bundle=bundle, grants=grants, entity_key=entity_key, filters=cleaned["filters"]
     )
-    where = " AND ".join(clauses)
+    where = " AND ".join([*clauses, f"({may_see})"])
     question = _Question(
         bundle=bundle,
         where=where,

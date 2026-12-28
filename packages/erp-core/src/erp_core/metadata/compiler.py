@@ -2283,18 +2283,21 @@ async def _supervise_meta_listener(url: str, seed: asyncpg.Connection | None = N
 
 
 async def start_meta_invalidation_listener(
-    *, database_url: str | None = None
+    *, database_url: str | None = None, wait_for_database: bool = False
 ) -> asyncio.Task[None] | None:
     """Start the ``meta_changed`` listener that evicts the compiled cache.
 
     Returns the background supervisor task, or ``None`` when no database is
     reachable (tests, offline work): compilation keeps working, it just
-    never gets push eviction. The caller owns the task and must cancel it
+    never gets push eviction. With ``wait_for_database`` the task tries until
+    there is one instead. The caller owns the task and must cancel it
     on shutdown.
     """
     url = database_url
     if url is None:
         url = EngineSettings().database_url.get_secret_value()
+    if wait_for_database:
+        return asyncio.create_task(_supervise_meta_listener(url), name="meta-changed-listener")
     try:
         connection = await asyncpg.connect(
             url,

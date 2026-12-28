@@ -93,7 +93,10 @@ for an hour (a forgotten `idle in transaction` connection, a long backup), or th
 table needs more than an hour, the worker logs the error `index ... was not
 built`, writes it to `build_error`, and tries again after 2 nights, then after 4,
 8 and so on. The broken index that is left (`indisvalid` is false) goes in the
-next night. Look for the open transaction in `pg_stat_activity`. To build now,
+next night. If the database goes away during a build, or the worker is killed,
+the same happens, except that nothing is written to `build_error`, and no other
+index is built until `build_claimed_until` has passed. Look for the open
+transaction in `pg_stat_activity`. To build now,
 or with more time than an hour, run this with `DATABASE_URL` set. It does nothing
 while a worker builds, and the worker does nothing while this runs:
 

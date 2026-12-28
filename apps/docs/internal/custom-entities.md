@@ -47,7 +47,9 @@ rows of their documents in `core.record_row`.
   can change it, only without records, and a test fails.
 - **A list by a copy is read in parts.** `RecordSource.index_lacks_empty` says when, and
   `filled_first` makes the parts for `page_sql`: the filled values by their index, then the empty
-  ones. A plain `ORDER BY … NULLS LAST` reads the whole entity.
+  ones. A plain `ORDER BY … NULLS LAST` reads the whole entity. These parts are only an order: who may see
+  what is in `Reached`, which `page_sql` adds to each of them. `list_parts` never divides a list of
+  these entities, because the shared tables have no index by owner or by status.
 - **A write names the version its values were checked against** (`SharedEntity.revision`). If another
   one is applied by the time it has the lock, it is refused (409).
 - **A moment is stored in UTC with its offset**, also when the sender left the offset out.

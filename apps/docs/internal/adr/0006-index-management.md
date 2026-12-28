@@ -365,17 +365,8 @@ decision 3.
 - **No index is replaced.** `(tenant_id, status, id)` looks covered, but a list
   sorted by status orders equal values by `id`. Without it that sort read 22,005
   pages instead of 12.
-- **Not solved: several values, and "is not".** An index in the order of the list
-  for one value has no common order for two. `status in (Inactive, Lead)` and
-  `status is not Active` read as many pages as before when the matches are not
-  among the newest documents (249,327 in the review's data with 400,000
-  customers, in random order on disk). The list query would have to read one
-  page per value and merge them.
-- **Not solved:** own documents _or_ documents shared with the user. The `OR`
-  hides the order of both halves from Postgres: 23,154 pages with and without the
-  index. The list query would have to read the halves separately. As soon as
-  something is shared with a user who may see only their own documents, their
-  list is as before.
+- **Several values, "is not", and own documents or shared ones** have no common
+  order in such an index. Decision 8 reads them in parts.
 
 Pages of 8 kB read for the first page of 20, with 600,000 customers in one
 tenant and 2,000 in each of 50 others (`EXPLAIN (ANALYZE, BUFFERS)` of the
@@ -448,6 +439,10 @@ field indexes of decision 1 too. Until then lists work as before, only slower.
   use. The worker drops it in the next night (`drop_after`), or before the next
   try if that comes first, with `DROP INDEX CONCURRENTLY`, which no save waits
   for. If Postgres finished the index without the worker, it is kept.
+- **A database that goes away** during a build counts as a failed try, because the
+  build may be what took it down. The worker waits for the database and goes on
+  looking. If the connection dies without a word, the worker cuts it when the
+  claim ends.
 - **A worker that stops** gives its index back, and the next one goes on.
 - **An index with other columns under the engine's name** is not accepted: the
   sync stops with an error, and the worker reports it and leaves it alone.
@@ -458,6 +453,144 @@ was dropped by hand comes back the same way.
 `apps/api/tests/test_list_sorts.py` checks that every shipped entity with such a
 list reads its index, and `tools/bench/tests/test_pages_read.py` that the lists
 of the oldest 1% read at most 100 pages, and more without the indexes.
+
+### 8. A list of several values is read in parts (issue #573)
+
+`status in (Inactive, Blocked)`, `status is not Active` and "their own documents
+or those shared with them" each want documents from more than one place in an index of
+decision 7. Postgres has no plan that merges them, so it walked through the
+tenant's documents from the newest on until the page was full. If the matches
+are old or few, that is all of them.
+
+The list query now reads a page of each part, in the order of the list, and takes
+the first rows of all of them (`page_sql` in `erp_core.data.pages`, the only place
+that merges). It is one statement, so all parts show the same moment, and a cursor means
+the same in each of them. `erp_api.resource.parts` decides on the parts:
+
+- **A filter or record rule for several values** is a part for each value.
+- **"Is not"** is a page for each value that the column has. Postgres finds
+  these by stepping through the index, one step per value, because metadata
+  doesn't know them all: a document can still have a status that is no longer a
+  choice. Only select fields are divided like this. An owner can be anybody.
+- **Own or shared** is a part for what the role shows, and one for the shared
+  documents that the role doesn't show. Both filters come from the function that
+  makes the record clause of every other query (`_reached_documents`), so the rule
+  itself stays in one place.
+
+**Values divide a list only if they are its one condition**, the filter and the
+role's rule counted together. A page of the whole needs the first row of every part,
+and a value of which no document fits the rest of the filter would be read to the
+end to find that out. "Status not Closed, created this year" would read every old document of
+another status, where the list as one is full after the 20 newest. So own or shared
+with several statuses is still two parts, own and shared, and the statuses filter both.
+
+**The old query stays** where parts would not pay or can't work:
+
+- Several values and any other condition, for the reason above.
+- More than 20 parts (`MAX_PARTS`).
+- Any order but the default one, or a column without an index in that order. The
+  engine asks Postgres which columns have a usable one, because on a large table the index
+  may still wait for its night (decision 7). It remembers the answer for a minute;
+  an old one costs only speed. Entities made in the app share a table whose
+  indexes begin differently, so their lists are not divided.
+- Rows of a child type, and exports, which read more than a page at once.
+- A record rule that says "or", or that names no field with such an index: the
+  list stays whole.
+
+A company with few records gets no rule of its own. Whether a table is small is
+only known after asking Postgres, and that question is a good part of what parts cost there.
+Without a rule, tests and small installations also run the same query as large ones.
+
+First page of 20, pages of 8 kB and time in Postgres to plan and run it, in the
+bench's data (1,000,000 customers, 400,000 of them in this tenant; the owner and
+the status Inactive are those of the 1% unchanged for longest):
+
+| List                                         | Before           | After        |
+| -------------------------------------------- | ---------------- | ------------ |
+| Own, 1% and old, or 30 shared                | 216,334 / 165 ms | 10 / 0.3 ms  |
+| the page after it                            | 188,008 / 193 ms | 20 / 0.4 ms  |
+| Own, 1% and old, or 450 shared               | 21,968 / 17 ms   | 239 / 2.1 ms |
+| Own, 1% and old, or 450 shared; two statuses | 3,558 / 8.8 ms   | 119 / 2.1 ms |
+| Own, 5%, or 30 shared                        | 404 / 0.5 ms     | 30 / 0.3 ms  |
+| Own, none, or 30 shared                      | 8 / 0.3 ms       | 9 / 0.3 ms   |
+| Status Inactive or Blocked (Blocked: none)   | 399,601 / 371 ms | 27 / 0.2 ms  |
+| Status Active (98%) or Inactive              | 25 / 0.2 ms      | 28 / 0.2 ms  |
+| Status neither Active nor Lead               | 399,601 / 345 ms | 39 / 0.3 ms  |
+| Status not Active                            | 1,919 / 1.7 ms   | 63 / 0.9 ms  |
+| Status not Lead                              | 25 / 0.1 ms      | 63 / 0.3 ms  |
+| 20 owners with 5% each                       | 26 / 0.1 ms      | 100 / 1.7 ms |
+| 20 owners, 19 of them without a customer     | 399,601 / 311 ms | 81 / 1.6 ms  |
+| 50 owners, if it were divided                | 24 / 0.2 ms      | 191 / 6.4 ms |
+| 200 owners, if it were divided               | 24 / 0.2 ms      | 641 / 37 ms  |
+| Tenant with 300 customers: own or 30 shared  | 127 / 0.2 ms     | 25 / 0.3 ms  |
+| Tenant with 300 customers: 20 owners         | 23 / 0.1 ms      | 962 / 1.8 ms |
+
+And in a company with 400,000 customers, half of them old and Inactive, 2% Lead, the
+rest new and Active, 5% of one owner, loaded in random order. "If divided" is how the
+first version of this decision read them, measured in the review with 800,000:
+
+| List                                        | Before          | After           | If divided       |
+| ------------------------------------------- | --------------- | --------------- | ---------------- |
+| Status Active or Inactive, created recently | 24 / 0.2 ms     | 24 / 0.2 ms     | 404,773 / 494 ms |
+| Status not Lead, created recently           | 24 / 0.2 ms     | 24 / 0.2 ms     | 404,793 / 511 ms |
+| Status not Lead, of one owner               | 27 / 0.2 ms     | 27 / 0.2 ms     | 40,929 / 51 ms   |
+| Own or 30 shared, status not Lead           | 106 / 0.3 ms    | 43 / 0.8 ms     | 41,049 / 36 ms   |
+| Own or 30 shared, created recently          | 106 / 0.3 ms    | 43 / 0.3 ms     |                  |
+| Inactive or Blocked, created recently: none | 25,624 / 209 ms | 25,624 / 213 ms |                  |
+
+The numbers were the same or better with statistics that knew the company before most of
+its rows came.
+
+**Slower than before**, all of it issue #606:
+
+- **A company that the statistics don't know.** Postgres then expects one row and takes
+  any index, so each part can read all rows of the company: with 20 owners
+  328,400 pages instead of 16,420 (3.1 instead of 0.4 seconds). It ends when Postgres analyzes
+  the table, and it does that by itself only after a tenth of the **whole table**
+  has changed. An import below that can stay slow for long: 70,000 customers beside 800,000 took
+  353,270 pages (157 ms) instead of 24. With 300 other companies in the
+  statistics it did not happen.
+- **Many deleted documents with one value.** The index still has them, so a part can
+  read them all to find none: 87,937 pages instead of 2,043 (43 instead of 2 ms) for
+  "Active or Inactive" with 50,000 deleted Inactive ones. That is about a
+  millisecond for every thousand.
+
+What it costs in Postgres is planning: a divided list that was fast before takes a
+fraction of a millisecond longer, with 20 parts one to three. The question for the indexes takes one to six
+milliseconds, once a minute for each table. The limit of 20 is where planning alone reaches a
+millisecond or two; it grows faster than the number of parts.
+
+Three things that Postgres does and the query avoids:
+
+- A part has only its own half of the record clause. With the whole `OR` in it
+  Postgres expected a hundredth of the documents, and read and sorted all of the
+  owner's (3,473 pages instead of 10).
+- Postgres expects a hundred values for "is not", and would compile the statement
+  for them (JIT), which took 10 ms. The engine turns that off for the
+  transaction of such a list.
+- Postgres takes two conditions on one column for independent. "Status is Inactive"
+  beside "status not in Active, Lead" made it expect 61 rows instead of thousands, and depending on
+  the sample of `ANALYZE` it read the whole table (up to 2,639 pages of 50,000 customers instead of
+  40). So parts made from the filter replace it (`Reached.filtered`). A condition of the role's rule
+  stays beside its parts all the same: who sees what is not worth the risk. With such a rule
+  9 of 48 loads read 203 to 557 pages of 50,000 customers instead of 40, in under 20 ms.
+
+**Not solved:** two conditions share one index. Own documents with a rare status read
+all documents of the owner or of the status, whichever is fewer, and rare
+statuses with another condition can read the whole tenant, as before (the last line
+of the second table). In the same way "own or shared" reads all of somebody's own
+documents if the rest of the filter fits none of them.
+
+The query can't lose who may see what. `list_parts` returns the record clause and the
+parts as one value (`Reached`), `page_sql` always asks for it, and refuses a list that
+something else divides as well. That nothing is hidden from somebody has to be said (`EVERYTHING`).
+Every condition is in brackets, so no `OR` gets around another one.
+
+`apps/api/tests/test_list_parts.py` compares the divided list with the undivided one, page
+by page, for people with every kind of access and random documents;
+`apps/api/tests/test_who_sees_a_list.py` checks in every order that somebody sees all of
+their documents and no others, whatever reads the list; `tools/bench/tests/test_pages_read.py` holds the three lists, and two with
+another condition, to the limit of 100 pages and checks that they exceed it when read as one.
 
 ## Alternatives
 

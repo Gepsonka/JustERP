@@ -442,25 +442,47 @@ class ColumnIndex:
         )
 
 
-async def indexes_with_keys(conn: Any, index: ColumnIndex) -> list[str]:
-    """The usable indexes of the table that have exactly the keys of ``index``, by name."""
-    rows = await conn.fetch(
-        "SELECT c.relname FROM pg_index i"
+async def _indexes_with_options(conn: Any, qualified_table: str, options: str) -> list[Any]:
+    """Name and ``keys`` of the usable indexes over all rows that have these ``indoption``."""
+    rows: list[Any] = await conn.fetch(
+        "SELECT c.relname, (SELECT array_agg(a.attname::text ORDER BY k.position)"
+        "        FROM unnest(i.indkey::int2[]) WITH ORDINALITY AS k(attnum, position)"
+        "        JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.attnum) AS keys"
+        " FROM pg_index i"
         " JOIN pg_class c ON c.oid = i.indexrelid"
         " JOIN pg_am am ON am.oid = c.relam"
         " WHERE i.indrelid = to_regclass($1) AND am.amname = 'btree'"
         " AND i.indisvalid AND i.indpred IS NULL"
-        " AND i.indoption::text = $3"
-        " AND (SELECT array_agg(a.attname::text ORDER BY k.position)"
-        "        FROM unnest(i.indkey::int2[]) WITH ORDINALITY AS k(attnum, position)"
-        "        JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.attnum)"
-        "     = $2::text[]"
+        " AND i.indoption::text = $2"
         " ORDER BY c.relname",
-        f"{index.schema}.{index.table}",
-        index.keys,
-        index.options,
+        qualified_table,
+        options,
     )
-    return [str(row["relname"]) for row in rows]
+    return rows
+
+
+async def indexes_with_keys(conn: Any, index: ColumnIndex) -> list[str]:
+    """The usable indexes of the table that have exactly the keys of ``index``, by name."""
+    rows = await _indexes_with_options(conn, f"{index.schema}.{index.table}", index.options)
+    return [str(row["relname"]) for row in rows if row["keys"] == index.keys]
+
+
+async def columns_in_list_order(conn: Any, schema: str, table: str) -> frozenset[str]:
+    """The columns with an index that has the rows of one value in the default order of lists.
+
+    Asked of Postgres and not of the metadata: on a large table the index may still
+    wait for its night, and a module can declare one for a field of its own.
+    """
+    any_column = ColumnIndex(schema, table, "", newest_first=True)
+    rows = await _indexes_with_options(
+        conn, f"{_quoted(schema)}.{_quoted(table)}", any_column.options
+    )
+    return frozenset(
+        str(column)
+        for row in rows
+        for column in row["keys"][1:2]
+        if row["keys"] == ColumnIndex(schema, table, column, newest_first=True).keys
+    )
 
 
 async def index_is_usable(conn: Any, qualified: str) -> bool | None:
