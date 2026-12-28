@@ -1,7 +1,8 @@
 import { type WidgetProps, needsValue } from "@justerp/engine";
 import { type JSX, useEffect, useState } from "react";
 import { Textarea } from "../components/ui/textarea.js";
-import { FieldShell, errorClass, isLocked } from "./field.js";
+import { FieldShell, errorClass, isReadOnly } from "./field.js";
+import { ReadOnlyField } from "./ReadOnlyField.js";
 
 function stringify(value: unknown): string {
   if (value === null || value === undefined) return "";
@@ -21,7 +22,6 @@ function stringify(value: unknown): string {
  */
 export function JsonWidget(props: WidgetProps): JSX.Element {
   const { def, value, onChange, error } = props;
-  const locked = isLocked(def, props);
   const [text, setText] = useState(() => stringify(value));
   const [invalid, setInvalid] = useState(false);
 
@@ -51,14 +51,15 @@ export function JsonWidget(props: WidgetProps): JSX.Element {
   return (
     <FieldShell def={def} error={shownError}>
       {(controlId, describedBy) =>
-        locked ? (
-          <output
+        isReadOnly(def, props) ? (
+          <ReadOnlyField
             id={controlId}
-            aria-describedby={describedBy}
-            className="block min-h-8 w-full overflow-auto rounded-md border border-input bg-card p-2 font-mono text-sm whitespace-pre-wrap text-foreground"
-          >
-            {text.length > 0 ? text : "—"}
-          </output>
+            describedBy={describedBy}
+            text={text}
+            invalid={shownError !== undefined}
+            rows={6}
+            className="font-mono"
+          />
         ) : (
           <Textarea
             id={controlId}

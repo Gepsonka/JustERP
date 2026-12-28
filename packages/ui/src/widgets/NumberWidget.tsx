@@ -11,8 +11,9 @@ import {
   needsValue,
 } from "@justerp/engine";
 import type { JSX } from "react";
+import { cn } from "../cn.js";
 import { Input } from "../components/ui/input.js";
-import { FieldShell, errorClass, isLocked } from "./field.js";
+import { FieldShell, READ_ONLY_CLASSES, errorClass, isReadOnly } from "./field.js";
 import { NumberNotice } from "./NumberNotice.js";
 import { useDecimalExplanation, useNumberDraft } from "./useNumberDraft.js";
 
@@ -141,7 +142,7 @@ export function NumberWidget(
 ): JSX.Element {
   const { def, value, onChange, error } = props;
   const kind = props.kind ?? "decimal";
-  const locked = isLocked(def, props);
+  const readOnly = isReadOnly(def, props);
   // Keep raw strings (even malformed ones) so invalid input stays visible
   // and the schema can flag it; empty trims to `null` (cleared).
   const current =
@@ -175,10 +176,11 @@ export function NumberWidget(
             aria-required={needsValue(def)}
             aria-invalid={error !== undefined}
             aria-describedby={describedBy}
-            disabled={locked}
-            readOnly={props.readOnly}
-            className={errorClass(error)}
-            onFocus={input.onFocus}
+            disabled={props.disabled}
+            readOnly={readOnly}
+            className={cn(readOnly && READ_ONLY_CLASSES, errorClass(error))}
+            // Nothing to edit: the text stays as it is read.
+            onFocus={readOnly ? undefined : input.onFocus}
             onPaste={input.onPaste}
             onChange={(event) => input.onType(event.target.value)}
             onBlur={input.onBlur}

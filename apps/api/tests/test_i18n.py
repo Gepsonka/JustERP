@@ -19,8 +19,10 @@ import asyncpg
 import httpx
 import pytest
 import pytest_asyncio
+from erp_api.access import STANDARD_ROLES
 from erp_api.main import create_app
 from erp_core.deps import RequestContext, get_request_context
+from erp_core.i18n.catalog import load_kernel_catalog
 from erp_core.metadata.compiler import invalidate_all_cached
 from erp_core.testing import delete_identity_user
 from fastapi import FastAPI
@@ -342,6 +344,11 @@ async def test_tenant_can_override_any_catalog_string(seed: dict[str, Any]) -> N
         json={"target": "shell.nav.home", "language": "de", "value": "X"},
     )
     assert refused.status_code == 403, refused.text
+
+
+def test_the_kernel_has_texts_for_its_own_roles() -> None:
+    texts = load_kernel_catalog("hu")
+    assert {name for name in STANDARD_ROLES if f"roles.{name}" not in texts} == set()
 
 
 async def test_profile_language_validated_against_allowed(seed: dict[str, Any]) -> None:

@@ -1,5 +1,5 @@
 import { type FieldDef, fieldLabel } from "@justerp/engine";
-import type { JSX } from "react";
+import { Fragment, type JSX } from "react";
 import { useUiText } from "../text.js";
 import { formatFieldValue } from "./field-display.js";
 import { amountCurrency, inCurrency } from "./NumberWidget.js";
@@ -16,9 +16,19 @@ export interface TableTotalsProps {
   stale: boolean;
 }
 
-/** `1 026,90 USD` may put its currency in the next line where it is too narrow, never its digits. */
-function breakBeforeCurrency(amount: string): string {
-  return amount.replace(/\u00a0(?=\D+$)/, " ");
+/**
+ * Where it is too narrow, `1 026,90 USD` may put its currency in the next line,
+ * and then the digits between two groups: they must not leave the card.
+ */
+function breakable(amount: string): JSX.Element[] {
+  const groups = amount.replace(/\u00a0(?=\D+$)/, " ").split(/(?<=\d\D)(?=\d{3}(?!\d))/);
+  return groups.map((group, index) => (
+    // eslint-disable-next-line react/no-array-index-key -- parts of one text, which has no other order
+    <Fragment key={index}>
+      {index > 0 ? <wbr /> : null}
+      {group}
+    </Fragment>
+  ));
 }
 
 /**
@@ -45,7 +55,7 @@ export function TableTotals({
   return (
     <section
       aria-label={t("ui.table.totals")}
-      className="rounded-md bg-muted p-3 text-sm md:min-w-72 md:self-end"
+      className="rounded-md bg-muted p-3 text-sm md:max-w-full md:min-w-[min(18rem,100%)] md:self-end"
     >
       <dl className="flex flex-col gap-1 [&_strong]:font-semibold">
         {totals.map((field) => {
@@ -57,11 +67,11 @@ export function TableTotals({
           const Text = field.name === headline ? "strong" : "span";
           return (
             <div key={field.name} className="flex flex-wrap justify-between gap-x-4">
-              <dt>
+              <dt className="[overflow-wrap:anywhere]">
                 <Text>{fieldLabel(field)}</Text>
               </dt>
               <dd className="tabular-nums">
-                <Text>{amount === "" ? "—" : breakBeforeCurrency(amount)}</Text>
+                <Text>{amount === "" ? "—" : breakable(amount)}</Text>
               </dd>
             </div>
           );

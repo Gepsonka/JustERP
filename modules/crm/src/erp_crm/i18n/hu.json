@@ -90,5 +90,7 @@
   "crm.Opportunity.views.form.tab_details.label": "Adatok",
   "crm.Opportunity.views.form.sec_notes.label": "Megjegyzések",
   "crm.error.address_owner": "Válasszon ügyfelet vagy kapcsolattartót.",
-  "crm.nav.section.crm": "CRM"
+  "crm.nav.section.crm": "CRM",
+  "crm.roles.Sales Manager": "Értékesítési vezető",
+  "crm.roles.Sales User": "Értékesítő"
 }

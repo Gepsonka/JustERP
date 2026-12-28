@@ -112,6 +112,41 @@ describe("RepeatSafeWrite", () => {
   });
 });
 
+describe("settling what is open, without sending anything new", () => {
+  it("finds what went through, whichever attempt it was", async () => {
+    const { records, write } = server("lost", LOST);
+    for (const content of ["a", "b"]) await expect(write.run(content)).rejects.toBe(LOST);
+    expect(write.waiting).toBe("b");
+    expect(await write.settle()).toEqual({ answer: 1, sent: "a" });
+    expect(records).toEqual(["a"]);
+    expect(write.waiting).toBeNull();
+  });
+
+  it("makes the last attempt when none had gone through", async () => {
+    const { records, write } = server(LOST, LOST);
+    for (const content of ["a", "b"]) await expect(write.run(content)).rejects.toBe(LOST);
+    expect(await write.settle()).toEqual({ answer: 1, sent: "b" });
+    expect(records).toEqual(["b"]);
+  });
+
+  it("says so when the API refuses it now, and stays open without an answer", async () => {
+    const refused = new ApiError(403, "forbidden");
+    const { records, write } = server(LOST, LOST, refused);
+    await expect(write.run("a")).rejects.toBe(LOST);
+    await expect(write.settle()).rejects.toBe(LOST);
+    expect(write.isOpen).toBe(true);
+    await expect(write.settle()).rejects.toBe(refused);
+    expect(write.isOpen).toBe(false);
+    expect(records).toEqual([]);
+  });
+
+  it("sends nothing when nothing is open", async () => {
+    const { keys, write } = server();
+    await expect(write.settle()).rejects.toThrow("Nothing was sent");
+    expect(keys).toEqual([]);
+  });
+});
+
 describe("an answer that is no longer kept", () => {
   it("is replaced by the record as it is now", async () => {
     const { records, keys, write, anonymize } = server("lost");
@@ -197,7 +232,7 @@ describe("RepeatSafeUpdate", () => {
   const CONFLICT = new ApiError(409, "changed");
 
   /** One record with its version, the API's rules for keys, and what happens to each change. */
-  function record(...fate: (Error | "lost" | "fine")[]) {
+  function record(...fate: (Error | "lost" | "fine" | "fine, then anonymized")[]) {
     const stored = { version: 1, content: "" };
     const answers = new Map<string, { sent: string; answer: typeof stored }>();
     const change = (content: string): void => {
@@ -210,7 +245,9 @@ describe("RepeatSafeUpdate", () => {
       if (next instanceof Error) return Promise.reject(next);
       const sent = JSON.stringify([content, version]);
       const before = answers.get(key);
-      if (before !== undefined && anonymized) return Promise.reject(gone("rec-1"));
+      const isGone = anonymized;
+      if (next === "fine, then anonymized") anonymize();
+      if (before !== undefined && isGone) return Promise.reject(gone("rec-1"));
       if (before !== undefined && before.sent !== sent) {
         const fieldErrors = [{ field: "Idempotency-Key", message: "used" }];
         return Promise.reject(new ApiError(422, "used", { fieldErrors }));
@@ -223,10 +260,10 @@ describe("RepeatSafeUpdate", () => {
       return next === "lost" ? Promise.reject(LOST) : Promise.resolve(answers.get(key)!.answer);
     };
     const update = new RepeatSafeUpdate(send, () => Promise.resolve({ ...stored }));
-    const anonymize = (): void => {
+    function anonymize(): void {
       anonymized = true;
       change("erased");
-    };
+    }
     return { stored, update, other: () => change("theirs"), anonymize };
   }
 
@@ -239,6 +276,28 @@ describe("RepeatSafeUpdate", () => {
     await expect(update.run("b", 1)).rejects.toBe(LOST);
     expect(stored.content).toBe("b");
     expect(await update.run("c", 1)).toEqual({ version: 7, content: "c" });
+  });
+
+  it("tells of the earlier change before the next one is refused", async () => {
+    const REFUSAL = new ApiError(403, "no right any more");
+    const { stored, update } = record("lost", "fine", "fine", REFUSAL);
+    await expect(update.run("a", 1)).rejects.toBe(LOST);
+    const found: unknown[] = [];
+    const run = update.run("b", 1, (answer, sent) => {
+      found.push([answer, sent]);
+      return "rest of b";
+    });
+    await expect(run).rejects.toBe(REFUSAL);
+    expect(found).toEqual([[{ version: 3, content: "a" }, "a"]]);
+    expect(await update.run("rest of b", 1)).toEqual({ version: 5, content: "rest of b" });
+    expect(stored.version).toBe(5);
+  });
+
+  it("sends nothing more when the earlier change was all of it", async () => {
+    const { stored, update } = record("lost");
+    await expect(update.run("a", 1)).rejects.toBe(LOST);
+    expect(await update.run("a again", 1, () => null)).toEqual({ version: 3, content: "a" });
+    expect(stored).toEqual({ version: 3, content: "a" });
   });
 
   it("goes on from its own change when the next one never arrived", async () => {
@@ -256,6 +315,45 @@ describe("RepeatSafeUpdate", () => {
     expect(await update.run("a", 1)).toEqual({ version: 3, content: "a" });
     expect(update.isOpen).toBe(false);
     expect(stored.content).toBe("theirs");
+  });
+
+  it("settles with what was sent, and goes on from the version that made", async () => {
+    const { update } = record("lost");
+    await expect(update.run("a", 1)).rejects.toBe(LOST);
+    expect(update.waiting).toBe("a");
+    expect(await update.settle()).toEqual({ stored: { version: 3, content: "a" }, sent: "a" });
+    expect(update.waiting).toBeNull();
+    expect(await update.run("b", 1)).toEqual({ version: 5, content: "b" });
+  });
+
+  it("settles with the record as it is now when the answer is no longer kept", async () => {
+    const { update, anonymize } = record("lost");
+    await expect(update.run("a", 1)).rejects.toBe(LOST);
+    anonymize();
+    expect(await update.settle()).toEqual({ stored: { version: 5, content: "erased" }, sent: "a" });
+  });
+
+  it("does not settle for one of several changes when the answer is no longer kept", async () => {
+    const { stored, update, anonymize } = record("lost", LOST);
+    for (const content of ["a", "b"]) await expect(update.run(content, 1)).rejects.toBe(LOST);
+    anonymize();
+    const caught = await update.settle().catch((error: unknown) => error);
+    expect(isVersionConflict(caught)).toBe(true);
+    expect(stored.content).toBe("erased");
+  });
+
+  it("puts nothing on top when the answer goes while it is looked for", async () => {
+    // "b" is refused for its key; then "a" is asked for, and its answer is gone.
+    const { stored, update } = record("lost", "fine, then anonymized");
+    await expect(update.run("a", 1)).rejects.toBe(LOST);
+    const found: unknown[] = [];
+    const run = update.run("b", 1, (answer) => {
+      found.push(answer);
+      return "b";
+    });
+    expect(isVersionConflict(await run.catch((error: unknown) => error))).toBe(true);
+    expect(found).toEqual([]);
+    expect(stored).toEqual({ version: 5, content: "erased" });
   });
 
   it("does not take somebody else's change for its own", async () => {

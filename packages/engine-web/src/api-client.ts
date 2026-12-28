@@ -147,6 +147,13 @@ export interface RequestOptions {
   silentUnauthorized?: boolean;
 }
 
+/** Answer of `GET /api/v1/resource/{entity}/{id}/rights`. */
+export interface DocumentRights {
+  write: boolean;
+  /** Fields the caller reads but may not change, by their level; a column as `lines.rate`. */
+  read_only_fields: string[];
+}
+
 export interface WriteOptions {
   /** Repeating the write with the same key takes effect once; see `RepeatSafeWrite`. */
   idempotencyKey?: string;
@@ -606,14 +613,14 @@ function isOwnPath(path: string): boolean {
  * What a response says, `null` when it says nothing. One that breaks off, or is
  * not the API's at all, throws like a lost connection: whoever takes half an
  * answer to a write for a success sends the next one with a new key, and it is
- * done twice (issue #421). Only a gateway's error page has nothing to tell.
+ * done twice (issue #421). So does an empty success, which is a 204 or got lost.
+ * Only a refusal by a gateway, with a page of its own or none, has nothing to tell.
  */
 export async function readAnswer(response: Response): Promise<unknown> {
   // It never has a body, though the API names JSON as its type.
   if (response.status === 204) return null;
   const text = await response.text();
   const isJson = response.headers.get("content-type")?.includes("json") === true;
-  if (text === "" && !isJson) return null;
   try {
     return JSON.parse(text) as unknown;
   } catch (caught) {
@@ -1381,6 +1388,16 @@ export function createApiClient(opts: ApiClientOptions) {
 
     getDocument: <T = Document>(entity: string, id: string, options?: RequestOptions): Promise<T> =>
       request<T>(`/api/v1/resource/${entity}/${id}`, { signal: options?.signal }),
+
+    /** What the caller may do with this record: roles, shares and record rules together. */
+    getDocumentRights: (
+      entity: string,
+      id: string,
+      options?: RequestOptions,
+    ): Promise<DocumentRights> =>
+      request<DocumentRights>(`/api/v1/resource/${entity}/${id}/rights`, {
+        signal: options?.signal,
+      }),
 
     /**
      * Read the tenant's singleton settings document, creating it from

@@ -1,5 +1,5 @@
 import { useSessionStore, type EntityMeta, type WorkflowDefinition } from "@justerp/engine";
-import { screen, waitFor } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { describe, expect, it } from "vitest";
@@ -219,6 +219,19 @@ describe("<FormView> workflow transitions", () => {
     });
   });
 
+  it("asks for the comment in the user's language", async () => {
+    useBackend("Pending Approval");
+    const user = userEvent.setup();
+    renderWithProviders(<FormView entity={ENTITY} documentId="rec-1" />, { language: "hu" });
+    signInAs("Sales Manager");
+    await user.click(await screen.findByRole("button", { name: "Reject" }));
+    const dialog = await screen.findByRole("dialog", { name: "Megjegyzés ehhez: Reject" });
+    expect(dialog).toHaveTextContent("Ehhez a lépéshez megjegyzés szükséges");
+    expect(within(dialog).getByLabelText("Megjegyzés")).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Mégse" })).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Megerősítés" })).toBeDisabled();
+  });
+
   it("locks state read-only fields with the reason", async () => {
     useBackend("Pending Approval");
     renderForm("rec-1");
@@ -248,7 +261,7 @@ describe("<FormView> workflow transitions", () => {
       .getAllByRole("textbox")
       .filter((box) => screen.queryByRole("textbox", { name: /comment/ }) !== box);
     expect(inputs.length).toBeGreaterThan(1);
-    for (const input of inputs) expect(input).toBeDisabled();
+    for (const input of inputs) expect(input).toHaveAttribute("readonly");
     expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
   });
 
@@ -263,9 +276,59 @@ describe("<FormView> workflow transitions", () => {
     // Beside the field, because the rest of the form is open.
     expect(await screen.findByText("Read-only in Pending Approval.")).toBeInTheDocument();
     expect(screen.queryByTestId("form-lock-reason")).not.toBeInTheDocument();
-    expect(screen.getByRole("textbox", { name: "Notes" })).toBeDisabled();
-    expect(screen.getByRole("textbox", { name: "Customer name" })).toBeEnabled();
+    expect(screen.getByRole("textbox", { name: "Notes" })).toHaveAttribute("readonly");
+    expect(screen.getByRole("textbox", { name: "Customer name" })).not.toHaveAttribute("readonly");
     expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+  });
+
+  it("names states, steps and roles in the user's language, and sends their names", async () => {
+    const texts: Record<string, string> = {
+      Draft: "Piszkozat",
+      "Pending Approval": "Jóváhagyásra vár",
+      "Submit for Approval": "Beküldés jóváhagyásra",
+      Reject: "Elutasítás",
+    };
+    const labelled = <T extends { name: string }>(item: T): T =>
+      item.name in texts ? { ...item, label: texts[item.name] } : item;
+    const workflow = {
+      ...WORKFLOW,
+      states: WORKFLOW.states.map((state) =>
+        labelled(
+          state.name === "Pending Approval"
+            ? { ...state, edit_roles: ["Tenant Admin", "Head of Milk"] }
+            : state,
+        ),
+      ),
+      transitions: WORKFLOW.transitions.map(labelled),
+    };
+    const history = {
+      id: "t1",
+      kind: "updated",
+      action: "update",
+      actor: { id: null },
+      at: "2026-03-01T10:00:00Z",
+      changes: [{ field: "workflow_state", label: "State", old: "Draft", new: "Pending Approval" }],
+    };
+    useBackend("Draft", { ...META, workflow });
+    server.use(
+      http.get(`/api/v1/resource/${ENTITY}/:id/timeline`, () =>
+        HttpResponse.json({ items: [history], next_cursor: null }),
+      ),
+    );
+    const user = userEvent.setup();
+    renderWithProviders(<FormView entity={ENTITY} documentId="rec-1" />, { language: "hu" });
+    signInAs("Sales Manager");
+
+    expect(await screen.findByTitle("Status: Piszkozat")).toHaveTextContent("Piszkozat");
+    expect(await screen.findByText("Állapot:")).toBeInTheDocument();
+    expect(screen.queryByText("Pending Approval")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Beküldés jóváhagyásra" }));
+    expect(await screen.findByRole("button", { name: "Elutasítás" })).toBeInTheDocument();
+    // A role that the company added stays as typed.
+    expect(await screen.findByTestId("form-lock-reason")).toHaveTextContent(
+      "„Jóváhagyásra vár” állapotban csak olvasható. Csak ezek a szerepkörök módosíthatják: Bérlői adminisztrátor, Head of Milk.",
+    );
   });
 
   it("offers no step while the workflow is invalid, and says why", async () => {

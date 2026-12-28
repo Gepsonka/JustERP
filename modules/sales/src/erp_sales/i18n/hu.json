@@ -121,5 +121,8 @@
   "sales.print.quotation": "Árajánlat",
   "sales.print.sales_order": "Értékesítési rendelés",
   "sales.print.valid_until": "Érvényes eddig",
-  "sales.nav.section.sales": "Értékesítés"
+  "sales.nav.section.sales": "Értékesítés",
+  "sales.roles.Sales Manager": "Értékesítési vezető",
+  "sales.roles.Sales User": "Értékesítő",
+  "sales.roles.Stock User": "Raktáros"
 }
