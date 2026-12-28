@@ -13,7 +13,9 @@ interface LocationState {
 
 /** Destination after sign-in: guard state, then `?next=`, then the default. */
 export function afterLoginPath(state: LocationState | null, next: string | null): string {
-  return state?.from ?? safeNextPath(next) ?? DEFAULT_AFTER_LOGIN;
+  // The guard's path is what the address bar said, so it is checked like `?next=`: one that
+  // starts with two slashes is no route, and going there breaks the page.
+  return safeNextPath(state?.from ?? null) ?? safeNextPath(next) ?? DEFAULT_AFTER_LOGIN;
 }
 
 /** Email + password sign-in. */
