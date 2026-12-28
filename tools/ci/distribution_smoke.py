@@ -134,7 +134,8 @@ def look_for_warnings(log: str) -> None:
     found = [
         line
         for line in log.splitlines()
-        if re.search(r"\b(WARNING|ERROR|CRITICAL)\b|Traceback", line)
+        # The level is the start of the message, after the name of the container.
+        if re.search(r"(^|\| )(WARNING|ERROR|CRITICAL):|Traceback", line)
         # The Compose file's own database password, which nobody outside can use.
         and not re.search(r"erp_core\.example_secrets: .* in use: DATABASE_URL\.", line)
     ]

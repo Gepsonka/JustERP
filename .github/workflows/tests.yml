@@ -153,6 +153,9 @@ jobs:
       # module.yaml reaches no installation. Here for the same reason as above.
       - name: settings of the modules (each in its module.yaml, all passed on)
         run: uv run pytest tools/erp-cli/tests/test_module_settings.py -q
+      # Issue #621: a module's pyproject.toml decides what its packages hold.
+      - name: packages of the modules (source package and wheel are complete)
+        run: uv run pytest tools/erp-cli/tests/test_module_packages.py -q
       - name: static tenant-scope proof of every SQL literal
         run: uv run python tools/ci/check_tenant_sql.py
       - name: guard self-tests

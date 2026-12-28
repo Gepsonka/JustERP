@@ -45,7 +45,7 @@ image:
 Every module except the kernel is optional; anything not selected is absent from
 the shipped images (see [Choosing a distribution](choosing-modules.md)).
 Besides `builtin`, a source can be a local `path`, a `git` URL plus `ref`,
-or a `package` from an index. The kernel (`core`) is never listed: it is implicit.
+or a `package` (a source package) from an index. The kernel (`core`) is never listed: it is implicit.
 
 ## Building
 

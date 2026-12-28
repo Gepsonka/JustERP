@@ -31,7 +31,7 @@ BESIDE_THE_CODE = ("module.yaml", "metadata/", "migrations/", "demo/", "schemas/
 
 def _uv_build(module: Path, out: Path, *flags: str) -> None:
     command = ["uv", "build", "--quiet", *flags, "--out-dir", str(out), str(module)]
-    done = subprocess.run(command, capture_output=True, text=True, check=False)  # noqa: S603 fixed argv
+    done = subprocess.run(command, capture_output=True, text=True, check=False)
     assert done.returncode == 0, done.stderr
 
 
@@ -44,7 +44,7 @@ def _files_of_wheel(folder: Path) -> dict[str, bytes]:
 def _tracked(module: str) -> set[str]:
     """The module's files in git, and new ones that are not ignored."""
     listed = subprocess.run(
-        ["git", "ls-files", "--cached", "--others", "--exclude-standard", "."],  # noqa: S607 developer tool resolved from PATH
+        ["git", "ls-files", "--cached", "--others", "--exclude-standard", "."],
         cwd=ROOT / "modules" / module,
         capture_output=True,
         text=True,
@@ -156,7 +156,8 @@ def test_erp_build_from_a_source_package_equals_the_source_tree(
 
     # The code is installed from the package itself, by its hash.
     requirements = from_package["backend_package_requirements"].read_text()
-    assert sdist.name in requirements and "--hash=sha256:" in requirements
+    assert sdist.name in requirements
+    assert "--hash=sha256:" in requirements
     artifacts = from_package["compose"].parent / "staging" / "artifacts"
     assert (artifacts / sdist.name).read_bytes() == sdist.read_bytes()
     lock = yaml.safe_load((tmp_path / "package" / "justerp.lock").read_text())

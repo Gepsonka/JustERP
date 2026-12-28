@@ -387,6 +387,8 @@ def test_distribution_scope_selection() -> None:
         "tools/erp-cli/src/erp_cli/build_deps.py",
         "distributions/standard.yaml",
         "modules/new_one/module.yaml",
+        "modules/crm/pyproject.toml",
+        "packages/erp-core/pyproject.toml",
         "uv.lock",
         "pnpm-lock.yaml",
         "apps/auth/Dockerfile",

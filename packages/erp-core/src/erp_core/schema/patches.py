@@ -86,7 +86,7 @@ def check_modules(
     *,
     taken: Mapping[str, str] | None = None,
 ) -> dict[str, list[PatchColumn]]:
-    """Hold modules, by name with their directories, to their manifests, the link and the patch rules.
+    """Hold modules, by name with their directories, to their manifests and the rules.
 
     Returns the columns that each one's patches add. ``taken`` is as for
     :func:`load_patches`. Raises :class:`SchemaError` for the first mistake.

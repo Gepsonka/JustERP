@@ -113,6 +113,7 @@ _BASE = {
 _BAD_PATCH = (
     "target: mtest_base.Thing\nadd_fields:\n  - { name: points, type: int, required: true }\n"
 )
+_BAD_MANIFEST = "name: mtest_bad\ntitle: Bad\nversion: 1.0.0\ndepends: [mtest_base]\n"
 _BAD_LINK = (
     "entity: Note\nmodule: mtest_bad\ntable: mtest_bad.note\nlabel: Note\n"
     "fields:\n  - { name: ref, type: link, target: elsewhere.Thing }\n"
@@ -127,19 +128,23 @@ _BAD_LINK = (
             ("metadata/entities/note.yaml", _BAD_LINK),
             "mtest_bad.Note.ref: links to 'elsewhere.Thing'",
         ),
+        # Packaged without its definitions (issue #621).
+        (
+            ("module.yaml", _BAD_MANIFEST + "provides:\n  entities: [Note]\n"),
+            "its module.yaml names mtest_bad.Note, but the module does not define them",
+        ),
     ],
 )
-def test_install_checks_patches_and_links_before_the_first_migration(
+def test_install_checks_the_definitions_before_the_first_migration(
     runner: CliRunner,
     cli_env: dict[str, str],
     tmp_path: Path,
     bad: tuple[str, str],
     message: str,
 ) -> None:
-    manifest = "name: mtest_bad\ntitle: Bad\nversion: 1.0.0\ndepends: [mtest_base]\n"
     files = {f"mtest_base/{name}": content for name, content in _BASE.items()}
     files |= {
-        "mtest_bad/module.yaml": manifest,
+        "mtest_bad/module.yaml": _BAD_MANIFEST,
         "mtest_bad/migrations/0001_init.sql": "SELECT 1;\n",
         f"mtest_bad/{bad[0]}": bad[1],
     }
