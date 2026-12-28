@@ -127,10 +127,10 @@ async def erase_kept_records(ctx: Any) -> dict[str, Any]:
         try:
             async with connection.transaction():
                 erased += await kept.erase_due(engine, run)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 it is tried again
             # The next run is about somebody else; this one is tried again tomorrow.
             # No traceback: its message can quote a record.
-            logger.error(
+            logger.error(  # noqa: TRY400
                 "compliance: kept records of run %s stay for now (%s)",
                 run["id"],
                 anonymize.cause(exc),
