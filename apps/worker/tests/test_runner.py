@@ -42,6 +42,7 @@ from erp_core.events import (
     WorkerEvent,
 )
 from erp_core.jobs import JobRegistry, ScheduleRegistry, job, scheduled
+from erp_core.queue import enqueue_job
 from erp_worker import runner
 from erp_worker.runner import (
     DetachedContext,
@@ -49,7 +50,6 @@ from erp_worker.runner import (
     HandlerTimeoutError,
     QueueConnection,
     consume_queue,
-    enqueue_job,
     process_message,
     scheduled_tick_id,
 )
@@ -524,7 +524,7 @@ async def test_job_success_claims_delivery_and_skips_redelivery(
         queue="default",
         handler="t.reconcile",
         tenant_id=tenant_id,
-        payload={"args": [], "kwargs": {"warehouse_id": "w-1"}},
+        kwargs={"warehouse_id": "w-1"},
         event_id=event_id,
     )
     reconcile_body = (await _only_msg(seed, "default"))[1]
@@ -547,7 +547,7 @@ async def test_job_success_claims_delivery_and_skips_redelivery(
         queue="default",
         handler="t.reconcile",
         tenant_id=tenant_id,
-        payload={"args": [], "kwargs": {"warehouse_id": "w-1"}},
+        kwargs={"warehouse_id": "w-1"},
         event_id=event_id,
     )
     redeliver_body = (await _only_msg(seed, "default"))[1]
@@ -588,7 +588,7 @@ async def test_a_detached_job_holds_no_connection_and_skips_a_finished_delivery(
             queue="default",
             handler="t.fetch",
             tenant_id=tenant_id,
-            payload={"kwargs": {"page": "p-1"}},
+            kwargs={"page": "p-1"},
             event_id=event_id,
         )
         body = (await _only_msg(seed, "default"))[1]
@@ -619,7 +619,6 @@ async def test_a_failing_detached_job_is_retried(
         queue="default",
         handler="t.down",
         tenant_id=tenant_id,
-        payload={},
         event_id=uuid.uuid4(),
     )
     body = (await _only_msg(seed, "default"))[1]
@@ -650,7 +649,6 @@ async def test_job_exhaustion_files_dead_letter(
         queue="default",
         handler="t.badjob",
         tenant_id=tenant_id,
-        payload={},
         event_id=event_id,
     )
     badjob_body = (await _only_msg(seed, "default"))[1]
@@ -718,7 +716,6 @@ async def test_unknown_job_is_archived(
         queue="default",
         handler="t.not_deployed",
         tenant_id=tenant_id,
-        payload={},
         event_id=uuid.uuid4(),
     )
     ghost_body = (await _only_msg(seed, "default"))[1]
@@ -1044,7 +1041,7 @@ async def test_a_cancel_request_a_handler_leaves_behind_does_not_reach_the_consu
             queue=private_queue,
             handler="t399.leaks",
             tenant_id=tenant_id,
-            payload={"kwargs": {"tag": tag}},
+            kwargs={"tag": tag},
         )
 
     async def drained() -> bool:
@@ -1090,7 +1087,7 @@ async def test_a_stray_cancelled_error_outside_a_handler_does_not_end_the_consum
             queue=private_queue,
             handler="t399.plain",
             tenant_id=tenant_id,
-            payload={"kwargs": {"tag": tag}},
+            kwargs={"tag": tag},
         )
 
     async def second_ran() -> bool:
@@ -1128,7 +1125,7 @@ async def test_a_failed_release_does_not_stop_the_consumer_from_stopping_cleanly
             queue=private_queue,
             handler="t399.stops",
             tenant_id=tenant_id,
-            payload={"kwargs": {"tag": tag}},
+            kwargs={"tag": tag},
         )
 
     async with _consuming(private_queue, engine_pool, jobs=jobs, stop=stop) as consumer:
@@ -1236,9 +1233,9 @@ async def test_a_message_another_worker_took_over_is_not_started(
     ran: list[str] = []
 
     async def send(tag: str) -> int:
-        payload = {"kwargs": {"tag": tag}}
+        kwargs = {"tag": tag}
         return await enqueue_job(
-            admin, queue=private_queue, handler="t403.slow", tenant_id=tenant_id, payload=payload
+            admin, queue=private_queue, handler="t403.slow", tenant_id=tenant_id, kwargs=kwargs
         )
 
     @job(name="t403.slow", registry=jobs)

@@ -100,6 +100,8 @@ Surface:
   :func:`documents_of`: the documents of child rows;
 - **definitions in Python** (since 1.25.0) — :mod:`erp_core.definitions`, all that the
   files that describe a module's entities and tables may import (ADR 0015);
+- **sending a job** (since 1.30.0) — :func:`enqueue_job`, the one way to have the
+  worker call a ``@job`` (:func:`erp_core.queue.enqueue_job`);
 - **SQL building blocks** for module aggregates — :mod:`erp_core.sdk.query`;
 - **HTTP helpers** for module routes — :mod:`erp_core.sdk.http`
   (``field_labels`` since 1.14.0, ``repeat_safe`` for routes that create
@@ -165,7 +167,7 @@ from erp_core.kernel.record_locks import documents_of, lock_records
 from erp_core.kernel.stored_answers import forget_erased_answers
 from erp_core.metadata.custom_fields import live_custom_fields
 from erp_core.modules.features import FeaturesView
-from erp_core.queue import QueueError
+from erp_core.queue import QueueError, enqueue_job
 from erp_core.queue import send as queue_send
 from erp_core.registries import EngineRegistries, build_engine_registries, get_engine_registries
 from erp_core.sdk.backend import (
@@ -233,6 +235,7 @@ __all__ = [
     "delete",
     "delete_where",
     "documents_of",
+    "enqueue_job",
     "ensure_any_grant",
     "ensure_catalog_hooks",
     "ensure_document_right",
@@ -267,7 +270,7 @@ __all__ = [
 ]
 
 #: Version of this surface (semver): bump minor to add, major to break.
-SDK_VERSION = "1.25.0"
+SDK_VERSION = "1.30.0"
 
 
 # ---------------------------------------------------------------------------

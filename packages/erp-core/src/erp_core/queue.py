@@ -8,6 +8,8 @@ semantics:
 
 - :func:`send` enqueues a message, visible after ``delay_seconds`` (0: at
   once; a negative delay too);
+- :func:`enqueue_job` sends a job, the one way to do it (:func:`job_message`
+  is what it sends);
 - :func:`read` claims up to ``qty`` visible messages, oldest first, in one
   statement: ``FOR UPDATE SKIP LOCKED`` (concurrent consumers never get the
   same message), ``read_ct`` incremented, and the visibility pushed ``vt``
@@ -68,7 +70,9 @@ __all__ = [
     "claim_in_turn",
     "create_queue",
     "delete",
+    "enqueue_job",
     "extend",
+    "job_message",
     "pop",
     "read",
     "release",
@@ -178,6 +182,78 @@ async def create_queue(connection: Any, name: str) -> None:
         await connection.execute(str(create.compile(dialect=_DIALECT)))
 
 
+#: What a job message may say about the call: ``fn(ctx, *args, **kwargs)``.
+_CALL_KEYS: Final = frozenset({"args", "kwargs"})
+
+
+def job_message(
+    handler: str,
+    tenant_id: UUID,
+    *,
+    args: Sequence[Any] = (),
+    kwargs: Mapping[str, Any] | None = None,
+    event_id: UUID | None = None,
+) -> dict[str, Any]:
+    """The message that has the worker call the job ``handler``: ``fn(ctx, *args, **kwargs)``."""
+    call: dict[str, Any] = {}
+    if args:
+        call["args"] = list(args)
+    if kwargs:
+        call["kwargs"] = dict(kwargs)
+    message: dict[str, Any] = {
+        "handler": str(handler),
+        "tenant_id": str(tenant_id),
+        "payload": call,
+        "attempts": 0,
+    }
+    if event_id is not None:
+        message["event_id"] = str(event_id)
+    return message
+
+
+async def enqueue_job(
+    connection: Any,
+    *,
+    queue: str,
+    handler: str,
+    tenant_id: UUID,
+    args: Sequence[Any] = (),
+    kwargs: Mapping[str, Any] | None = None,
+    event_id: UUID | None = None,
+    delay_seconds: float = 0,
+) -> int:
+    """Enqueue a ``@job`` call on ``queue`` in the caller's transaction; returns its id.
+
+    The one way to send a job, for the kernel, the worker and the modules.
+    ``event_id`` has it delivered once when the caller has a natural key for it.
+    """
+    message = job_message(handler, tenant_id, args=args, kwargs=kwargs, event_id=event_id)
+    return await send(connection, queue, message, delay_seconds=delay_seconds)
+
+
+def _check_job_message(message: Mapping[str, Any] | str) -> None:
+    """Refuse a new job message that the worker would call wrong (issue #598).
+
+    A job message names its ``handler``. One the worker sends again
+    (``attempts``) goes as it is: refusing it would keep it on the queue for ever.
+    """
+    if isinstance(message, str):
+        try:
+            message = json.loads(message)
+        except ValueError:
+            return  # the table refuses it
+    if not isinstance(message, Mapping) or "handler" not in message or message.get("attempts"):
+        return
+    call = message.get("payload", {})
+    if not (
+        isinstance(call, Mapping)
+        and _CALL_KEYS.issuperset(call)
+        and isinstance(call.get("args", []), list)
+        and isinstance(call.get("kwargs", {}), Mapping)
+    ):
+        raise QueueError(f"job message for {message['handler']!r}: send it with enqueue_job()")
+
+
 async def send(
     connection: Any,
     queue: str,
@@ -191,6 +267,7 @@ async def send(
     once). Runs in the caller's transaction: the message exists only if it
     commits.
     """
+    _check_job_message(message)
     messages, _ = _tables(_checked(queue))
     with _known(queue):
         rows = await raw_write(

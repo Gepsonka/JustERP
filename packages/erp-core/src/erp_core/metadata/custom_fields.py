@@ -184,14 +184,15 @@ class _Name:
         if row is not None:
             await delete(self.connection, DELETED_CUSTOM_FIELD, row["id"], tenant_id=self.tenant_id)
 
-    async def enqueue(self, handler: str, payload: dict[str, Any], *, delay: int = 0) -> None:
-        body = {
-            "handler": handler,
-            "tenant_id": str(self.tenant_id),
-            "payload": {"entity_key": self.entity_key, "name": self.name, **payload},
-            "attempts": 0,
-        }
-        await queue.send(self.connection, _QUEUE, body, delay_seconds=delay)
+    async def enqueue(self, handler: str, *, delay: int = 0, **arguments: Any) -> None:
+        await queue.enqueue_job(
+            self.connection,
+            queue=_QUEUE,
+            handler=handler,
+            tenant_id=self.tenant_id,
+            kwargs={"entity_key": self.entity_key, "name": self.name, **arguments},
+            delay_seconds=delay,
+        )
 
 
 async def live_custom_fields(
@@ -245,7 +246,7 @@ async def field_deleted(
     """
     name = _Name(connection, tenant_id, entity_key, str(field.get("name")))
     await name.remember(field, actor)
-    await name.enqueue(DROP_INDEX_JOB, {})
+    await name.enqueue(DROP_INDEX_JOB)
 
 
 async def check_new_field(
@@ -404,8 +405,9 @@ async def continue_clearing(
     """Have the worker go on with the records after ``after``."""
     await _Name(connection, tenant_id, entity_key, name).enqueue(
         CLEAR_VALUES_JOB,
-        {"after": str(after), "actor": None if actor is None else str(actor)},
         delay=delay,
+        after=str(after),
+        actor=None if actor is None else str(actor),
     )
 
 
@@ -422,11 +424,12 @@ async def restart_clearings(connection: EngineConnection, *, tenant_id: UUID) ->
     )
     restarted: list[str] = []
     for row in rows:
-        message = {
-            "handler": CLEAR_VALUES_JOB,
-            "tenant_id": str(tenant_id),
-            "payload": {"entity_key": row["target"], "name": row["name"]},
-        }
+        message = queue.job_message(
+            CLEAR_VALUES_JOB,
+            tenant_id,
+            kwargs={"entity_key": row["target"], "name": row["name"]},
+        )
+        del message["attempts"]  # one that is being tried again is there too
         if not await queue.holds(connection, _QUEUE, message):
             await continue_clearing(
                 connection,

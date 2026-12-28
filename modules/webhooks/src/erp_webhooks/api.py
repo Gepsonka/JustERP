@@ -28,7 +28,7 @@ from pydantic import BaseModel, Field
 from erp_webhooks import catalog, service
 from erp_webhooks.catalog import validate_event_types
 from erp_webhooks.config import get_webhook_settings
-from erp_webhooks.delivery import TEST_EVENT_TYPE, send_job
+from erp_webhooks.delivery import TEST_EVENT_TYPE, queue_delivery
 from erp_webhooks.service import SUBSCRIPTION_ENTITY
 
 #: Module router with paths relative to the mount point (``ARCHITECTURE.md``
@@ -192,13 +192,8 @@ async def send_test_event(
         event_type=TEST_EVENT_TYPE,
         payload={"message": "test delivery from the subscription form"},
     )
-    await send_job(
-        tx.connection,
-        queue="webhooks",
-        handler="webhooks.deliver",
-        tenant_id=tenant_id,
-        payload={"args": [str(delivery_id)]},
-        event_id=delivery_id,
+    await queue_delivery(
+        tx.connection, tenant_id=tenant_id, delivery_id=delivery_id, event_id=delivery_id
     )
     return JSONResponse(
         status_code=202, content={"delivery_id": str(delivery_id), "status": "pending"}
@@ -257,13 +252,8 @@ async def redeliver_delivery(
         )
     except LookupError as exc:
         raise NotFound(str(exc)) from exc
-    await send_job(
-        tx.connection,
-        queue="webhooks",
-        handler="webhooks.deliver",
-        tenant_id=tenant_id,
-        payload={"args": [str(delivery_id)]},
-        event_id=event_id,
+    await queue_delivery(
+        tx.connection, tenant_id=tenant_id, delivery_id=delivery_id, event_id=event_id
     )
     return JSONResponse(
         status_code=202, content={"delivery_id": str(delivery_id), "status": row["status"]}

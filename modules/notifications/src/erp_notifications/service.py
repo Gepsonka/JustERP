@@ -27,7 +27,7 @@ from erp_core.sdk import NOW, Excluded, Table, insert, insert_many, member_email
 from erp_core.tables import USER_VIEW_SETTINGS
 
 from erp_notifications import defaults, templates
-from erp_notifications.queue import enqueue_email_job
+from erp_notifications.queue import queue_email
 
 
 async def recipient_email(connection: Any, *, tenant_id: UUID, user_id: UUID) -> str | None:
@@ -68,7 +68,6 @@ MAX_RECIPIENTS_PER_CALL: Final[int] = 100
 EMAIL_PREFERENCE_ENTITY: Final[str] = "core.Notification"
 EMAIL_PREFERENCE_VIEW: Final[str] = "email"
 
-NOTIFY_JOB: Final[str] = "notifications.send_email"
 
 NOTIFICATION_TEMPLATE: Final = Table(
     "notifications.notification_template",
@@ -504,12 +503,10 @@ async def notify(
                 },
                 tenant_id=tenant_id,
             )
-            await enqueue_email_job(
+            await queue_email(
                 connection,
-                queue="default",
-                handler=NOTIFY_JOB,
                 tenant_id=tenant_id,
-                payload={"args": [str(email_row["id"])]},
+                email_id=email_row["id"],
                 event_id=email_row["id"],
             )
             emails.append(

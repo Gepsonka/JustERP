@@ -19,13 +19,14 @@ import pytest
 import pytest_asyncio
 from erp_core import errors
 from erp_core.db import engine_transaction_for_job
+from erp_core.events import EventHandlerRegistry
 from erp_core.jobs import get_jobs, get_schedules
 from erp_core.kernel.catalog_hooks import mark_catalog_hooks_stale
 from erp_core.metadata import custom_fields as service
 from erp_core.metadata.indexes import ensure_custom_field_index
 from erp_core.testing.schema import create_entity_table
 from erp_worker import custom_fields as jobs
-from erp_worker.runner import DetachedContext, HandlerContext
+from erp_worker.runner import DetachedContext, HandlerContext, process_message
 
 DSN = os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55433/justerp")
 ENTITY = "tcf.Item"
@@ -119,7 +120,7 @@ async def _next_job(admin: asyncpg.Connection, ctx: DetachedContext, handler: st
         str(ctx.tenant_id),
         handler,
     )
-    return None if message is None else json.loads(message)["payload"]
+    return None if message is None else json.loads(message)["payload"]["kwargs"]
 
 
 async def _with_value(admin: asyncpg.Connection, tenant_id: UUID) -> int:
@@ -137,18 +138,24 @@ def test_the_jobs_are_registered_without_a_transaction() -> None:
         assert spec.queue == "default"
 
 
-async def test_the_index_goes_with_the_field(
-    admin: asyncpg.Connection, ctx: DetachedContext
-) -> None:
+async def _indexed_field(admin: asyncpg.Connection, tenant_id: UUID) -> str:
+    """The index of a filterable field that is deleted right after; its name."""
     field = await admin.fetchval(
         "INSERT INTO meta.customization (tenant_id, target, kind, payload)"
         ' VALUES ($1, $2, \'custom_field\', \'{"name": "grade", "type": "data",'
         ' "in_filter": true}\') RETURNING id',
-        ctx.tenant_id,
+        tenant_id,
         ENTITY,
     )
-    name = await ensure_custom_field_index(admin, "tcf", "item", "grade", "data", ctx.tenant_id)
+    name = await ensure_custom_field_index(admin, "tcf", "item", "grade", "data", tenant_id)
     await admin.execute("DELETE FROM meta.customization WHERE id = $1", field)
+    return name
+
+
+async def test_the_index_goes_with_the_field(
+    admin: asyncpg.Connection, ctx: DetachedContext
+) -> None:
+    name = await _indexed_field(admin, ctx.tenant_id)
     await _delete_field(ctx)
     arguments = await _next_job(admin, ctx, service.DROP_INDEX_JOB)
     await jobs.drop_custom_field_index(ctx, **arguments)
@@ -252,6 +259,12 @@ async def test_a_clearing_whose_job_is_gone_goes_on_at_night(
     assert await _restart(ctx) == []  # nobody asked for a clearing
     assert await _start(ctx, 3) == 2
     assert await _restart(ctx) == []  # its job waits
+    await admin.execute(
+        "UPDATE queue.q_default SET message = jsonb_set(message, '{attempts}', '2')"
+        " WHERE message ->> 'tenant_id' = $1",
+        str(ctx.tenant_id),
+    )
+    assert await _restart(ctx) == []  # its job waits to be tried again
     await admin.execute(
         "UPDATE queue.q_default SET vt = now() + interval '1 hour'"
         " WHERE message ->> 'tenant_id' = $1",
@@ -376,3 +389,48 @@ async def test_a_field_created_during_a_portion_keeps_its_values(
     await creating[0]
     stored = await admin.fetchval("SELECT custom FROM tcf.item WHERE id = $1", item)
     assert json.loads(stored) == {"grade": 5}
+
+
+async def _work_off(admin: asyncpg.Connection, ctx: DetachedContext) -> list[str]:
+    """Let the runner take the tenant's messages, the oldest first; their handlers."""
+    ran: list[str] = []
+    while row := await admin.fetchrow(
+        "SELECT msg_id, message FROM queue.q_default WHERE message ->> 'tenant_id' = $1"
+        " ORDER BY msg_id LIMIT 1",
+        str(ctx.tenant_id),
+    ):
+        body = json.loads(row["message"])
+        await process_message(
+            admin,
+            ctx.engine_pool,
+            queue="default",
+            queue_msg_id=row["msg_id"],
+            body=body,
+            handlers=EventHandlerRegistry(),
+            jobs=get_jobs(),
+        )
+        ran.append(body["handler"])
+        assert len(ran) < 10, "a message keeps coming back"
+    return ran
+
+
+async def test_both_jobs_run_through_the_runner(
+    admin: asyncpg.Connection, ctx: DetachedContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What the deletion sends is what the worker's functions take (#598)."""
+    monkeypatch.setattr(service, "PORTION", 2)
+    monkeypatch.setattr(jobs, "PORTIONS_PER_RUN", 2)
+    index = await _indexed_field(admin, ctx.tenant_id)
+    await _items(admin, ctx.tenant_id, 9)
+    await _delete_field(ctx)
+    await _start(ctx, 9)
+    assert await _work_off(admin, ctx) == [
+        service.DROP_INDEX_JOB,
+        service.CLEAR_VALUES_JOB,
+        service.CLEAR_VALUES_JOB,
+    ]
+    assert await _with_value(admin, ctx.tenant_id) == 0
+    assert await admin.fetchval("SELECT to_regclass($1)", f"tcf.{index}") is None
+    assert not await admin.fetchval(
+        "SELECT count(*) FROM events.dead_letters WHERE tenant_id = $1", ctx.tenant_id
+    )

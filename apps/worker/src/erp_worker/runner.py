@@ -260,34 +260,6 @@ class HandlerOutcome:
     last_error: str = ""
 
 
-async def enqueue_job(
-    connection: asyncpg.Connection,
-    *,
-    queue: str,
-    handler: str,
-    tenant_id: UUID,
-    payload: Mapping[str, Any] | None = None,
-    event_id: UUID | None = None,
-    delay_seconds: int = 0,
-) -> int:
-    """Enqueue a ``@job`` call on ``queue`` with the tenant context serialized.
-
-    Usable from engine code (requests, hooks, other jobs) on any
-    connection: the runner restores the tenant from the message body.
-    ``event_id`` makes the enqueue idempotent when the caller has a
-    natural key for it (the scheduler always sets one).
-    """
-    body: dict[str, Any] = {
-        "handler": handler,
-        "tenant_id": str(tenant_id),
-        "payload": dict(payload) if payload else {},
-        "attempts": 0,
-    }
-    if event_id is not None:
-        body["event_id"] = str(event_id)
-    return await job_queue.send(connection, queue, body, delay_seconds=delay_seconds)
-
-
 async def _claim_delivery(
     connection: asyncpg.Connection,
     *,

@@ -710,9 +710,15 @@ list you log, and errors of other libraries, such as Pydantic's.
 Postgres runs no queue functions and no notification triggers: both live in
 the engine. Since SDK 1.4.0:
 
+- `await sdk.enqueue_job(connection, queue="default", handler=MY_JOB,
+  tenant_id=ctx.tenant_id, args=[str(row_id)])` (since 1.30.0) has the worker
+  call `my_job(ctx, *args, **kwargs)` and returns the message's id; the message
+  exists only if the transaction commits. It is the one way to send a job:
+  `queue_send` refuses a new message with a `handler` whose `payload` holds
+  anything but `args` and `kwargs`.
 - `await sdk.queue_send(connection, "default", body, delay_seconds=0)`
-  enqueues a job message in the caller's transaction and returns its id; it
-  exists only if the transaction commits. The engine connection may send
+  enqueues any other message in the caller's transaction and returns its id.
+  For both: the engine connection may send
   only to the queues your module migration grants it (`INSERT` plus
   `SELECT (msg_id)` on `queue.q_<name>`). Reading, archiving and deleting
   messages is the worker's job. An unknown or malformed queue name raises
