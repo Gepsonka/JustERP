@@ -53,6 +53,7 @@ const CONTROL = "input, button, [role=checkbox]";
 
 /** The browser leaves a half-hidden control where it is; the scroller's padding says what hides it. */
 function bringIntoView(control: Element): void {
+  // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- jsdom has none
   control.scrollIntoView?.({ block: "nearest", inline: "nearest" });
 }
 
