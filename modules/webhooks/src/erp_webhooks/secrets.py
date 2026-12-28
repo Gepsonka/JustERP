@@ -81,10 +81,11 @@ def key_state(settings: WebhookSettings) -> KeyState:
 
 
 def log_unusable_key(settings: WebhookSettings) -> None:
-    """Say at the start of the API or the worker that no webhook can be created or sent.
+    """Say at the start of the worker that no webhook can be created or sent.
 
     ``INFO``, because it is no fault where nobody uses webhooks. The `erp`
-    commands, which log warnings only, stay silent.
+    commands, which log warnings only, stay silent, and so does the API, which
+    sets up its log later.
     """
     state = key_state(settings)
     if state != "set":

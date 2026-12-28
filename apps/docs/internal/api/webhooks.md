@@ -34,7 +34,8 @@ secret stored with another key `UnreadableSecretError` (400). `deliver` counts b
 failed attempt, so the usual retries go on. `GET /event-types` and
 `GET /subscriptions/{id}/deliveries` answer with `server_key` (`set`, `missing` or
 `invalid`), and the second also with `secret_readable`; the form shows its notice from
-these. The API and the worker log at `INFO` when they start without a usable key.
+these. The worker logs at `INFO` when it starts without a usable key; the API, whose
+modules register before its logging is set up, answers with the `server_key` above.
 
 These variables tune the module:
 
