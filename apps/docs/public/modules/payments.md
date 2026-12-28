@@ -96,10 +96,10 @@ closing balance, written as in your language.
 Over the API these are `decimal_sign` and `date_order`. If you leave them out, the
 same rule applies.
 
-If a statement was imported in the wrong way, importing the file again changes
-nothing, and the dialog says so (`created` is `false` over the API). As long as no
-line of it is matched, delete the lines and then the statement, and import the
-file again.
+Importing the same file again changes nothing, and the dialog says so (`created`
+is `false` over the API). A statement that was imported in the wrong way can't be
+corrected in the app yet. Over the API it can, as long as no line of it is
+matched: delete its lines, then the statement, and import the file again.
 
 ## Reconciliation
 

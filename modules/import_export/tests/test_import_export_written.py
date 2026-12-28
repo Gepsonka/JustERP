@@ -630,6 +630,22 @@ def test_a_computed_number_of_a_workbook_is_the_one_that_it_shows() -> None:
 
 
 @pytest.mark.parametrize(
+    ("written", "meant"),
+    [
+        ("53653292411.669998", "53653292411.67"),
+        ("382898055636.85999", "382898055636.86"),
+        ("-1234567890.1229999", "-1234567890.123"),
+    ],
+)
+def test_the_seventeen_digits_of_excel_are_the_number_that_was_typed(
+    written: str, meant: str
+) -> None:
+    assert _number_in_a_workbook(written) == Decimal(meant)
+    percent = _number_in_a_workbook(written, number_format="0.00%")
+    assert percent == Percentage(Decimal(meant) * 100)
+
+
+@pytest.mark.parametrize(
     "written",
     [
         "12345678901234.56",

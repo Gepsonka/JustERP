@@ -38,6 +38,9 @@ def test_a_number_of_any_length_is_formatted_in_full() -> None:
     assert format_number(long, locale="en", decimals=3) == f"{shown}.125"
     assert format_number(long, locale="en") == f"{shown}.125"
     assert format_number("1" * 30, locale="de", decimals=0) == ".".join(["111"] * 10)
+    # The decimals that the caller asks for need room too.
+    assert format_number("1" * 27, locale="en", decimals=6) == ",".join(["111"] * 9) + ".000000"
+    assert format_number("0.5", locale="en", decimals=30) == "0.5" + "0" * 29
 
 
 def test_format_number_groups_per_locale() -> None:

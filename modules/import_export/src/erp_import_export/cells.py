@@ -150,12 +150,15 @@ def _workbook_number(value: float, written: str | None, *, percent: bool) -> Cel
     """A workbook holds 0.1 + 0.2 as 0.30000000000000004 and shows fifteen digits.
 
     Such a remainder comes behind zeros or nines. Any other digit behind the
-    fifteenth is a part of the number, and it stays.
+    fifteenth is a part of the number, and it stays. But Excel writes seventeen
+    digits, and 53653292411.67 as 53653292411.669998: where the shorter number is
+    the same float, it is the one that was meant.
     """
     number = Decimal(value if isinstance(value, int) else format(value, ".15g"))
     if not number.is_finite():
         return str(value)
-    if written is not None and len(number.normalize().as_tuple().digits) > _SURELY_COMPUTED:
+    is_part = len(number.normalize().as_tuple().digits) > _SURELY_COMPUTED
+    if written is not None and is_part and float(number) != value:
         number = Decimal(written)
     if not percent:
         return number

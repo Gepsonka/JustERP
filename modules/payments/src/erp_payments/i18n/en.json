@@ -192,5 +192,5 @@
   "payments.import.date_undecided": "Nothing was imported. “{value}” in row {row} can be read as more than one date, and nothing in the file shows which. Choose how the file writes its dates.",
   "payments.import.date_two_ways": "Nothing was imported. The file writes its dates in two ways: “{value}” in row {row} and “{other}” in row {other_row}. Correct the file.",
   "payments.reconciliation.import_as_the_file_shows": "As the file shows it",
-  "payments.reconciliation.import_repeated": "This file was imported before, and nothing changed. To import it in another way, delete the lines of its statement and then the statement, and import the file again."
+  "payments.reconciliation.import_repeated": "This file was imported before, and nothing changed. A statement can't be corrected in the app yet."
 }

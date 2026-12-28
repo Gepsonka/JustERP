@@ -192,5 +192,5 @@
   "payments.import.date_undecided": "Semmi sem került be. A(z) {row}. sorban a(z) „{value}” többféle dátumnak is olvasható, és a fájlból nem derül ki, melyik a helyes. Válassza ki, hogyan írja a fájl a dátumokat.",
   "payments.import.date_two_ways": "Semmi sem került be. A fájl kétféleképpen írja a dátumokat: „{value}” a(z) {row}. sorban és „{other}” a(z) {other_row}. sorban. Javítsa ki a fájlt.",
   "payments.reconciliation.import_as_the_file_shows": "Ahogy a fájlból kiderül",
-  "payments.reconciliation.import_repeated": "Ezt a fájlt már importálták, semmi sem változott. Ha másképp szeretné importálni, törölje a kivonat sorait, majd magát a kivonatot, és importálja újra a fájlt."
+  "payments.reconciliation.import_repeated": "Ezt a fájlt már importálták, semmi sem változott. A kivonatot az alkalmazásban egyelőre nem lehet javítani."
 }

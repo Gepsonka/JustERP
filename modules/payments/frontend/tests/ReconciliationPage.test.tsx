@@ -439,7 +439,9 @@ describe("ReconciliationPage", () => {
     expect(screen.queryByText(/Imported 1/)).not.toBeInTheDocument();
     await user.click(submit);
     expect(
-      await screen.findByText(/This file was imported before, and nothing changed\./),
+      await screen.findByText(
+        /This file was imported before, and nothing changed\. A statement can't/,
+      ),
     ).toBeVisible();
     expect(screen.queryByText(/Imported 1/)).not.toBeInTheDocument();
   });
@@ -453,6 +455,34 @@ describe("ReconciliationPage", () => {
         "As the file shows it",
       ),
     );
+  });
+
+  it("takes the reference column only from a file that has it", async () => {
+    const { user, bodies } = await openImport(imported(true), imported(true));
+    const reference = screen.getByLabelText("Reference column");
+    const choose = (text: string) =>
+      user.upload(screen.getByLabelText("CSV file"), new File([text], "next.csv"));
+    await waitFor(() => expect(reference).toHaveValue("Reference"));
+    await choose("Date,Description,Amount\n2026-02-15,Reference,10.00\n");
+    await waitFor(() => expect(reference).toHaveValue(""));
+    await user.click(screen.getByRole("button", { name: "Import" }));
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0]?.mapping).toEqual({
+      date: "Date",
+      description: "Description",
+      amount: "Amount",
+    });
+
+    await choose('\n"Date";"Reference"\n');
+    await waitFor(() => expect(reference).toHaveValue("Reference"));
+    await user.clear(reference);
+    await user.type(reference, "Note");
+    await choose("Date,Amount,Reference,Note\n");
+    await waitFor(async () => {
+      await user.click(screen.getByRole("button", { name: "Import" }));
+      expect(bodies.at(-1)?.csv_text).toBe("Date,Amount,Reference,Note\n");
+    });
+    expect(reference).toHaveValue("Note");
   });
 
   it("submits how the file writes numbers and dates, and the opening balance", async () => {

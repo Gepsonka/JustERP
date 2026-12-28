@@ -497,7 +497,7 @@ function ImportDialog({
   const [dateColumn, setDateColumn] = useState("Date");
   const [descriptionColumn, setDescriptionColumn] = useState("Description");
   const [amountColumn, setAmountColumn] = useState("Amount");
-  const [referenceColumn, setReferenceColumn] = useState("Reference");
+  const [referenceColumn, setReferenceColumn] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
@@ -511,14 +511,17 @@ function ImportDialog({
     setDecimalSign(null);
     setDateOrder(null);
     setFileName(file.name);
-    setCsv(
-      await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        // eslint-disable-next-line @typescript-eslint/no-base-to-string -- the value is a JSON scalar at runtime; String() is the intended conversion
-        reader.onload = () => resolve(String(reader.result ?? ""));
-        reader.onerror = () => reject(reader.error ?? new Error("Could not read the file"));
-        reader.readAsText(file);
-      }),
+    const text = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      // eslint-disable-next-line @typescript-eslint/no-base-to-string -- the value is a JSON scalar at runtime; String() is the intended conversion
+      reader.onload = () => resolve(String(reader.result ?? ""));
+      reader.onerror = () => reject(reader.error ?? new Error("Could not read the file"));
+      reader.readAsText(file);
+    });
+    setCsv(text);
+    // Not every bank gives a reference, and a column that the file lacks is an error.
+    setReferenceColumn((typed) =>
+      typed !== "" && typed !== REFERENCE ? typed : hasHeading(text, REFERENCE) ? REFERENCE : "",
     );
   }
 
@@ -699,6 +702,14 @@ function ImportDialog({
       </DialogContent>
     </Dialog>
   );
+}
+
+const REFERENCE = "Reference";
+
+/** Whether the first line of a CSV names this column. */
+function hasHeading(csv: string, name: string): boolean {
+  const [first = ""] = csv.trimStart().split(/[\r\n]/, 1);
+  return first.split(/[,;\t]/).some((cell) => cell.replaceAll('"', "").trim() === name);
 }
 
 const NUMBER_WAYS: Record<DecimalSign, string> = {
