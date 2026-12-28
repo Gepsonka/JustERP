@@ -114,6 +114,7 @@ __all__ = [
     "ScopeAnalysis",
     "analyze",
     "clear_cache",
+    "entity_column",
     "is_tenant_table",
     "register_tenant_function",
     "table_key",
@@ -161,6 +162,19 @@ TENANT_KEY_COLUMNS: dict[str, str] = {"core.tenant": "id"}
 
 #: Tables that hold the records of many entities, with the column that says of which.
 ENTITY_COLUMNS: dict[str, str] = {"core.record": "entity_id", "core.record_row": "entity_id"}
+
+#: The partitions of those tables and the names without a schema: nothing reads or
+#: writes them so, but a statement that does is held to the same rule.
+_ENTITY_ALIASES: frozenset[str] = frozenset(
+    {name.partition(".")[2] for name in ENTITY_COLUMNS}
+    | {f"{name}_p{number:02}" for name in ENTITY_COLUMNS for number in range(32)}
+)
+
+
+def entity_column(table: str) -> str | None:
+    """The column that says of which entity a row of ``table`` is, if many share it."""
+    return "entity_id" if table in _ENTITY_ALIASES else ENTITY_COLUMNS.get(table)
+
 
 #: The only tenant tables whose ``tenant_id`` is nullable: a NULL tenant marks
 #: an engine-wide row every tenant shares (``core.managed_index`` holds the
@@ -581,7 +595,7 @@ class _Checker:
                 _tenant_key_column(key),
                 block,
                 nullable=nullable,
-                entity_column=ENTITY_COLUMNS.get(key, ""),
+                entity_column=entity_column(key) or "",
             )
         self.registered.add(id(item))
 
@@ -834,9 +848,9 @@ class _Checker:
                 f"{key}: the INSERT must take {tenant_column} from a $n parameter "
                 "or an anchored tenant column of its own SELECT"
             )
-        entity_column = ENTITY_COLUMNS.get(key)
-        if entity_column is not None and entity_column not in columns:
-            self.violations.append(f"{key}: the INSERT does not set {entity_column} explicitly")
+        of_entity = entity_column(key)
+        if of_entity is not None and of_entity not in columns:
+            self.violations.append(f"{key}: the INSERT does not set {of_entity} explicitly")
         conflict = insert.args.get("conflict")
         if conflict is not None:
             self._check_conflict(key, tenant_column, conflict)

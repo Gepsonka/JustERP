@@ -22,7 +22,6 @@ from erp_core.kernel.schema.base import (
     tenant_column,
     tenant_key,
     timestamp,
-    user_key,
 )
 from erp_core.kernel.schema.standard import standard_columns
 
@@ -65,7 +64,8 @@ def copy_kind(column: str) -> str:
 # ---------------------------------------------------------------------------
 #: One entity that a company made. ``draft`` is what administrators work on,
 #: with a version like a record's; ``applied_version`` is the version in use,
-#: NULL before the first one is applied.
+#: NULL before the first one is applied. A service account can be who did it, so
+#: like the ``created_by`` of a record that is no link to a user.
 sa.Table(
     "custom_entity",
     KERNEL_METADATA,
@@ -84,8 +84,6 @@ sa.Table(
     sa.UniqueConstraint("tenant_id", "key", name="uq_custom_entity_tenant_key"),
     sa.CheckConstraint("key ~ '^custom[.][A-Z][A-Za-z0-9]*$'", name="key"),
     tenant_key(),
-    user_key("draft_modified_by"),
-    user_key("created_by"),
     schema="meta",
 )
 
@@ -111,7 +109,6 @@ sa.Table(
         ("tenant_id", "id"),
         on_delete="CASCADE",
     ),
-    user_key("applied_by"),
     schema="meta",
 )
 

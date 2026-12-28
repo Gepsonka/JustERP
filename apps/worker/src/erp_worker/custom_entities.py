@@ -41,10 +41,14 @@ async def fill_record_copies(ctx: DetachedContext, entity_id: str, after: str) -
     entity, position = UUID(entity_id), UUID(after)
     for _ in range(PORTIONS_PER_RUN):
         async with ctx.transaction() as tx:
-            last = await refill_portion(
+            portion = await refill_portion(
                 tx.connection, tenant_id=ctx.tenant_id, entity_id=entity, after=position
             )
-        if last is None:
+        for same in portion.duplicates:
+            logger.error(
+                "%s %s has a %s that another record has too", same.entity, same.record, same.field
+            )
+        if portion.last is None:
             async with ctx.transaction() as tx:
                 without = await finish_fill(
                     tx.connection, tenant_id=ctx.tenant_id, entity_id=entity
@@ -52,7 +56,7 @@ async def fill_record_copies(ctx: DetachedContext, entity_id: str, after: str) -
             if without:
                 logger.warning("no copies yet of %s: a value does not fit", ", ".join(without))
             return
-        position = last
+        position = portion.last
     async with ctx.transaction() as tx:
         await queue_fill(tx.connection, tenant_id=ctx.tenant_id, entity_id=entity, after=position)
 
@@ -66,7 +70,7 @@ async def check_record_copies(ctx: HandlerContext) -> dict[str, Any]:
             "%d records of %s have another %s in the list than in the record",
             found.records,
             found.entity,
-            found.field,
+            found.field or f"{found.column}, which no field has,",
         )
     wrong = {found.entity for found in differences}
     entities = await applied_entities(ctx.connection, tenant_id=ctx.tenant_id)
@@ -78,6 +82,6 @@ async def check_record_copies(ctx: HandlerContext) -> dict[str, Any]:
     for entity in to_fill:
         await queue_fill(ctx.connection, tenant_id=ctx.tenant_id, entity_id=entity.id)
     return {
-        "different": [f"{found.entity}.{found.field}" for found in differences],
+        "different": [f"{found.entity}.{found.field or found.column}" for found in differences],
         "filling": [entity.key for entity in to_fill],
     }

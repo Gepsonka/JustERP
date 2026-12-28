@@ -44,6 +44,10 @@ class SharedEntity:
 
     id: UUID
     key: str
+    #: The definition that the values were checked against: the write is refused
+    #: when another one is in use by then. ``None`` when whoever writes read the
+    #: definition under the entity's lock.
+    revision: UUID | None = None
 
 
 class Table:

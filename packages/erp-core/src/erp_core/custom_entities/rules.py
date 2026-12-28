@@ -9,14 +9,24 @@ the :class:`Surroundings`.
 
 from __future__ import annotations
 
-import math
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Final
 
 from erp_core import errors
 from erp_core.custom_entities.copies import Wanted, choose_copies, wanted_copies
+from erp_core.custom_entities.limits import DefinitionLimits
 from erp_core.custom_entities.names import ENTITY_NAME, NAMESPACE, key_of
+from erp_core.custom_entities.option_rules import (
+    ENTITY_RULES,
+    FIELD_RULES,
+    REFUSED,
+    REFUSED_IN_FIELDS,
+    Access,
+    OptionRule,
+    changed_options,
+    rule_of,
+)
 from erp_core.custom_entities.source import HIDDEN_COLUMNS
 from erp_core.definitions.entity import EntityDefinition
 from erp_core.definitions.model import Problem, limited
@@ -24,7 +34,7 @@ from erp_core.definitions.plain import readable
 from erp_core.kernel.schema import KERNEL_METADATA
 from erp_core.kernel.schema.records import COPY_COLUMNS, RECORD_TABLE, ROW_TABLE
 from erp_core.metadata.currency_fields import currency_field_problems
-from erp_core.naming import parse_series
+from erp_core.naming import can_share_counter, parse_series
 
 __all__ = ["Change", "Surroundings", "Target", "changes", "completed", "find_problems", "remarks"]
 
@@ -35,13 +45,15 @@ class Target:
 
     is_child: bool
     made_in_app: bool
+    #: Whether the company has its module switched on.
+    is_enabled: bool = True
 
 
 @dataclass(frozen=True, slots=True)
 class Surroundings:
     """What a definition has to fit."""
 
-    #: Every entity the company has, by key.
+    #: Every entity there is, by key.
     targets: Mapping[str, Target]
     roles: frozenset[str]
     #: The definition in use, if there is one.
@@ -53,8 +65,11 @@ class Surroundings:
     by_admin: bool = True
     #: The column of every copy in use, with its field.
     copies: Mapping[str, str] = field(default_factory=dict)
-    #: The entities with rows of this one, by key.
-    parents: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
+    #: The definitions of the other entities made in the app, by key.
+    made: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
+    #: How every other entity numbers its records, by key.
+    series: Mapping[str, str] = field(default_factory=dict)
+    limits: DefinitionLimits = field(default_factory=DefinitionLimits)
 
 
 @dataclass(frozen=True, slots=True)
@@ -74,11 +89,12 @@ def completed(draft: Mapping[str, Any]) -> dict[str, Any]:
     """A draft with what the engine decides.
 
     That is the namespace, the shared table, and the numbers of documents that
-    have no series (``VEHICLE-00001``).
+    have no series (``VEHICLE_00001``). Shipped entities have no underscore
+    before their numbers, so they never count with these.
     """
     if draft.get("is_child") is True:
         return {**draft, "module": NAMESPACE, "table": ROW_TABLE}
-    series = {"series": f"{str(draft.get('entity')).upper()}-.#####"}
+    series = {"series": f"{str(draft.get('entity')).upper()}_.#####"}
     return {"naming": series, **draft, "module": NAMESPACE, "table": RECORD_TABLE}
 
 
@@ -107,7 +123,7 @@ def _under(root: str, problem: Problem) -> Problem:
 def _misfits(
     data: Mapping[str, Any], permissions: Sequence[Any], around: Surroundings
 ) -> Iterator[Problem]:
-    for check in (_names, _rows, _tree, _series, _links, _uses, _currencies):
+    for check in (_names, _sizes, _rows, _tree, _series, _links, _uses, _currencies):
         yield from (_under("definition", problem) for problem in check(data, around))
     if around.applied is not None:
         impossible = _impossible_changes(data, around.applied, around)
@@ -117,36 +133,19 @@ def _misfits(
     yield from (_under("permissions", problem) for problem in _roles(data, permissions, around))
 
 
-_OF_A_MODULE: Final = "is only possible in a module"
-_ENTITY_REFUSALS: Final = {
-    "module": "cannot be chosen: entities made in the app have a namespace of their own",
-    "table": "cannot be chosen: entities made in the app share one table",
-    "checks": f"{_OF_A_MODULE}: it is SQL",
-    "indexes": "is not needed: the system keeps what lists filter and sort by fast",
-    "internal_columns": _OF_A_MODULE,
-    "ledger": f"{_OF_A_MODULE}: its code has to post the entries",
-    "singleton": "is not possible yet for entities made in the app",
-}
-_FIELD_REFUSALS: Final = {
-    "storage": "cannot be chosen: the system stores the values",
-    "column": "cannot be chosen: the system stores the values",
-    "server_default": f"{_OF_A_MODULE}: its code has to give the value",
-    "on_delete": f"{_OF_A_MODULE}: records that are linked to cannot be deleted",
-    "line_of": _OF_A_MODULE,
-}
-_TYPE_REFUSALS: Final = {"computed": f"{_OF_A_MODULE}: its code computes the value"}
+_TYPE_REFUSALS: Final = {"computed": "is only possible in a module: its code computes the value"}
 
 
 def _refused(draft: Mapping[str, Any]) -> Iterator[Problem]:
     """Options of the model that need a module, before its rules would confuse the reader."""
-    for option, reason in _ENTITY_REFUSALS.items():
+    for option, reason in REFUSED.items():
         if draft.get(option) not in (None, False):
             yield Problem((option,), reason)
     fields = draft.get("fields")
     for index, item in enumerate(fields if isinstance(fields, list) else []):
         if not isinstance(item, dict):
             continue
-        for option, reason in _FIELD_REFUSALS.items():
+        for option, reason in REFUSED_IN_FIELDS.items():
             if item.get(option) not in (None, False):
                 yield Problem(("fields", index, option), reason)
         kind = item.get("type")
@@ -174,6 +173,13 @@ def _names(data: Mapping[str, Any], _around: Surroundings) -> Iterator[Problem]:
             )
 
 
+def _sizes(data: Mapping[str, Any], around: Surroundings) -> Iterator[Problem]:
+    most = around.limits.choices
+    for index, item in enumerate(data["fields"]):
+        if len(item.get("options", {}).get("choices", ())) > most:
+            yield Problem(("fields", index, "options", "choices"), f"at most {most} choices")
+
+
 _FILES: Final = frozenset({"attachment", "image"})
 
 
@@ -198,7 +204,7 @@ def _tree(data: Mapping[str, Any], _around: Surroundings) -> Iterator[Problem]:
             yield Problem(("tree", "parent"), "must be a link field to the entity itself")
 
 
-def _series(data: Mapping[str, Any], _around: Surroundings) -> Iterator[Problem]:
+def _series(data: Mapping[str, Any], around: Surroundings) -> Iterator[Problem]:
     if not (naming := data.get("naming")):
         return
     try:
@@ -210,6 +216,13 @@ def _series(data: Mapping[str, Any], _around: Surroundings) -> Iterator[Problem]
     for name in dict.fromkeys(pattern.field_names):
         if name not in known:
             yield Problem(("naming", "series"), f"there is no field {name!r}")
+    if naming["series"] == ((around.applied or {}).get("naming") or {}).get("series"):
+        return  # in use already: a module that came later is no reason to change it
+    for key, series in around.series.items():
+        if can_share_counter(pattern, parse_series(series)):
+            message = f"can count together with {key} ({series}): begin it with a text of its own"
+            yield Problem(("naming", "series"), message)
+            return
 
 
 def _links(data: Mapping[str, Any], around: Surroundings) -> Iterator[Problem]:
@@ -217,6 +230,9 @@ def _links(data: Mapping[str, Any], around: Surroundings) -> Iterator[Problem]:
     own = Target(is_child=bool(data.get("is_child")), made_in_app=True)
     targets = {**around.targets, own_key: own}
     names = {item["name"] for item in data["fields"]}
+    applied = {
+        item["name"]: item.get("target") for item in (around.applied or {"fields": []})["fields"]
+    }
     for index, item in enumerate(data["fields"]):
         if item["type"] == "dynamic_link":
             named = item.get("options", {}).get("entity_field")
@@ -229,7 +245,10 @@ def _links(data: Mapping[str, Any], around: Surroundings) -> Iterator[Problem]:
             continue
         path = ("fields", index, "target")
         target = targets.get(item["target"])
-        if target is None:
+        if target is not None and not target.is_enabled:
+            if applied.get(item["name"]) != item["target"]:
+                yield Problem(path, f"the module of {item['target']} is switched off")
+        elif target is None:
             yield Problem(path, f"there is no entity {readable(item['target'])}")
         elif item["type"] == "link" and target.is_child:
             yield Problem(
@@ -282,8 +301,20 @@ def _without_copy(
 
 
 def _currencies(data: Mapping[str, Any], around: Surroundings) -> Iterator[Problem]:
-    definitions = {**around.parents, key_of(data["entity"]): data}
+    """Of the entity, of the documents that have it as rows, and of its own rows."""
+    key = key_of(data["entity"])
+    rows = _row_entities(data)
+    around_it = {
+        name: definition
+        for name, definition in around.made.items()
+        if name in rows or key in _row_entities(definition)
+    }
+    definitions = {**around_it, key: data}
     return (Problem((), message) for message in currency_field_problems(definitions))
+
+
+def _row_entities(definition: Mapping[str, Any]) -> set[str]:
+    return {item["target"] for item in definition["fields"] if item["type"] == "table"}
 
 
 # -- Roles ---------------------------------------------------------------------
@@ -359,6 +390,7 @@ def _different(before: Mapping[str, Any], after: Mapping[str, Any]) -> tuple[str
 
 
 _NOT_YET: Final = "cannot be changed yet while there are records"
+_FOR_ADMINS: Final = "only an administrator can change this: it decides who sees what"
 
 
 def _impossible_changes(
@@ -367,59 +399,44 @@ def _impossible_changes(
     """What the entity's records would not survive, and what only administrators may open."""
     if bool(data.get("is_child")) != bool(applied.get("is_child")):
         yield Problem(("is_child",), "cannot be changed: documents and rows are different things")
+        return
+    hidden = {item["name"] for item in data["fields"] if item.get("permlevel", 0) > 0}
+    yield from _refused_changes((), ENTITY_RULES, (applied, data), around, hidden)
     before = {item["name"]: item for item in applied["fields"]}
-    if not around.by_admin:
-        yield from _changed_levels(data, before)
-    if around.records:
-        for option in ("submittable", "tree"):
-            if (data.get(option) or None) != (applied.get(option) or None):
-                yield Problem((option,), _NOT_YET)
-        yield from _unfit_for_records(data, before)
-
-
-def _changed_levels(
-    data: Mapping[str, Any], before: Mapping[str, Mapping[str, Any]]
-) -> Iterator[Problem]:
-    for index, item in enumerate(data["fields"]):
-        old = before.get(item["name"])
-        if old is not None and item.get("permlevel", 0) != old.get("permlevel", 0):
-            path = ("fields", index, "permlevel")
-            yield Problem(path, "only an administrator can change who sees a field")
-
-
-def _unfit_for_records(
-    data: Mapping[str, Any], before: Mapping[str, Mapping[str, Any]]
-) -> Iterator[Problem]:
     names = {item["name"] for item in data["fields"]}
-    for name in before:
+    for name in before if around.records else ():
         if name not in names:
             yield Problem(("fields",), f"{name!r} cannot be removed yet while there are records")
     for index, item in enumerate(data["fields"]):
-        old = before.get(item["name"])
-        if old is not None:
-            for option in _breaking(old, item):
-                yield Problem(("fields", index, option), _NOT_YET)
-        elif item.get("required"):
+        if item["name"] in before:
+            old = before[item["name"]]
+            yield from _refused_changes(("fields", index), FIELD_RULES, (old, item), around, hidden)
+        elif item.get("required") and around.records:
             message = "is not possible yet for a new field: the records there have no value"
             yield Problem(("fields", index, "required"), message)
 
 
-def _breaking(before: Mapping[str, Any], after: Mapping[str, Any]) -> Iterator[str]:
-    """The options of a field that existing values may not fit."""
-    for option in ("type", "target", "unique"):
-        if (before.get(option) or None) != (after.get(option) or None):
-            yield option
-    if after.get("required") and not before.get("required"):
-        yield "required"
-    old, new = before.get("options", {}), after.get("options", {})
-    if _is_narrower(old, new):
-        yield "options"
+def _refused_changes(
+    where: tuple[str | int, ...],
+    rules: Mapping[str, OptionRule],
+    change: tuple[Mapping[str, Any], Mapping[str, Any]],
+    around: Surroundings,
+    hidden: Collection[str],
+) -> Iterator[Problem]:
+    for option, (old, new) in changed_options(*change).items():
+        rule, path = rule_of(rules, option), (*where, *option.split("."))
+        if around.records and not rule.fits(old, new):
+            yield Problem(path, _NOT_YET)
+        elif not around.by_admin and rule.access is Access.DECIDES:
+            yield Problem(path, _FOR_ADMINS)
+        elif not around.by_admin and rule.access is Access.SHOWS_FIELDS:
+            for name in sorted(_named_fields(new) & set(hidden)):
+                message = f"only an administrator can show {name!r} to everybody who sees a record"
+                yield Problem(path, message)
 
 
-def _is_narrower(old: Mapping[str, Any], new: Mapping[str, Any]) -> bool:
-    if "choices" in new and not set(old.get("choices", [None])) <= set(new["choices"]):
-        return True
-    return bool(new.get("max_length", math.inf) < old.get("max_length", math.inf))
+def _named_fields(naming: Mapping[str, Any] | None) -> set[str]:
+    return set(parse_series(naming["series"]).field_names) if naming else set()
 
 
 # ---------------------------------------------------------------------------

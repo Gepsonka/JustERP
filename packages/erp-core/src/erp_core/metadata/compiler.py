@@ -62,7 +62,6 @@ import json
 import logging
 import re
 import threading
-from collections import OrderedDict
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import asdict
 from typing import Annotated, Any, Final
@@ -100,6 +99,7 @@ from erp_core.metadata.patches import (
 from erp_core.metadata.sync import entity_rows
 from erp_core.naming import NamingRule, is_fixed_series, validate_naming_rule
 from erp_core.realtime import supervise_channel_listener
+from erp_core.weighted_cache import WeightedCache
 
 __all__ = [
     "CompiledEntity",
@@ -259,7 +259,9 @@ _FIELD_NAME: Final = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 _NOTIFY_CHANNEL: Final = "meta_changed"
 
-_CACHE_MAX_SIZE: Final = 512
+#: What the compiled documents may weigh together, in characters of their JSON. In
+#: memory they take several times that.
+_CACHE_WEIGHT: Final = 16_000_000
 
 type JsonValue = str | int | float | bool | list["JsonValue"] | dict[str, "JsonValue"] | None
 """JSON values stored in ``meta`` JSONB columns (options, layouts, payloads)."""
@@ -1283,26 +1285,20 @@ def compile_entity_document(
 type _CacheKey = tuple[str, str, int, str]
 """``(tenant_id, entity_key, metadata_version, customization_fingerprint)``."""
 
-_cache: OrderedDict[_CacheKey, tuple[CompiledEntity, str]] = OrderedDict()
-_cache_lock = threading.Lock()
+_cache: WeightedCache[_CacheKey, tuple[CompiledEntity, str]] = WeightedCache(_CACHE_WEIGHT)
+_pending_lock = threading.Lock()
 
 
 def invalidate_cached_entity(*, tenant_id: str, entity_key: str) -> int:
     """Evict every cached document for one tenant and entity; returns evicted count."""
-    with _cache_lock:
-        doomed = [key for key in _cache if key[0] == tenant_id and key[1] == entity_key]
-        for key in doomed:
-            del _cache[key]
-        return len(doomed)
+    return _cache.drop_where(lambda key: key[0] == tenant_id and key[1] == entity_key)
 
 
 def invalidate_all_cached() -> int:
     """Evict the whole compiled cache (reconnects, global changes)."""
     from erp_core.modules.features import invalidate_feature_cache
 
-    with _cache_lock:
-        evicted = len(_cache)
-        _cache.clear()
+    evicted = _cache.clear()
     # Entity tables may have come or changed kind: reload the catalog hooks.
     mark_catalog_hooks_stale()
     # Availability depends on modules and configuration (§9.12): the same
@@ -2027,10 +2023,8 @@ async def _compiled_with(
         own = str(row["target"]) == entity_key or str(row["target"]).startswith(f"{entity_key}.")
         (customization_rows if own else row_overrides).append(row)
     cache_key: _CacheKey = (str(tenant_id), entity_key, version, fingerprint)
-    with _cache_lock:
-        if cache_key in _cache:
-            _cache.move_to_end(cache_key)
-            return _cache[cache_key]
+    if (cached := _cache.get(cache_key)) is not None:
+        return cached
 
     if own_entity is not None:
         document = await _compiled_custom_entity(
@@ -2136,11 +2130,7 @@ def _remember(cache_key: _CacheKey, document: CompiledEntity) -> tuple[CompiledE
     """Keep a compiled document; returns it with its ETag."""
     _tenant, _entity, version, fingerprint = cache_key
     etag = compute_etag(version=version, fingerprint=fingerprint)
-    with _cache_lock:
-        _cache[cache_key] = (document, etag)
-        _cache.move_to_end(cache_key)
-        while len(_cache) > _CACHE_MAX_SIZE:
-            _cache.popitem(last=False)
+    _cache.put(cache_key, (document, etag), len(document.model_dump_json()))
     return document, etag
 
 
@@ -2222,26 +2212,18 @@ def _evict_scope(tenant_id: str | None, entity_key: str | None) -> int:
     """Evict the cache entries matching one scope; returns evicted count."""
     if tenant_id is None:
         mark_catalog_hooks_stale()  # a catalog change, not a tenant customization
-    with _cache_lock:
-        if tenant_id is None and entity_key is None:
-            evicted = len(_cache)
-            _cache.clear()
-            return evicted
-        doomed = [
-            key
-            for key in _cache
-            if (tenant_id is None or key[0] == tenant_id)
+    return _cache.drop_where(
+        lambda key: (
+            (tenant_id is None or key[0] == tenant_id)
             and (entity_key is None or key[1] == entity_key)
-        ]
-        for key in doomed:
-            del _cache[key]
-        return len(doomed)
+        )
+    )
 
 
 def _drain_pending() -> int:
     """Apply every coalesced scope; returns total evicted (test hook)."""
     global _pending_all
-    with _cache_lock:
+    with _pending_lock:
         scopes = set(_pending_scopes)
         _pending_scopes.clear()
         evict_all = _pending_all
@@ -2272,7 +2254,7 @@ def _enqueue_invalidation(payload: str) -> None:
         # A platform change (module sync or install): reload the catalog
         # hooks at once, not only when the coalesced drain runs.
         mark_catalog_hooks_stale()
-    with _cache_lock:
+    with _pending_lock:
         _pending_scopes.add(scope)
         if len(_pending_scopes) > _PENDING_SCOPE_CAP:
             _pending_scopes.clear()

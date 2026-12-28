@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any, Final, NoReturn
 
 import asyncpg
 from erp_core import errors
+from erp_core.custom_entities.names import is_custom
 from erp_core.custom_entities.source import RecordSource
 from erp_core.custom_values import fitting_values
 from erp_core.error_text import error_message
@@ -152,6 +153,12 @@ def unique_conflict_error(
             else []
         ),
     )
+    if is_custom(entity_key):  # the index is one that many entities share: it says nothing
+        conflict.code = "duplicate" if field is not None else None
+        conflict.params = {"field": field}
+        if field is not None:
+            conflict.details["field"] = field
+        return conflict
     # A module may word the conflict of its own index, `<module>.conflict.<index>`
     # in its catalog; without one the title above stays.
     conflict.code = f"{entity_key.partition('.')[0]}.conflict.{constraint}"
@@ -291,7 +298,13 @@ def validate_write_values(
             field_errors=problems,
         ) from exc
     dumped: dict[str, Any] = validated.model_dump(mode="python", exclude_unset=partial)
-    return dumped | dict.fromkeys(emptied)
+    # Also what is stored as JSON: its text must mean the same in every time zone.
+    moments = {
+        name: _normalize_datetime(entity_key, name, value)
+        for name, value in dumped.items()
+        if isinstance(value, datetime)
+    }
+    return dumped | moments | dict.fromkeys(emptied)
 
 
 #: Physical integer ranges per Postgres column type (issue #277). The

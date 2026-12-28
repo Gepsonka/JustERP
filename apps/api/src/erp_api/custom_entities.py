@@ -109,10 +109,23 @@ class EntityDefinitionOut(BaseModel):
     modified_by: UUID | None
 
 
+class EntityDefinitionSummaryOut(BaseModel):
+    """An entity in the list; its definition is read on its own."""
+
+    key: str
+    label: str
+    is_child: bool = Field(description="Whether it has rows of documents.")
+    version: int = Field(description="What the next save or apply has to name.")
+    is_draft: bool = Field(description="Whether there are changes that are not applied.")
+    applied_version: int | None = Field(description="The version in use, if there is one.")
+    modified_at: datetime
+    modified_by: UUID | None
+
+
 class EntityDefinitionListOut(BaseModel):
     """Every entity the company made."""
 
-    items: list[EntityDefinitionOut]
+    items: list[EntityDefinitionSummaryOut]
 
 
 class ProblemOut(BaseModel):
@@ -158,6 +171,11 @@ class AppliedVersionOut(BaseModel):
     version: int
     applied_at: datetime
     applied_by: UUID | None
+
+
+class AppliedVersionContentsOut(AppliedVersionOut):
+    """A version with what it says."""
+
     definition: dict[str, Any]
     permissions: list[Any]
 
@@ -282,10 +300,10 @@ async def read_definition_schema(ctx: CurrentContext, tx: TransactionContext) ->
 async def list_entity_definitions(
     ctx: CurrentContext, tx: TransactionContext
 ) -> EntityDefinitionListOut:
-    """List the entities made in the app, with their open drafts."""
+    """List the entities made in the app, without their contents."""
     tenant_id, _ = await _require(ctx, tx, "read")
     found = await drafts.list_drafts(tx.connection, tenant_id=tenant_id)
-    return EntityDefinitionListOut(items=[_out(draft) for draft in found])
+    return EntityDefinitionListOut(items=[_summary(draft) for draft in found])
 
 
 @router.post(
@@ -400,20 +418,36 @@ async def apply_entity_definition(
 async def list_applied_versions(
     key: _Key, ctx: CurrentContext, tx: TransactionContext
 ) -> AppliedVersionsOut:
-    """List every definition of the entity that was in use, the newest first."""
+    """List the versions of the definition that were in use, the newest first."""
     tenant_id, _ = await _require(ctx, tx, "read")
     found = await drafts.versions(tx.connection, tenant_id=tenant_id, key=key)
     return AppliedVersionsOut(
         items=[
             AppliedVersionOut(
-                version=item.version,
-                applied_at=item.applied_at,
-                applied_by=item.applied_by,
-                definition=dict(item.definition),
-                permissions=list(item.permissions),
+                version=item.version, applied_at=item.applied_at, applied_by=item.applied_by
             )
             for item in found
         ]
+    )
+
+
+@router.get(
+    "/{key}/versions/{applied_version}", response_model=AppliedVersionContentsOut, responses=_ONE
+)
+async def read_applied_version(
+    key: _Key, applied_version: int, ctx: CurrentContext, tx: TransactionContext
+) -> AppliedVersionContentsOut:
+    """Read one definition of the entity that was in use."""
+    tenant_id, _ = await _require(ctx, tx, "read")
+    found = await drafts.read_version(
+        tx.connection, tenant_id=tenant_id, key=key, version=applied_version
+    )
+    return AppliedVersionContentsOut(
+        version=found.version.version,
+        applied_at=found.version.applied_at,
+        applied_by=found.version.applied_by,
+        definition=dict(found.definition),
+        permissions=list(found.permissions),
     )
 
 
@@ -445,6 +479,19 @@ def _out(draft: drafts.Draft) -> EntityDefinitionOut:
         applied_version=draft.applied_version,
         definition=dict(draft.definition),
         permissions=list(draft.permissions),
+        modified_at=draft.modified_at,
+        modified_by=draft.modified_by,
+    )
+
+
+def _summary(draft: drafts.DraftSummary) -> EntityDefinitionSummaryOut:
+    return EntityDefinitionSummaryOut(
+        key=draft.key,
+        label=draft.label,
+        is_child=draft.is_child,
+        version=draft.version,
+        is_draft=draft.is_open,
+        applied_version=draft.applied_version,
         modified_at=draft.modified_at,
         modified_by=draft.modified_by,
     )

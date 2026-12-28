@@ -3,6 +3,7 @@ import { Button, Card, CardContent, CardHeader, CardTitle } from "@justerp/ui";
 import { Download, Play, Plus, RefreshCw, ShieldCheck, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState, type JSX } from "react";
 import { createComplianceClient, saveDownload, type ExportJob } from "./complianceApi.js";
+import { EntitiesLeftOut } from "./EntitiesLeftOut.js";
 import { TenantAdminOnly } from "./TenantAdminOnly.js";
 
 function TenantExportList(): JSX.Element {
@@ -126,6 +127,11 @@ function TenantExportList(): JSX.Element {
                   <Trash2 aria-hidden className="size-4" />
                   {t("compliance.exports.delete")}
                 </Button>
+                {job.status === "done" ? (
+                  <p className="w-full text-sm">
+                    <EntitiesLeftOut entities={job.manifest.entities_left_out} />
+                  </p>
+                ) : null}
               </li>
             ))}
           </ul>

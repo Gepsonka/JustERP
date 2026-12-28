@@ -10,19 +10,26 @@ of the request that issues it and nowhere else.
 from __future__ import annotations
 
 import json
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Annotated, Any
 from uuid import UUID, uuid4
 
 from erp_core import errors
+from erp_core.custom_entities.names import BUILDER, NAMESPACE
 from erp_core.deps import CurrentContext, TransactionContext
 from erp_core.engine import EngineHandle
+from erp_core.i18n.catalog import kernel_translate
 from erp_core.identity import get_identity_directory
 from erp_core.kernel import account_admin
 from erp_core.metadata.compiler import get_compiled_entities
-from erp_core.permissions import ADMIN_ROLES, PermissionStore, granted_permlevels
+from erp_core.permissions import (
+    ADMIN_ROLES,
+    PermissionBundle,
+    PermissionStore,
+    granted_permlevels,
+)
 from erp_core.registries import EngineRegistries, get_engine_registries
 from erp_core.service_accounts import (
     LIVE_SECRET_SQL,
@@ -340,17 +347,18 @@ async def list_record_types(
         account_id=person,
         user_id=uuid4(),
         name="",
-        scopes=tuple(Scope(key, frozenset(SCOPE_ACTIONS), levels[key]) for key in entities),
+        scopes=(
+            *(Scope(key, frozenset(SCOPE_ACTIONS), levels[key]) for key in entities),
+            Scope(BUILDER, frozenset(SCOPE_ACTIONS)),
+        ),
         guarantors=(await load_guarantor(tx.connection, tenant_id=tenant_id, user_id=person),),
     )
     store = PermissionStore(account=everything)
-    await store.read_ahead(tx.connection, tenant_id=tenant_id, entity_keys=entities)
+    await store.read_ahead(tx.connection, tenant_id=tenant_id, entity_keys=[*entities, BUILDER])
     items = []
     for key, row in entities.items():
         bundle = await store.for_entity(tx.connection, tenant_id=tenant_id, entity_key=key)
-        held = {
-            right for grant in bundle.permissions if not grant.permlevel for right in grant.rights
-        }
+        held = _rights_on_records(bundle)
         actions = [
             action
             for action in SCOPE_ACTIONS
@@ -377,7 +385,29 @@ async def list_record_types(
                 ),
             )
         )
+    builder = await store.for_entity(tx.connection, tenant_id=tenant_id, entity_key=BUILDER)
+    if "read" in (held := _rights_on_records(builder)):
+        items.append(_builder_option(language, held))
     return ScopeOptionsOut(items=items)
+
+
+def _rights_on_records(bundle: PermissionBundle) -> set[str]:
+    return {right for grant in bundle.permissions if not grant.permlevel for right in grant.rights}
+
+
+def _builder_option(language: str, held: Collection[str]) -> RecordTypeOut:
+    """The right to make entities (ADR 0016): given like a record type, without records."""
+    return RecordTypeOut(
+        entity=BUILDER,
+        module=NAMESPACE,
+        module_label=module_label(language, NAMESPACE),
+        label=kernel_translate(
+            "service_accounts.make_entities", language=language, default="Making entities"
+        ),
+        actions=[action for action in SCOPE_ACTIONS if action in held],
+        field_levels=[],
+        links=[],
+    )
 
 
 @router.get("/{account_id}", response_model=ServiceAccountOut, summary="Read a service account")

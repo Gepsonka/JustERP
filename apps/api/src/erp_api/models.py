@@ -11,11 +11,9 @@ change transparently builds a new model.
 
 from __future__ import annotations
 
-from collections import OrderedDict
 from collections.abc import Mapping
 from datetime import date, datetime, time
 from decimal import Decimal
-from threading import Lock
 from typing import Annotated, Any, Final, Literal
 from uuid import UUID
 
@@ -23,6 +21,7 @@ from erp_core.custom_entities.source import RecordSource
 from erp_core.filters import TreeScope
 from erp_core.kernel.schema.field_types import UNSTORED_TYPES
 from erp_core.metadata.compiler import CompiledEntity, CompiledField
+from erp_core.weighted_cache import WeightedCache
 from pydantic import BeforeValidator, ConfigDict, Field, create_model
 
 __all__ = [
@@ -76,9 +75,10 @@ _TEXT_TYPES: frozenset[str] = frozenset(
 )
 _DECIMAL_TYPES: frozenset[str] = frozenset({"decimal", "currency", "percent", "quantity"})
 
-_MODEL_CACHE_MAX_SIZE = 256
-_model_cache: OrderedDict[tuple[str, str, str], WriteSpec] = OrderedDict()
-_model_cache_lock = Lock()
+#: What the write specs may weigh together: fields and choices, which is what the
+#: validators behind them grow with.
+_MODEL_CACHE_WEIGHT: Final = 40_000
+_model_cache: WeightedCache[tuple[str, str, str], WriteSpec] = WeightedCache(_MODEL_CACHE_WEIGHT)
 
 
 def _bare_id(value: Any) -> Any:
@@ -146,6 +146,22 @@ def python_type_for(field: CompiledField) -> Any:
     # JSON and stored as-is; per-type deep validation arrives with the
     # field-type hardening tickets.
     return Any
+
+
+def _stored_default(field: CompiledField) -> Any:
+    """The default as a sent value would arrive.
+
+    A column's type makes the two alike. JSON does not: ``19.99`` beside
+    ``"19.99"``, and a moment without its offset.
+    """
+    default: Any = field.default
+    if default is None or field.storage != "custom":
+        return default
+    if field.type in _DECIMAL_TYPES and isinstance(default, int | float):
+        return Decimal(str(default))
+    if field.type == "datetime" and isinstance(default, str):
+        return datetime.fromisoformat(default)
+    return default
 
 
 class WriteSpec:
@@ -250,7 +266,7 @@ class WriteSpec:
             annotation = python_type_for(item)
             if item.required:
                 self.required.add(item.name)
-            default = item.default if item.default is not None else None
+            default = _stored_default(item)
             if item.required and default is None:
                 definitions[item.name] = (annotation, Field())
             else:
@@ -326,17 +342,11 @@ class WriteSpec:
 def get_write_spec(tenant_id: str, entity_key: str, entity: CompiledEntity, etag: str) -> WriteSpec:
     """Return the cached write spec for one tenant, entity and metadata state."""
     cache_key = (tenant_id, entity_key, etag)
-    with _model_cache_lock:
-        cached = _model_cache.get(cache_key)
-        if cached is not None:
-            _model_cache.move_to_end(cache_key)
-            return cached
+    if (cached := _model_cache.get(cache_key)) is not None:
+        return cached
     spec = WriteSpec(entity)
-    with _model_cache_lock:
-        _model_cache[cache_key] = spec
-        _model_cache.move_to_end(cache_key)
-        while len(_model_cache) > _MODEL_CACHE_MAX_SIZE:
-            _model_cache.popitem(last=False)
+    choices = sum(len(_select_choices(item) or ()) for item in entity.fields)
+    _model_cache.put(cache_key, spec, len(entity.fields) + choices)
     return spec
 
 

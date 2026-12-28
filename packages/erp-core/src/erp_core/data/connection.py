@@ -51,7 +51,7 @@ from weakref import WeakKeyDictionary
 import asyncpg
 
 from erp_core.data.components import Component, check_component_access, current_component
-from erp_core.data.tenant_sql import ENTITY_COLUMNS, analyze, is_tenant_table
+from erp_core.data.tenant_sql import analyze, entity_column, is_tenant_table
 
 __all__ = [
     "DEFAULT_GUARD_MODE",
@@ -129,7 +129,7 @@ def _guard(sql: str, rows: Iterable[Sequence[Any]], tenant_id: UUID) -> None:
     component (:func:`~erp_core.data.components.acting_as`). A refused table
     always raises :class:`~erp_core.data.components.ComponentAccessError`,
     whatever the tenant guard's mode, and so does a statement on the tables that
-    many entities share (:data:`~erp_core.data.tenant_sql.ENTITY_COLUMNS`) unless
+    many entities share (:func:`~erp_core.data.tenant_sql.entity_column`) unless
     the guard is off.
     """
     check_component_access(analyze(sql).tables, current_component() or Component.ENGINE)
@@ -138,7 +138,7 @@ def _guard(sql: str, rows: Iterable[Sequence[Any]], tenant_id: UUID) -> None:
         return
     # A record without its entity would be shown with the rights of another one.
     # No statement from before there were such tables needs patience here.
-    is_shared = not ENTITY_COLUMNS.keys().isdisjoint(analyze(sql).tables)
+    is_shared = any(entity_column(table) for table in analyze(sql).tables)
     for args in rows:
         problem = tenant_scope_problem(sql, args, tenant_id)
         if problem is None:

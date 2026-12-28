@@ -19,7 +19,8 @@ Copies in files go with the run, all of the tenant's, because a file about
 anything can show the person: list exports, uploads and error reports of
 import_export, and report files of reporting. A module that is switched off
 is not reached. The preview and the result name it (``files_left``), and it
-deletes its files itself when it is switched on again.
+deletes its files itself when it is switched on again. The records of entities made
+in the app are not reached either, which both name too (``entities_left_out``).
 
 So do the answers that the API keeps for repeated requests
 (``core.idempotency_key``), if they hold a record in scope: a request that is
@@ -846,6 +847,7 @@ async def _erase(
         "attachments_deleted": deleted,
         "attachments_failed": failed,
         "files_left": await files_left(engine),
+        "entities_left_out": await common.entities_left_out(engine),
     }
 
 

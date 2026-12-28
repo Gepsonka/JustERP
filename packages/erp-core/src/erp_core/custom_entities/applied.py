@@ -8,8 +8,6 @@ finds none of them.
 from __future__ import annotations
 
 import json
-import threading
-from collections import OrderedDict
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from functools import cached_property
@@ -20,6 +18,7 @@ from erp_core.custom_entities.copies import Copy
 from erp_core.custom_entities.names import NAMESPACE, is_custom
 from erp_core.data.writes import SharedEntity
 from erp_core.kernel.schema.records import RECORD_TABLE, ROW_TABLE
+from erp_core.weighted_cache import WeightedCache
 
 __all__ = [
     "CustomEntity",
@@ -78,7 +77,13 @@ class CustomEntity:
     @property
     def shared(self) -> SharedEntity:
         """What names it to the write layer."""
-        return SharedEntity(self.id, self.key)
+        return SharedEntity(self.id, self.key, self.revision)
+
+    @property
+    def series(self) -> str | None:
+        """How its records are numbered; ``None`` for rows."""
+        naming = self.definition.get("naming")
+        return None if naming is None else str(naming["series"])
 
     @property
     def fields(self) -> list[Mapping[str, Any]]:
@@ -129,10 +134,8 @@ SELECT e.id, e.key, v.version, v.id AS revision,
 
 type _Content = tuple[Mapping[str, Any], tuple[Mapping[str, Any], ...]]
 
-#: Definition and permissions by revision, which never change.
-_contents: OrderedDict[UUID, _Content] = OrderedDict()
-_contents_lock = threading.Lock()
-_MAX_CONTENTS: Final = 1024
+#: Definition and permissions by revision, which never change. Weighed in characters.
+_contents: WeightedCache[UUID, _Content] = WeightedCache(16_000_000)
 
 
 async def applied_entities(
@@ -181,24 +184,22 @@ async def applied_entity_of(
 
 async def _with_contents(connection: Any, tenant_id: UUID, rows: list[Any]) -> list[CustomEntity]:
     known: dict[UUID, _Content] = {}
-    with _contents_lock:
-        for row in rows:
-            if (content := _contents.get(row["revision"])) is not None:
-                _contents.move_to_end(row["revision"])
-                known[row["revision"]] = content
+    for row in rows:
+        if (content := _contents.get(row["revision"])) is not None:
+            known[row["revision"]] = content
     missing = [row["revision"] for row in rows if row["revision"] not in known]
     if missing:
         for row in await connection.fetch(
-            "SELECT id, definition, permissions FROM meta.custom_entity_version"
+            "SELECT id, definition, permissions,"
+            " length(definition::text) + length(permissions::text) AS size"
+            " FROM meta.custom_entity_version"
             " WHERE tenant_id = $1 AND id = ANY($2::uuid[])",
             tenant_id,
             missing,
         ):
-            known[row["id"]] = (_json(row["definition"]), tuple(_json(row["permissions"])))
-        with _contents_lock:
-            _contents.update({revision: known[revision] for revision in missing})
-            while len(_contents) > _MAX_CONTENTS:
-                _contents.popitem(last=False)
+            content = (_json(row["definition"]), tuple(_json(row["permissions"])))
+            known[row["id"]] = content
+            _contents.put(row["id"], content, int(row["size"]))
     return [
         CustomEntity(
             tenant_id=tenant_id,

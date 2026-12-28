@@ -8,6 +8,7 @@ import {
   saveDownload,
   type ExportJob,
 } from "./complianceApi.js";
+import { EntitiesLeftOut } from "./EntitiesLeftOut.js";
 import { TenantAdminOnly } from "./TenantAdminOnly.js";
 
 function TenantSubjectRequest(): JSX.Element {
@@ -120,6 +121,7 @@ function TenantSubjectRequest(): JSX.Element {
                 {t("compliance.anonymization.record", { record: recordName(done.record) })}
               </span>
             ) : null}
+            <EntitiesLeftOut entities={done.manifest.entities_left_out} />
             <Button variant="outline" size="sm" onClick={() => void downloadSubject()}>
               {t("compliance.subject.download")}
             </Button>

@@ -34,9 +34,13 @@ class RecordSource:
     """The records of one entity as something to read ``FROM``."""
 
     entity_id: UUID
+    #: Which definition of it this is.
+    revision: UUID
     table: str
     #: What each field is, in SQL: a copy, or its value in ``custom``.
     fields: tuple[tuple[str, str], ...]
+    #: The fields that are read from a copy.
+    copied: frozenset[str] = frozenset()
     #: The field whose values each unique column keeps apart.
     unique: tuple[tuple[str, str], ...] = ()
 
@@ -44,6 +48,14 @@ class RecordSource:
     def field_names(self) -> frozenset[str]:
         """The fields that are columns of the derived table."""
         return frozenset(name for name, _ in self.fields)
+
+    def index_lacks_empty(self, name: str) -> bool:
+        """Whether an index has the values of a field in order, but no empty ones.
+
+        So a list by this field reads the records that have a value first and the
+        others after them (ADR 0016).
+        """
+        return name in self.copied
 
     @property
     def select(self) -> str:
@@ -91,7 +103,9 @@ def record_source(entity: CustomEntity) -> RecordSource:
     }
     return RecordSource(
         entity_id=entity.id,
+        revision=entity.revision,
         table=entity.table,
         fields=tuple(fields.items()),
+        copied=frozenset(copies.keys() & fields.keys()),
         unique=tuple((copy.column, copy.field) for copy in entity.copies if copy.for_unique),
     )

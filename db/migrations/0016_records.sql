@@ -291,17 +291,11 @@ ALTER TABLE core.record_row ADD CONSTRAINT fk_record_row_entity_id FOREIGN KEY(t
 
 ALTER TABLE core.record_row ADD CONSTRAINT fk_record_row_tenant_id FOREIGN KEY(tenant_id) REFERENCES core.tenant (id) ON DELETE CASCADE;
 
-ALTER TABLE meta.custom_entity ADD CONSTRAINT fk_custom_entity_created_by FOREIGN KEY(created_by) REFERENCES core."user" (id) ON DELETE SET NULL;
-
-ALTER TABLE meta.custom_entity ADD CONSTRAINT fk_custom_entity_draft_modified_by FOREIGN KEY(draft_modified_by) REFERENCES core."user" (id) ON DELETE SET NULL;
-
 ALTER TABLE meta.custom_entity ADD CONSTRAINT fk_custom_entity_tenant_id FOREIGN KEY(tenant_id) REFERENCES core.tenant (id) ON DELETE CASCADE;
 
 ALTER TABLE meta.custom_entity_copy ADD CONSTRAINT fk_custom_entity_copy_entity_id FOREIGN KEY(tenant_id, entity_id) REFERENCES meta.custom_entity (tenant_id, id) ON DELETE CASCADE;
 
 ALTER TABLE meta.custom_entity_copy ADD CONSTRAINT fk_custom_entity_copy_tenant_id FOREIGN KEY(tenant_id) REFERENCES core.tenant (id) ON DELETE CASCADE;
-
-ALTER TABLE meta.custom_entity_version ADD CONSTRAINT fk_custom_entity_version_applied_by FOREIGN KEY(applied_by) REFERENCES core."user" (id) ON DELETE SET NULL;
 
 ALTER TABLE meta.custom_entity_version ADD CONSTRAINT fk_custom_entity_version_entity_id FOREIGN KEY(tenant_id, entity_id) REFERENCES meta.custom_entity (tenant_id, id) ON DELETE CASCADE;
 

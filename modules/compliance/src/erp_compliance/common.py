@@ -27,6 +27,7 @@ from uuid import UUID
 
 import asyncpg
 from erp_core import errors
+from erp_core.custom_entities.applied import applied_entities
 from erp_core.custom_entities.names import is_custom
 from erp_core.data.connection import TenantConnection
 from erp_core.db import CheckedConnection, EngineConnection
@@ -49,6 +50,7 @@ __all__ = [
     "column_types",
     "delete_key",
     "deleted_field_values",
+    "entities_left_out",
     "export_storage_key",
     "fetch_child_rows",
     "link_targets",
@@ -80,6 +82,15 @@ def refuse_made_entity(entity_key: str) -> None:
         raise errors.ValidationError(
             message, field_errors=[{"field": "entity", "message": message}]
         )
+
+
+async def entities_left_out(engine: EngineHandle) -> list[str]:
+    """The entities made in the app, whose records an export or a run does not reach yet.
+
+    Every one of them, linked to the person or not: a text can name somebody too.
+    Rows are part of their documents, but a document of any entity can have them.
+    """
+    return sorted(await applied_entities(engine.tx.connection, tenant_id=engine.tenant_id))
 
 
 #: JSON values the export and the placeholders traffic in.

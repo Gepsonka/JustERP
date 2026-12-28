@@ -161,7 +161,9 @@ def entity_write_table(entity: CompiledEntity) -> Table:
     """
     if entity.source is not None:
         return _entity_write_table(
-            entity.table, _COPY_COLUMNS, SharedEntity(entity.source.entity_id, entity.key)
+            entity.table,
+            _COPY_COLUMNS,
+            SharedEntity(entity.source.entity_id, entity.key, entity.source.revision),
         )
     columns = tuple(
         field.name

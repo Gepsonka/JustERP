@@ -343,16 +343,18 @@ async def _run_table(
             *params[:filtered],
         )
     numeric = await _numeric_columns(engine, bundle, cleaned["fields"])
-    items = []
-    for row in page:
-        document = strip_unreadable(row_to_document(dict(row), spec), readable=readable)
-        document.update({name: row[alias] for alias, name in linked.items()})
-        items.append(
+    shown = {"id", *names}
+    items = [
+        _shown_row(
             {
-                name: _amount(value) if name in numeric else cell_value(value)
-                for name, value in document.items()
-            }
+                **strip_unreadable(row_to_document(dict(row), spec), readable=readable),
+                **{name: row[alias] for alias, name in linked.items()},
+            },
+            shown,
+            numeric,
         )
+        for row in page
+    ]
     columns = [{"name": name, "label": name} for name in names]
     return {
         "entity": entity_key,
@@ -361,6 +363,18 @@ async def _run_table(
         "truncated": overflow,
         "total": len(items),
         "total_rows": total_rows,
+    }
+
+
+def _shown_row(document: dict[str, Any], shown: set[str], numeric: set[str]) -> dict[str, Any]:
+    """The cells of a report line.
+
+    Values in ``custom`` come along with every row; those nobody asked for stay here.
+    """
+    return {
+        name: _amount(value) if name in numeric else cell_value(value)
+        for name, value in document.items()
+        if name in shown
     }
 
 

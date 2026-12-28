@@ -29,7 +29,7 @@ import zipfile
 from collections.abc import AsyncIterator
 from dataclasses import asdict, is_dataclass
 from datetime import UTC, datetime
-from typing import Any, BinaryIO
+from typing import Any, BinaryIO, Final
 from uuid import UUID
 
 from erp_core import errors
@@ -103,6 +103,9 @@ EXCLUDED_TABLES: tuple[tuple[str, str, str], ...] = (
     ("core", "platform_job", "platform-global operator surface, not tenant data"),
     ("meta", "installed_module", "platform-global module registry, not tenant data"),
 )
+
+
+_MADE_IN_THE_APP: Final = "made in the app: its records are not exported yet"
 
 
 async def list_export_entities(
@@ -761,7 +764,11 @@ async def run_full_export(
                 modules = [{"name": "core", "version": common.platform_version()}]
                 for module in sorted({str(item["module"]) for item in entities} - {"core"}):
                     modules.append({"name": module, "version": versions.get(module, "unknown")})
-                excluded = _excluded_entries()
+                left_out = await common.entities_left_out(engine)
+                excluded = [
+                    *_excluded_entries(),
+                    *({"table": key, "reason": _MADE_IN_THE_APP} for key in left_out),
+                ]
                 manifest = {
                     "format": "justerp-tenant-export",
                     "format_version": 1,
@@ -773,6 +780,7 @@ async def run_full_export(
                     "attachments_skipped": skipped_attachments,
                     "config_as_code": {"included": included, "reason": reason},
                     "excluded": excluded,
+                    "entities_left_out": left_out,
                     "row_counts": row_counts,
                 }
             await _finalize_zip(tmp, manifest, excluded)
@@ -862,6 +870,7 @@ async def run_subject_export(
             "row_counts": row_counts,
             "sha256": hashlib.sha256(payload).hexdigest(),
             "skipped_entities": skipped_entities,
+            "entities_left_out": await common.entities_left_out(engine),
         }
         await _Progress(tenant_id, job_id, 1).advanced(row_counts)
         await common.write_job(

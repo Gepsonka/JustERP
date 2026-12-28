@@ -21,8 +21,9 @@ from uuid import UUID
 import asyncpg
 
 from erp_core import errors
-from erp_core.custom_entities.applied import CustomEntity, applied_entities, parents_of
+from erp_core.custom_entities.applied import CustomEntity, applied_entities
 from erp_core.custom_entities.copies import choose_copies, wanted_copies
+from erp_core.custom_entities.limits import DefinitionLimits
 from erp_core.custom_entities.names import ENTITY_NAME, key_of
 from erp_core.custom_entities.rules import (
     Change,
@@ -39,18 +40,22 @@ from erp_core.definitions.model import Problem
 from erp_core.definitions.plain import implausible
 from erp_core.kernel import KERNEL_NAME
 from erp_core.kernel.meta_changed import publish_meta_changed
+from erp_core.naming import is_fixed_series
 from erp_core.tables import CUSTOM_ENTITY, CUSTOM_ENTITY_COPY, CUSTOM_ENTITY_VERSION
 
 __all__ = [
     "AppliedVersion",
     "Checked",
     "Draft",
+    "DraftSummary",
+    "VersionContents",
     "apply_draft",
     "check_draft",
     "create_draft",
     "discard_draft",
     "list_drafts",
     "read_draft",
+    "read_version",
     "restore_version",
     "save_draft",
     "versions",
@@ -75,6 +80,20 @@ class Draft:
 
 
 @dataclass(frozen=True, slots=True)
+class DraftSummary:
+    """An entity in the list of all: everything but its contents, which can be large."""
+
+    key: str
+    label: str
+    is_child: bool
+    version: int
+    is_open: bool
+    applied_version: int | None
+    modified_at: datetime
+    modified_by: UUID | None
+
+
+@dataclass(frozen=True, slots=True)
 class Checked:
     """What applying a draft would do, or what is in its way."""
 
@@ -87,11 +106,18 @@ class Checked:
 
 @dataclass(frozen=True, slots=True)
 class AppliedVersion:
-    """A definition that was in use, or is."""
+    """A definition that was in use, or is; its contents are read on their own."""
 
     version: int
     applied_at: datetime
     applied_by: UUID | None
+
+
+@dataclass(frozen=True, slots=True)
+class VersionContents:
+    """What a version says."""
+
+    version: AppliedVersion
     definition: Mapping[str, Any]
     permissions: Sequence[Mapping[str, Any]]
 
@@ -111,10 +137,39 @@ SELECT e.id, e.key, e.draft_version, e.draft IS NOT NULL AS is_open, e.applied_v
 """
 
 
-async def list_drafts(connection: Any, *, tenant_id: UUID) -> list[Draft]:
+_LIST_SQL: Final = """
+SELECT e.key, e.draft_version, e.draft IS NOT NULL AS is_open, e.applied_version,
+       coalesce(e.draft, v.definition) -> 'label' AS label,
+       coalesce(e.draft, v.definition) -> 'is_child' AS is_child,
+       e.draft_modified_at, e.draft_modified_by
+  FROM meta.custom_entity e
+  LEFT JOIN meta.custom_entity_version v
+    ON v.tenant_id = e.tenant_id AND v.entity_id = e.id AND v.version = e.applied_version
+ WHERE e.tenant_id = $1
+ ORDER BY e.key
+"""
+
+
+async def list_drafts(connection: Any, *, tenant_id: UUID) -> list[DraftSummary]:
     """Every entity of the company, whether it is in use or not."""
-    rows = await connection.fetch(f"{_DRAFTS_SQL} ORDER BY e.key", tenant_id)
-    return [_draft(row) for row in rows]
+    return [
+        DraftSummary(
+            key=str(row["key"]),
+            label=_label(_json(row["label"]), str(row["key"])),
+            is_child=_json(row["is_child"]) is True,
+            version=int(row["draft_version"]),
+            is_open=bool(row["is_open"]),
+            applied_version=row["applied_version"],
+            modified_at=row["draft_modified_at"],
+            modified_by=row["draft_modified_by"],
+        )
+        for row in await connection.fetch(_LIST_SQL, tenant_id)
+    ]
+
+
+def _label(given: Any, key: str) -> str:
+    """The label of a draft, which may not have a usable one yet."""
+    return given if isinstance(given, str) and given.strip() else key.partition(".")[2]
 
 
 async def read_draft(connection: Any, *, tenant_id: UUID, key: str) -> Draft:
@@ -140,9 +195,25 @@ async def create_draft(
         "draft_modified_by": user_id,
         "created_by": user_id,
     }
+    await _ensure_room(connection, tenant_id)
     with _free_key(values["key"]):
         await insert(connection, CUSTOM_ENTITY, values, tenant_id=tenant_id)
     return await read_draft(connection, tenant_id=tenant_id, key=values["key"])
+
+
+async def _ensure_room(connection: Any, tenant_id: UUID) -> None:
+    most = DefinitionLimits.from_env().entities
+    count = await connection.fetchval(
+        "SELECT count(*) FROM meta.custom_entity WHERE tenant_id = $1", tenant_id
+    )
+    if count >= most:
+        message = f"A company can make at most {most} entities"
+        raise errors.ValidationError(
+            message,
+            field_errors=[{"field": "definition", "message": message}],
+            code="custom_entity_too_many",
+            params={"most": most},
+        )
 
 
 async def save_draft(
@@ -225,24 +296,40 @@ async def discard_draft(
 
 async def versions(connection: Any, *, tenant_id: UUID, key: str) -> list[AppliedVersion]:
     """Every definition that was applied, the newest first."""
-    draft = await read_draft(connection, tenant_id=tenant_id, key=key)
     rows = await connection.fetch(
-        "SELECT version, applied_at, applied_by, definition, permissions"
-        " FROM meta.custom_entity_version WHERE tenant_id = $1 AND entity_id = $2"
-        " ORDER BY version DESC",
+        "SELECT v.version, v.applied_at, v.applied_by FROM meta.custom_entity e"
+        " LEFT JOIN meta.custom_entity_version v ON v.tenant_id = e.tenant_id"
+        " AND v.entity_id = e.id WHERE e.tenant_id = $1 AND e.key = $2 ORDER BY v.version DESC",
         tenant_id,
-        draft.id,
+        key,
     )
-    return [
-        AppliedVersion(
-            version=int(row["version"]),
-            applied_at=row["applied_at"],
-            applied_by=row["applied_by"],
-            definition=_shown(_json(row["definition"])),
-            permissions=_json(row["permissions"]),
-        )
-        for row in rows
-    ]
+    if not rows:
+        raise _unknown(key)
+    return [_version(row) for row in rows if row["version"] is not None]
+
+
+async def read_version(
+    connection: Any, *, tenant_id: UUID, key: str, version: int
+) -> VersionContents:
+    """One definition that was applied."""
+    row = await connection.fetchrow(
+        "SELECT v.version, v.applied_at, v.applied_by, v.definition, v.permissions"
+        " FROM meta.custom_entity e JOIN meta.custom_entity_version v"
+        " ON v.tenant_id = e.tenant_id AND v.entity_id = e.id AND v.version = $3"
+        " WHERE e.tenant_id = $1 AND e.key = $2",
+        tenant_id,
+        key,
+        version,
+    )
+    if row is None:
+        raise errors.NotFound(f"{key} has no version {version}")
+    return VersionContents(
+        _version(row), _shown(_json(row["definition"])), _json(row["permissions"])
+    )
+
+
+def _version(row: Any) -> AppliedVersion:
+    return AppliedVersion(int(row["version"]), row["applied_at"], row["applied_by"])
 
 
 # ---------------------------------------------------------------------------
@@ -277,8 +364,9 @@ async def apply_draft(
     """Put the draft at ``version`` into use, in the caller's transaction.
 
     Holding the entity's row keeps every write to its records out until the
-    commit (:func:`~erp_core.custom_entities.copies.lock_layout`), so none of them
-    is checked against one definition and stored under another.
+    commit. One whose values were checked against the definition before finds
+    another revision then, and is refused
+    (:func:`~erp_core.custom_entities.copies.lock_layout`).
     """
     row = await _locked(connection, tenant_id=tenant_id, key=key, version=version)
     draft = await read_draft(connection, tenant_id=tenant_id, key=key)
@@ -357,17 +445,26 @@ async def _surroundings(
 ) -> Surroundings:
     made = await applied_entities(connection, tenant_id=tenant_id)
     shipped = await connection.fetch(
-        "SELECT e.key, e.is_child FROM meta.entity e WHERE e.is_active"
-        " AND (e.module = $2 OR EXISTS (SELECT 1 FROM meta.tenant_module t"
-        " WHERE t.tenant_id = $1 AND t.module = e.module AND t.state = 'enabled'))",
+        "SELECT e.key, e.is_child,"
+        " e.module = $2 OR EXISTS (SELECT 1 FROM meta.tenant_module t WHERE t.tenant_id = $1"
+        " AND t.module = e.module AND t.state = 'enabled') AS is_enabled,"
+        " coalesce((SELECT c.payload ->> 'series' FROM meta.customization c WHERE c.tenant_id = $1"
+        " AND c.target = e.key AND c.kind = 'naming_override' ORDER BY c.created_at DESC LIMIT 1),"
+        " e.naming_rule ->> 'series') AS series"
+        " FROM meta.entity e WHERE e.is_active ORDER BY e.key",
         tenant_id,
         KERNEL_NAME,
     )
     roles = await connection.fetch("SELECT name FROM core.role WHERE tenant_id = $1", tenant_id)
     own = made.get(key)
-    parents = await parents_of(connection, tenant_id=tenant_id, child=key)
+    others = {name: entity for name, entity in made.items() if name != key}
     return Surroundings(
-        targets={row["key"]: Target(bool(row["is_child"]), made_in_app=False) for row in shipped}
+        targets={
+            row["key"]: Target(
+                bool(row["is_child"]), made_in_app=False, is_enabled=bool(row["is_enabled"])
+            )
+            for row in shipped
+        }
         | {name: Target(entity.is_child, made_in_app=True) for name, entity in made.items()},
         roles=frozenset(str(row["name"]) for row in roles),
         applied=None if own is None else own.definition,
@@ -375,8 +472,16 @@ async def _surroundings(
         records=0 if own is None else await _count(connection, own),
         by_admin=by_admin,
         copies={copy.column: copy.field for copy in (() if own is None else own.copies)},
-        parents={parent.key: parent.definition for parent in parents.values()},
+        made={name: entity.definition for name, entity in others.items()},
+        series={row["key"]: row["series"] for row in shipped if _counts(row["series"])}
+        | {name: entity.series for name, entity in others.items() if entity.series is not None},
+        limits=DefinitionLimits.from_env(),
     )
+
+
+def _counts(series: str | None) -> bool:
+    """Whether a series has numbers; one of a settings record is only a name."""
+    return series is not None and not is_fixed_series(series)
 
 
 async def _count(connection: Any, entity: CustomEntity) -> int:
@@ -414,10 +519,11 @@ def _content(definition: Mapping[str, Any], permissions: Sequence[Any]) -> dict[
     """The columns of a draft, which may be unfinished but not beyond storing."""
     for path, message in implausible({"definition": definition, "permissions": list(permissions)}):
         raise _invalid(".".join(map(str, path)) or "definition", message)
-    return {
-        "draft": json.dumps(definition),
-        "draft_permissions": json.dumps(list(permissions)),
-    }
+    draft, roles = json.dumps(definition), json.dumps(list(permissions))
+    most, size = DefinitionLimits.from_env().characters, len(draft) + len(roles)
+    if size > most:
+        raise _invalid("definition", f"is too large: {size:,} characters of at most {most:,}")
+    return {"draft": draft, "draft_permissions": roles}
 
 
 def _touched(user_id: UUID | None) -> dict[str, Any]:

@@ -89,6 +89,8 @@ export interface AnonymizationRun {
   record?: RecordName | null;
   /** Modules that are switched off and keep their files; in a preview's answer only. */
   files_left?: string[];
+  /** Entities made in the app, which a run does not reach yet; in a preview's answer only. */
+  entities_left_out?: string[];
   preview: AnonymizationPreview & Record<string, unknown>;
   preview_hash: string | null;
   confirmation: string | null;

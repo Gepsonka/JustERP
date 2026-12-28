@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
@@ -240,7 +240,11 @@ async def _resolve_dot_target(
     _require_dot_readable(last, name=final_name, field_path=field_path)
     if for_order:
         _require_dot_sortable(
-            last.target.spec, final_name=final_name, field_path=field_path, order_by=order_by
+            last.target.spec,
+            final_name=final_name,
+            field_path=field_path,
+            order_by=order_by,
+            readable=last.readable,
         )
     return _DotTarget(hops=hops, final_name=final_name, fieldtype=declared.fieldtype)
 
@@ -286,7 +290,7 @@ async def _resolve_link_column(
     return await _dot_value_sql(engine, base_bundle=bundle, hops=hops, select=select)
 
 
-def indexed_sort_fields(spec: WriteSpec) -> list[str]:
+def indexed_sort_fields(spec: WriteSpec, readable: Collection[str] | None = None) -> list[str]:
     """Sort fields backed by a per-tenant access-path index (ADR 0006).
 
     ``id`` and ``modified_at`` have dedicated ``(tenant_id, ...)`` indexes,
@@ -294,6 +298,7 @@ def indexed_sort_fields(spec: WriteSpec) -> list[str]:
     tables sort by ``idx`` through ``(parent_id, parent_field, idx)``, and
     every other entry is a sortable ``in_list_view``/``search_field`` column
     the metadata sync keeps a ``(tenant_id, column, id)`` index for.
+    ``readable`` leaves out the fields that the caller may not know about.
     """
     ordered = ["id", "name", "modified_at"]
     if spec.is_child:
@@ -301,6 +306,7 @@ def indexed_sort_fields(spec: WriteSpec) -> list[str]:
     for name in list(spec.in_list_view) + list(spec.search_fields):
         if (
             name not in ordered
+            and (readable is None or name in readable)
             and name in spec.selectable
             and filterable_type(spec, name) is not None
         ):
@@ -309,7 +315,12 @@ def indexed_sort_fields(spec: WriteSpec) -> list[str]:
 
 
 def _require_dot_sortable(
-    spec: WriteSpec, *, final_name: str, field_path: str, order_by: str | None
+    spec: WriteSpec,
+    *,
+    final_name: str,
+    field_path: str,
+    order_by: str | None,
+    readable: Collection[str],
 ) -> None:
     """Mirror :func:`_parse_order_by` for a dot-path final field.
 
@@ -321,7 +332,7 @@ def _require_dot_sortable(
         raise errors.ValidationError(
             f"Invalid order_by {order_by!r}: custom fields cannot sort in v0"
             " (no per-tenant index covers custom-field sorts)."
-            f" Indexed sort fields: {', '.join(indexed_sort_fields(spec))}",
+            f" Indexed sort fields: {', '.join(indexed_sort_fields(spec, readable))}",
             field_errors=[{"field": "order_by", "message": "custom fields cannot sort in v0"}],
         )
     mapped = filterable_type(spec, final_name)
@@ -329,7 +340,7 @@ def _require_dot_sortable(
         return
     raise errors.ValidationError(
         f"Invalid order_by {order_by!r}: unknown or unsortable field {field_path!r}."
-        f" Indexed sort fields: {', '.join(indexed_sort_fields(spec))}",
+        f" Indexed sort fields: {', '.join(indexed_sort_fields(spec, readable))}",
         field_errors=[
             {"field": "order_by", "message": f"unknown or unsortable field {field_path!r}"}
         ],
@@ -616,11 +627,19 @@ async def _require_flat_readable(
     bisection through filters and ordering. Standard columns and child link
     columns are readable to every read grant; ``custom.x`` gates on ``x``.
     """
+    _require_in(await _flat_readable(engine, bundle, grants), bundle, field_name)
+
+
+def _require_in(readable: Collection[str], bundle: CompiledRequest, field_name: str) -> None:
     base = field_name.removeprefix("custom.")
-    if base in READABLE_STANDARD_FIELDS:
-        return
-    if bundle.spec.is_child and base in _CHILD_SORTABLE:
-        return
+    if base not in readable:
+        raise _dot_not_readable(bundle.entity.key, field_name, base)
+
+
+async def _flat_readable(
+    engine: EngineHandle, bundle: CompiledRequest, grants: PermissionBundle
+) -> set[str]:
+    """What the caller may filter and sort a list by."""
     readable = _readable_names(
         grants,
         engine=engine,
@@ -633,8 +652,8 @@ async def _require_flat_readable(
         # recipient's roles (slice 1): lists and search already show them
         # through the same union, so filters and sorts must accept them.
         readable |= level0_field_names(bundle.entity)
-    if base not in readable:
-        raise _dot_not_readable(bundle.entity.key, field_name, base)
+    readable |= set(READABLE_STANDARD_FIELDS)
+    return readable | set(_CHILD_SORTABLE) if bundle.spec.is_child else readable
 
 
 async def _compile_tree_leaf(
@@ -850,8 +869,11 @@ async def _resolve_sort(
         direction = "desc"
         name = raw[1:]
     if "." not in name or name.startswith("custom."):
-        column, resolved_direction, fieldtype = _parse_order_by(bundle.spec, order_by)
-        await _require_flat_readable(engine, bundle, grants, name)
+        readable = await _flat_readable(engine, bundle, grants)
+        column, resolved_direction, fieldtype = _parse_order_by(
+            bundle.spec, order_by, readable=readable
+        )
+        _require_in(readable, bundle, name)
         return await _column_plan(
             engine, bundle, column=column, direction=resolved_direction, fieldtype=fieldtype
         )
@@ -958,7 +980,9 @@ async def _dot_value_sql(
     )
 
 
-def _parse_order_by(spec: WriteSpec, order_by: str | None) -> tuple[str, str, FieldType]:
+def _parse_order_by(
+    spec: WriteSpec, order_by: str | None, *, readable: Collection[str] | None = None
+) -> tuple[str, str, FieldType]:
     """Resolve ``order_by`` to ``(column, direction, filter-field type)``.
 
     Accepts one field with an optional ``-`` prefix for descending; the
@@ -966,7 +990,8 @@ def _parse_order_by(spec: WriteSpec, order_by: str | None) -> tuple[str, str, Fi
     (custom JSONB keyset ordering arrives later); unknown fields are 400.
     The returned column always passes through :func:`_check_identifier`:
     sort names originate from metadata, but every identifier that reaches
-    SQL text goes through that one function.
+    SQL text goes through that one function. The error names the fields that can
+    sort, of those that are ``readable``.
     """
     raw = (order_by or "").strip()
     if not raw:
@@ -990,7 +1015,7 @@ def _parse_order_by(spec: WriteSpec, order_by: str | None) -> tuple[str, str, Fi
         raise errors.ValidationError(
             f"Invalid order_by {order_by!r}: custom fields cannot sort in v0"
             " (no per-tenant index covers custom-field sorts)."
-            f" Indexed sort fields: {', '.join(indexed_sort_fields(spec))}",
+            f" Indexed sort fields: {', '.join(indexed_sort_fields(spec, readable))}",
             field_errors=[{"field": "order_by", "message": "custom fields cannot sort in v0"}],
         )
     mapped = filterable_type(spec, name)
@@ -998,6 +1023,6 @@ def _parse_order_by(spec: WriteSpec, order_by: str | None) -> tuple[str, str, Fi
         return _check_identifier("column", name), direction, mapped
     raise errors.ValidationError(
         f"Invalid order_by {order_by!r}: unknown or unsortable field {name!r}."
-        f" Indexed sort fields: {', '.join(indexed_sort_fields(spec))}",
+        f" Indexed sort fields: {', '.join(indexed_sort_fields(spec, readable))}",
         field_errors=[{"field": "order_by", "message": f"unknown or unsortable field {name!r}"}],
     )

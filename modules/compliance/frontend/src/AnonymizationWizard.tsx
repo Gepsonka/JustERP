@@ -33,6 +33,7 @@ import {
   type AnonymizationRun,
   type AnonymizationScope,
 } from "./complianceApi.js";
+import { EntitiesLeftOut } from "./EntitiesLeftOut.js";
 import { TenantAdminOnly } from "./TenantAdminOnly.js";
 
 /** The files of switched-off modules, which a run does not reach. */
@@ -302,6 +303,7 @@ function TenantAnonymizationWizard(): JSX.Element {
             <p className="mt-2 text-sm">
               {t("compliance.anonymization.files_deleted")}
               <FilesLeft modules={run.files_left} />
+              <EntitiesLeftOut entities={run.entities_left_out} />
               <DeletedValues preview={run.preview} />
             </p>
             <div className="mt-3">
@@ -335,6 +337,7 @@ function TenantAnonymizationWizard(): JSX.Element {
                         {t("compliance.anonymization.files_deleted")}
                       </span>
                       <DeletedValues preview={run.preview} />
+                      <EntitiesLeftOut entities={run.entities_left_out} />
                       {run.record ? (
                         <span className="mt-2 block font-medium text-foreground">
                           {t("compliance.anonymization.record", {
@@ -382,6 +385,7 @@ function TenantAnonymizationWizard(): JSX.Element {
             </ul>
             <p>
               <FilesLeft modules={(result.result as { files_left?: string[] }).files_left} />
+              <EntitiesLeftOut entities={result.result.entities_left_out} />
             </p>
           </div>
         ) : null}

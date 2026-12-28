@@ -32,6 +32,7 @@ from erp_core.kernel.schema.records import COPY_COLUMNS, copy_kind
 __all__ = [
     "MAX_TEXT",
     "Copy",
+    "Layout",
     "Wanted",
     "choose_copies",
     "copy_sql",
@@ -197,34 +198,49 @@ class _CopyOf(Expr):
 # The one place that fills them
 # ---------------------------------------------------------------------------
 _LAYOUT_SQL: Final = """
-SELECT c.column_name, c.fieldname, c.value_type, c.is_complete
-  FROM meta.custom_entity_copy c
- WHERE c.tenant_id = $1 AND c.entity_id = $2
+SELECT v.id AS revision, c.column_name, c.fieldname, c.value_type, c.is_complete
+  FROM meta.custom_entity e
+  JOIN meta.custom_entity_version v
+    ON v.tenant_id = e.tenant_id AND v.entity_id = e.id AND v.version = e.applied_version
+  LEFT JOIN meta.custom_entity_copy c ON c.tenant_id = e.tenant_id AND c.entity_id = e.id
+ WHERE e.tenant_id = $1 AND e.id = $2
  ORDER BY c.column_name
 """
 
 
-async def lock_layout(connection: Any, *, tenant_id: UUID, entity_id: UUID) -> tuple[Copy, ...]:
-    """The copies of an entity, which cannot change until the transaction ends.
+@dataclass(frozen=True, slots=True)
+class Layout:
+    """What is in use of an entity while its lock is held."""
 
-    Every write holds this lock on the entity, and a new copy is made under the
-    opposite one. So once the new copy is there, every later write fills it, and
-    the background fill misses none that was still under way.
+    revision: UUID | None
+    copies: tuple[Copy, ...]
+
+
+async def lock_layout(connection: Any, *, tenant_id: UUID, entity_id: UUID) -> Layout:
+    """The definition and copies of an entity, which stay until the transaction ends.
+
+    Every write holds this lock on the entity, and applying a definition, which
+    also makes the copies, takes the opposite one. So once a new copy is there,
+    every later write fills it, and the background fill misses none that was still
+    under way. The second statement sees what was applied while the first waited.
     """
     await connection.execute(
         "SELECT 1 FROM meta.custom_entity WHERE tenant_id = $1 AND id = $2 FOR KEY SHARE",
         tenant_id,
         entity_id,
     )
-    return tuple(
+    rows = await connection.fetch(_LAYOUT_SQL, tenant_id, entity_id)
+    copies = tuple(
         Copy(
             str(row["column_name"]),
             str(row["fieldname"]),
             row["value_type"],
             bool(row["is_complete"]),
         )
-        for row in await connection.fetch(_LAYOUT_SQL, tenant_id, entity_id)
+        for row in rows
+        if row["column_name"] is not None
     )
+    return Layout(rows[0]["revision"] if rows else None, copies)
 
 
 async def fill_copies(event: WriteEvent) -> None:
@@ -242,13 +258,25 @@ async def fill_copies(event: WriteEvent) -> None:
     inserts = [change.new for change in event.changes if change.old is None and change.new]
     if not inserts and "custom" not in event.assignments:
         return
-    layout = await lock_layout(
+    found = await lock_layout(
         event.connection, tenant_id=event.tenant_id, entity_id=event.entity.id
     )
+    if event.entity.revision not in (None, found.revision):
+        raise _changed_meanwhile(event.entity.key)
+    layout = found.copies
     for row in inserts:
         row.update(_copies(layout, _json_object(row.get("custom", {}))))
     if "custom" in event.assignments:
         event.assignments.update(_changed_copies(layout, event.assignments["custom"]))
+
+
+def _changed_meanwhile(key: str) -> errors.ConflictError:
+    """The values were checked against a definition that is no longer in use."""
+    return errors.ConflictError(
+        f"The definition of {key} changed while this was being saved: load it again and retry",
+        code="custom_entity_changed",
+        params={"entity": key},
+    )
 
 
 def _refuse_copies(table: str, values: Mapping[str, Any]) -> None:

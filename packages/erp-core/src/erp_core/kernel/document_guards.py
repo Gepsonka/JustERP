@@ -158,14 +158,34 @@ class DocumentRuleError(errors.ValidationError):
     """
 
     def __init__(self, entity_key: str, reason: str) -> None:
-        detail = "rejected by the database"
+        self._say(entity_key, "body", "rejected by the database", code="invalid")
+        self.reason = reason
+
+    def _say(self, entity_key: str, field: str, detail: str, *, code: str, **params: Any) -> None:
         super().__init__(
             f"Invalid {entity_key} values: {detail}",
-            field_errors=[{"field": "body", "message": detail, "code": "invalid"}],
-            code="invalid",
-            params={"entity": entity_key},
+            field_errors=[{"field": field, "message": detail, "code": code}],
+            code=code,
+            params={"entity": entity_key, **params},
         )
-        self.reason = reason
+
+
+class TreeRuleError(DocumentRuleError):
+    """A record cannot have the parent that was chosen. The person can choose another."""
+
+    def __init__(
+        self,
+        spec: DocumentTable,
+        rule: TreeRule,
+        reason: str,
+        detail: str,
+        *,
+        code: str,
+        **params: Any,
+    ) -> None:
+        self._say(spec.entity, rule.parent, detail, code=code, **params)
+        self.reason = f"Cannot set {spec.table} parent{reason}"
+        logger.warning("Data violation on %s (document rule): %s", spec.entity, self.reason)
 
 
 def _refuse(spec: DocumentTable, reason: str) -> DocumentRuleError:
@@ -1226,7 +1246,7 @@ def _tree_moves(
         ):
             continue
         if parent == row_id:
-            raise _refuse(spec, f"Cannot set {spec.table} parent to itself")
+            raise _loop(spec, rule, " to itself")
         moved.append(row_id)
     return parents, moved
 
@@ -1271,13 +1291,22 @@ async def _check_tree(event: WriteEvent, spec: DocumentTable, rule: TreeRule) ->
     )
     for shape in shapes:
         if shape["cycle"]:
-            raise _refuse(spec, f"Cannot set {spec.table} parent: it would create a cycle")
+            raise _loop(spec, rule, ": it would create a cycle")
         depth = int(shape["ancestors"] or 0) + 1
         if depth + int(shape["height"] or 1) - 1 > rule.max_depth:
-            raise _refuse(
+            raise TreeRuleError(
                 spec,
-                f"Cannot set {spec.table} parent: the tree is at most {rule.max_depth} levels deep",
+                rule,
+                f": the tree is at most {rule.max_depth} levels deep",
+                f"the tree is at most {rule.max_depth} levels deep",
+                code="tree_too_deep",
+                levels=rule.max_depth,
             )
+
+
+def _loop(spec: DocumentTable, rule: TreeRule, reason: str) -> TreeRuleError:
+    detail = "a record cannot be below itself"
+    return TreeRuleError(spec, rule, reason, detail, code="tree_loop")
 
 
 def _tree_walk(table: str, parent: str) -> str:

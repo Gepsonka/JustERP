@@ -563,6 +563,7 @@ async def preview_anonymization(
         **stored,
         "record": await describe_record(engine, scope),
         "files_left": await files_left(engine),
+        "entities_left_out": await common.entities_left_out(engine),
     }
 
 
