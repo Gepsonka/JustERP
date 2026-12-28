@@ -93,6 +93,7 @@ async def test_invoicing_install_and_resync_are_idempotent() -> None:
             "0003_applied_tax_rate.sql",
             "0004_line_reverse_charge.sql",
             "0005_document_details.sql",
+            "0006_retention_years.sql",
         ]
     finally:
         await admin.close()

@@ -6,7 +6,7 @@
 -- packages/erp-core/tests/test_index_management.py. This file keeps the
 -- default access-path indexes and asserts no index helper is left in SQL.
 begin;
-select plan(11);
+select plan(13);
 
 -- Default access paths, which every generated entity table has ------------------
 select has_index('crm', 'customer', 'ix_customer_tenant_id', 'a document has the tenant index');
@@ -18,6 +18,10 @@ select has_index('sales', 'sales_order_line', 'ix_sales_order_line_parent', 'a c
 -- The metadata sync adds the indexes of list and filter fields
 select has_index('core', 'company', 'ix_company_tenant_id_company_name', 'core.company list-view index from the metadata sync');
 select has_index('crm', 'customer', 'ix_customer_tenant_id_customer_name', 'crm.customer list-view index from the metadata sync');
+
+-- ... and those of the lists of one status and of a person's own documents (issue #499)
+select has_index('crm', 'customer', 'ix_customer_status_list', array['tenant_id', 'status', 'modified_at', 'id'], 'crm.customer has the index of its status lists');
+select has_index('crm', 'customer', 'ix_customer_owner_id_list', array['tenant_id', 'owner_id', 'modified_at', 'id'], 'crm.customer has the index of own documents');
 
 -- Registry, quota and proposal tables ------------------------------------------
 select has_table('core', 'managed_index', 'the managed-index registry exists');

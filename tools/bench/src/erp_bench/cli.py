@@ -62,7 +62,21 @@ def _cmd_bench(args: argparse.Namespace) -> int:
     for name, stats in report["scenarios"].items():
         print(f"  {name}: p50={stats['p50_ms']:.1f} p95={stats['p95_ms']:.1f} ms")
     print(f"  slowest list scenario: {report['explains'].get('slowest_scenario')}")
-    return 0
+    return _check_pages(report["pages_read"])
+
+
+def _check_pages(pages: dict[str, int]) -> int:
+    """Print what the lists read; 1 if one of them reads too much."""
+    for name, count in pages.items():
+        print(f"  {name}: {count} pages")
+    over = bench_mod.over_the_limit(pages)
+    if over:
+        print(
+            f"erp-bench: more than {bench_mod.PAGE_LIMIT} pages for {', '.join(over)}:"
+            " the list walks through the tenant's rows instead of reading an index",
+            file=sys.stderr,
+        )
+    return 1 if over else 0
 
 
 def _cmd_index(args: argparse.Namespace) -> int:

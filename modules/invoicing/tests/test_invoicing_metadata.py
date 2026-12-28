@@ -90,6 +90,7 @@ def test_invoicing_entity_shapes() -> None:
         "payable_account",
         "expense_account",
         "tax_receivable_account",
+        "retention_years",
     }
 
 

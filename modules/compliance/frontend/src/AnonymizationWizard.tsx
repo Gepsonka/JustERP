@@ -1,4 +1,4 @@
-import { ApiError, useI18n, useSessionStore } from "@justerp/engine";
+import { ApiError, formatDate, useI18n, useSessionStore } from "@justerp/engine";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -32,6 +32,7 @@ import {
   type AnonymizationPreview,
   type AnonymizationRun,
   type AnonymizationScope,
+  type KeptRecords,
 } from "./complianceApi.js";
 import { EntitiesLeftOut } from "./EntitiesLeftOut.js";
 import { TenantAdminOnly } from "./TenantAdminOnly.js";
@@ -54,6 +55,55 @@ function FilesLeft({ modules }: { modules: string[] | undefined }): JSX.Element 
   );
 }
 
+/** Modules that are switched off, whose records the run does not reach. */
+function ModulesOff({ modules }: { modules: string[] | undefined }): JSX.Element {
+  const { t } = useI18n();
+  return (
+    <>
+      {(modules ?? []).map((module) => (
+        <p key={module} className="mt-2 text-sm">
+          {t("compliance.anonymization.module_off", {
+            module: t(
+              `compliance.anonymization.module.${module}` as "compliance.anonymization.module.invoicing",
+            ),
+          })}
+        </p>
+      ))}
+    </>
+  );
+}
+
+function keptCount(entities: Record<string, KeptRecords>): number {
+  return Object.values(entities).reduce((total, counts) => total + (counts.kept_rows ?? 0), 0);
+}
+
+/** The records that stay as they were issued: which, until when and why. */
+function Kept({ entities }: { entities: Record<string, KeptRecords> }): JSX.Element | null {
+  const { t, language } = useI18n();
+  const count = keptCount(entities);
+  if (count === 0) return null;
+  const named = Object.values(entities).flatMap((counts) => counts.kept ?? []);
+  return (
+    <div className="mt-2 text-sm">
+      <p>{t("compliance.anonymization.kept", { count })}</p>
+      <ul className="mt-1 list-disc ps-5">
+        {named.map((record) => (
+          <li key={record.id}>
+            {t("compliance.anonymization.kept_row", {
+              name: record.name,
+              until: formatDate(record.until, language),
+              reason: t(record.reason as "compliance.anonymization.kept"),
+            })}
+          </li>
+        ))}
+        {count > named.length ? (
+          <li>{t("compliance.anonymization.kept_more", { count: count - named.length })}</li>
+        ) : null}
+      </ul>
+    </div>
+  );
+}
+
 /** What the run removes of deleted custom fields, personal or not. */
 function DeletedValues({ preview }: { preview: AnonymizationPreview }): JSX.Element | null {
   const { t } = useI18n();
@@ -68,6 +118,12 @@ function DeletedValues({ preview }: { preview: AnonymizationPreview }): JSX.Elem
         fields: [...new Set(found.map(([name]) => name))].join(", "),
       })}
     </span>
+  );
+}
+
+function resultEntities(run: AnonymizationRun): Record<string, KeptRecords & { rows: number }> {
+  return (
+    (run.result as { entities?: Record<string, KeptRecords & { rows: number }> }).entities ?? {}
   );
 }
 
@@ -300,6 +356,8 @@ function TenantAnonymizationWizard(): JSX.Element {
                 </li>
               ))}
             </ul>
+            <Kept entities={run.preview.entities} />
+            <ModulesOff modules={run.modules_off} />
             <p className="mt-2 text-sm">
               {t("compliance.anonymization.files_deleted")}
               <FilesLeft modules={run.files_left} />
@@ -338,6 +396,13 @@ function TenantAnonymizationWizard(): JSX.Element {
                       </span>
                       <DeletedValues preview={run.preview} />
                       <EntitiesLeftOut entities={run.entities_left_out} />
+                      {keptCount(run.preview.entities) > 0 ? (
+                        <span className="mt-2 block">
+                          {t("compliance.anonymization.kept_count", {
+                            count: keptCount(run.preview.entities),
+                          })}
+                        </span>
+                      ) : null}
                       {run.record ? (
                         <span className="mt-2 block font-medium text-foreground">
                           {t("compliance.anonymization.record", {
@@ -375,14 +440,14 @@ function TenantAnonymizationWizard(): JSX.Element {
               })}
             </p>
             <ul className="mt-1 list-disc ps-5">
-              {Object.entries(
-                (result.result as { entities?: Record<string, { rows: number }> }).entities ?? {},
-              ).map(([name, counts]) => (
+              {Object.entries(resultEntities(result)).map(([name, counts]) => (
                 <li key={name}>
                   {t("compliance.anonymization.result_row", { entity: name, rows: counts.rows })}
                 </li>
               ))}
             </ul>
+            <Kept entities={resultEntities(result)} />
+            <ModulesOff modules={(result.result as { modules_off?: string[] }).modules_off} />
             <p>
               <FilesLeft modules={(result.result as { files_left?: string[] }).files_left} />
               <EntitiesLeftOut entities={result.result.entities_left_out} />

@@ -41,6 +41,8 @@ users. Deliberately NOT exported (listed in the manifest under
   append-only `compliance.anonymization_log` audit.
 - `compliance.purge_expired` — daily schedule deleting export files
   past retention and cancelling stale previews.
+- `compliance.erase_kept_records` — daily schedule anonymizing the records
+  that a run had to keep, such as issued invoices, when their time is over.
 
 Tenant customizations join the full export in the config-as-code format
 through a graceful `config.export` use: enabled when config_as_code is
@@ -62,6 +64,26 @@ they are personal — never business keys, amounts, or ledger dimensions.
 - Exports read your tables through the tenant scope, so nothing special
   is needed — but keep tenant data in entity tables (never side tables
   outside the metadata) or the export cannot see it.
+- If your records copy a person's details without a link field, or the law makes
+  the company keep them, provide `personal_copies.<your module>`. Compliance uses
+  it while your module is enabled:
+
+  ```python
+  class InvoiceCopies:
+      #: Record type of the person: your record types, and the field with the person's id.
+      links = {"crm.Customer": (("invoicing.SalesInvoice", "customer_id"),)}
+      #: Message key in your catalog that says why records are kept.
+      reason = "invoicing.retention.reason"
+
+      async def issued(self, connection, *, tenant_id, entity, ids):
+          """`{id: (number, last day to keep)}` of the issued records among `ids`; no drafts."""
+
+
+  ctx.services.provide("personal_copies.invoicing", InvoiceCopies())
+  ```
+
+  Mark the copied fields `personal_data: true` as well.
+
 - Anonymization only rewrites `personal_data` fields and removes the values of
   deleted custom fields, through the
   single exception in the kernel's lifecycle write hooks; ledger

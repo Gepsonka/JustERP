@@ -142,6 +142,12 @@ the statement of the application: with 28,571 records in the large entity a page
 text, number or date takes under 1 ms and reads 54 to 57 pages, against 11 for the newest
 records. The table above is measured again with the final columns. A test holds the plan of a sorted page to the rows it shows.
 
+The indexes of the shared tables come with the kernel's migration. The metadata sync, the
+worker's nightly builds and its proposals ([ADR 0006](0006-index-management.md)) go by the
+shipped entities and by `core.managed_index`, and neither has these tables. That matters:
+`CREATE INDEX CONCURRENTLY` does not work on a partitioned table. A later index on them
+is made on each partition first and attached then.
+
 ## Alternatives considered
 
 - **A table per entity and company:** the fastest for one entity, by little.

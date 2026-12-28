@@ -19,6 +19,7 @@ from erp_core.metadata.sync import (
     sync_module_metadata,
 )
 from erp_core.testing import record_published
+from erp_core.testing.schema import create_entity_table
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
@@ -635,6 +636,58 @@ async def test_sync_persists_singleton_flag(tmp_path: Path) -> None:
     finally:
         await conn.execute("delete from meta.field where module = $1", module)
         await conn.execute("delete from meta.entity where module = $1", module)
+        await conn.execute("delete from meta.installed_module where name = $1", module)
+        await conn.close()
+
+
+@pytest.mark.db
+async def test_sync_gives_the_lists_of_a_status_and_an_owner_an_index(tmp_path: Path) -> None:
+    """They come with the filter and with the "only own" grant, and go with them (issue #499)."""
+    module = "sync499mod"
+    module_dir = _make_module(tmp_path, module)
+    entity_yaml = module_dir / "metadata" / "entities" / "ticket.yaml"
+    perms_yaml = module_dir / "metadata" / "permissions.yaml"
+
+    def declare(*, in_filter: bool, if_owner: bool) -> None:
+        entity_yaml.write_text(
+            f"entity: Ticket\nmodule: {module}\ntable: {module}.ticket\nlabel: Ticket\n"
+            "fields:\n  - name: status\n    type: select\n    options: {choices: [Open, Closed]}\n"
+            f"    in_filter: {str(in_filter).lower()}\n"
+            # A choice that is not the status has no list index of its own.
+            "  - name: colour\n    type: select\n    options: {choices: [Red, Blue]}\n"
+            "    in_filter: true\n"
+        )
+        perms_yaml.write_text(
+            f"permissions:\n  - entity: {module}.Ticket\n    role: Helper\n    read: true\n"
+            f"    if_owner: {str(if_owner).lower()}\n"
+        )
+
+    async def list_indexes() -> set[str]:
+        rows = await conn.fetch(
+            "select indexname from pg_indexes where schemaname = $1 and indexname like '%\\_list'",
+            module,
+        )
+        return {row["indexname"] for row in rows}
+
+    conn = await _connect()
+    try:
+        await conn.execute(f"create schema {module}")
+        await create_entity_table(conn, module, "ticket")
+        await conn.execute(f"alter table {module}.ticket add status text, add colour text")
+        declare(in_filter=True, if_owner=True)
+        await sync_module_metadata(module, conn=conn, repo_root=tmp_path)
+        assert await list_indexes() == {"ix_ticket_status_list", "ix_ticket_owner_id_list"}
+        declare(in_filter=True, if_owner=False)
+        await sync_module_metadata(module, conn=conn, repo_root=tmp_path)
+        assert await list_indexes() == {"ix_ticket_status_list"}
+        declare(in_filter=False, if_owner=True)
+        await sync_module_metadata(module, conn=conn, repo_root=tmp_path)
+        assert await list_indexes() == {"ix_ticket_owner_id_list"}
+    finally:
+        await conn.execute(f"drop schema if exists {module} cascade")
+        await conn.execute("delete from core.managed_index where schema_name = $1", module)
+        for table in ("permission", "field", "entity"):
+            await conn.execute(f"delete from meta.{table} where module = $1", module)  # noqa: S608
         await conn.execute("delete from meta.installed_module where name = $1", module)
         await conn.close()
 

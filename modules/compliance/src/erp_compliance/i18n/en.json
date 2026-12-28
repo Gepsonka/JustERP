@@ -75,5 +75,11 @@
   "compliance.anonymization.files_left": "The files of {module} stay for now, because the module is switched off. They can still show old values, and are deleted when the module is switched on again.",
   "compliance.entities_left_out": "Not included: {entities}. Records of entities made in the app are not reached yet and can still hold personal data. Check and change them by hand.",
   "compliance.anonymization.module.import_export": "Import and export",
-  "compliance.anonymization.module.reporting": "Reporting"
+  "compliance.anonymization.module.reporting": "Reporting",
+  "compliance.anonymization.kept": "{count, plural, one {# record stays as it was issued, with its files} other {# records stay as they were issued, with their files}}. The personal data goes automatically after the day shown:",
+  "compliance.anonymization.kept_row": "{name}: until {until} ({reason})",
+  "compliance.anonymization.kept_more": "and {count, plural, one {# more} other {# more}}",
+  "compliance.anonymization.kept_count": "{count, plural, one {# issued record stays} other {# issued records stay}} for as long as the law requires.",
+  "compliance.anonymization.module_off": "The records of {module} are not reached, because the module is switched off. They can still hold the person's data. Switch the module on and preview again.",
+  "compliance.anonymization.module.invoicing": "Invoicing"
 }

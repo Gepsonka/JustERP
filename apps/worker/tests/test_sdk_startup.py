@@ -24,6 +24,8 @@ from erp_core.modules.registration import Module, RegistrationContext
 from erp_core.services import get_service_registry, set_service_registry
 from erp_worker import main, shutdown
 
+OTHER_LOOPS = ("run_forever_scheduler", "run_forever_index_builder", "run_forever_cleanup")
+
 
 @pytest.fixture(autouse=True)
 def _registries_of_other_tests(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
@@ -97,12 +99,7 @@ async def test_the_worker_starts_modules_like_the_api_does(
 
     async def idle(*_: object, **__: object) -> None: ...
 
-    for name in (
-        "_run_meta_listener",
-        "run_forever",
-        "run_forever_scheduler",
-        "run_forever_cleanup",
-    ):
+    for name in ("_run_meta_listener", "run_forever", *OTHER_LOOPS):
         monkeypatch.setattr(main, name, idle)
     monkeypatch.setattr(main, "run_forever_runner", job)
     await main.run()
@@ -126,15 +123,14 @@ async def test_the_sidecar_client_is_closed_when_the_loops_end(
         "_run_meta_listener",
         "run_forever",
         "run_forever_runner",
-        "run_forever_scheduler",
-        "run_forever_cleanup",
+        *OTHER_LOOPS,
     ):
         monkeypatch.setattr(main, name, loop)
     monkeypatch.setattr(main, "close_sidecar_client", close)
 
     await main.run()
 
-    assert events == ["loop"] * 5 + ["closed"]
+    assert events == ["loop"] * 6 + ["closed"]
 
 
 async def test_run_never_arms_a_forced_exit_of_its_callers_process(
@@ -164,12 +160,7 @@ async def test_run_never_arms_a_forced_exit_of_its_callers_process(
     monkeypatch.setattr(shutdown, "threading", SimpleNamespace(Timer=Timer))
     monkeypatch.setattr(main, "discover_modules", dict)
     monkeypatch.setattr(main, "run_forever", crash)
-    for name in (
-        "_run_meta_listener",
-        "run_forever_runner",
-        "run_forever_scheduler",
-        "run_forever_cleanup",
-    ):
+    for name in ("_run_meta_listener", "run_forever_runner", *OTHER_LOOPS):
         monkeypatch.setattr(main, name, idle)
 
     with pytest.raises(ExceptionGroup, match="unhandled errors"):

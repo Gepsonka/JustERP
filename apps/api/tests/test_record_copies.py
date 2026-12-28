@@ -26,6 +26,13 @@ from erp_core.data.writes import Table
 from erp_core.db import close_pool, engine_transaction_for_job
 from erp_core.kernel.schema.records import COPY_COLUMNS
 from erp_core.metadata.compiler import get_compiled_entity
+from erp_core.metadata.index_builds import build_waiting_indexes
+from erp_core.metadata.indexes import (
+    IndexManagementError,
+    drop_orphan_custom_field_indexes,
+    ensure_custom_field_index,
+    propose_custom_field_indexes,
+)
 from erp_core.store import entity_write_table
 from erp_worker import custom_entities as jobs
 from erp_worker.runner import DetachedContext, HandlerContext
@@ -67,6 +74,14 @@ async def pool() -> AsyncIterator[asyncpg.Pool]:
         yield made
     finally:
         await made.close()
+
+
+_RECORD_INDEXES = (
+    "SELECT i.indexrelid, i.indisvalid FROM pg_index i"
+    " JOIN pg_class t ON t.oid = i.indrelid"
+    " WHERE t.relnamespace = 'core'::regnamespace AND t.relname LIKE 'record%'"
+    " ORDER BY i.indexrelid"
+)
 
 
 async def _entity(pool: asyncpg.Pool, company: Company) -> CustomEntity:
@@ -409,3 +424,35 @@ def test_there_are_copies_for_every_kind() -> None:
         "link": 8,
         "unique": 3,
     }
+
+
+async def test_index_upkeep_leaves_the_shared_tables_alone(
+    company: Company, admin: asyncpg.Connection
+) -> None:
+    """Their indexes come with the kernel's migration, for every company at once (ADR 0006)."""
+    ours = (
+        "SELECT count(*) FROM {} WHERE schema_name = 'core'"
+        " AND (table_name LIKE 'record%' OR field_name = 'kind' AND tenant_id = $1)"
+    )
+    before = await admin.fetch(_RECORD_INDEXES)
+    assert len(before) > 32
+    assert all(row["indisvalid"] for row in before)
+
+    proposing = admin.transaction()
+    await proposing.start()
+    try:
+        await propose_custom_field_indexes(admin, 0)
+        proposed = ours.format("core.custom_field_index_proposal")
+        assert await admin.fetchval(proposed, company.tenant_id) == 0
+    finally:
+        await proposing.rollback()
+    for table in ("record", "record_p00"):
+        with pytest.raises(IndexManagementError, match="not an active entity table"):
+            await ensure_custom_field_index(
+                admin, "core", table, "kind", "select", company.tenant_id
+            )
+    await drop_orphan_custom_field_indexes(admin)
+    await build_waiting_indexes(admin)
+
+    assert await admin.fetchval(ours.format("core.managed_index"), company.tenant_id) == 0
+    assert await admin.fetch(_RECORD_INDEXES) == before
