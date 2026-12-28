@@ -69,7 +69,7 @@ from erp_core.metadata.compiler import (
     enabled_patch_modules,
     get_compiled_entity,
 )
-from erp_core.metadata.patches import FILE_FIELD_TYPES
+from erp_core.metadata.patches import FIELD_TYPES, FILE_FIELD_TYPES
 from erp_core.tables import CUSTOMIZATION, MODULE_PROFILE, ROLE, ROLE_PROFILE
 
 __all__ = [
@@ -321,13 +321,23 @@ async def _check_default(
 ) -> None:
     """Hold a default that the item sets to its field's type, and on a link to a link's rule.
 
-    That is a ``default`` override of a module's field, and the ``default`` of a
-    custom link field (the type of a custom field's default is part of its
-    payload). A link that is stored already is not looked at again.
+    That is the ``default`` of a custom field and a ``default`` override of a
+    module's field. A link that is stored already is not looked at again.
     """
     name = str(payload.get("name" if kind == "custom_field" else "field"))
     if kind == "custom_field":
-        if payload.get("type") != "link":
+        fieldtype = payload.get("type")
+        # An unknown type is for the validation of the whole payload to refuse.
+        if isinstance(fieldtype, str) and fieldtype in FIELD_TYPES:
+            choices = select_choices(payload.get("options"))
+            problem = default_problem(fieldtype, payload.get("default"), choices)
+            if problem is not None:
+                message = f"custom_field {name!r} default: {problem}"
+                raise errors.ValidationError(
+                    f"config apply ({kind} on {target!r}): {message}",
+                    field_errors=[{"field": "default", "message": message}],
+                )
+        if fieldtype != "link":
             return
         link, value = new_link_field(payload), payload.get("default")
     elif kind == "property_override" and payload.get("property") == "default":
@@ -384,12 +394,6 @@ async def _check_customization(ctx: ApplyContext, data: Mapping[str, Any]) -> No
     entity_key = _resolve_entity(target, catalog.entities)
     if entity_key is None:
         return  # apply skips an item whose entity is gone
-    if kind == "custom_field":
-        from erp_core.metadata.customizations import validate_customization_payload
-
-        validate_customization_payload(
-            kind, payload, source=f"config apply (custom_field on {target!r})"
-        )
     if kind == "custom_field" and payload.get("type") in FILE_FIELD_TYPES:
         document = await _base_document(ctx, catalog, entity_key)
         _refuse_file_on_row(document, payload, source=f"config apply (custom_field on {target!r})")
