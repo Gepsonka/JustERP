@@ -81,6 +81,21 @@ import { Tractor } from "lucide-react";
 registerIcons({ Tractor });
 ```
 
+A module in this repository adds its icons to the registry itself
+(`packages/ui/src/components/icon.tsx`): `tools/ci/check_navigation_icons.py`
+refuses a name that the kernel, a `module.yaml` or a frontend names and the
+registry lacks. After changing a module's menu run it with `--write`; it
+rewrites `apps/web/e2e-built/navigation.json`, the menu that the browser test
+of the built app opens.
+
+## Development builds
+
+Code in `packages/*` and `modules/*/frontend` asks `isDevBuild()` from
+`@justerp/engine`, never `import.meta.env`, which ESLint refuses there. A
+production app loads those packages as shared modules built by esbuild, where
+`import.meta.env` is undefined and reading `.DEV` throws. The dev server and
+Vitest define it, so only a built app shows the difference.
+
 ## Adding a module
 
 A module is a folder in `modules/` with a `module.yaml` manifest, its entities and

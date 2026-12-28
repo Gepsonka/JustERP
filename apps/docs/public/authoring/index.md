@@ -112,7 +112,9 @@ Rules that matter:
   backend / frontend package; `erp build` and the web discovery use them to
   find your code.
 - `navigation` entries use Lucide icon names (`icon: ClipboardCheck`);
-  the icon must exist in `lucide-react`. An entry opens the list of an
+  the icon must exist in `lucide-react`. The web app draws the icons in its
+  registry and a question mark for any other name; a module frontend adds
+  more with `registerIcons`. An entry opens the list of an
   `entity` or a `path` of your own. Every entity without an entry gets an
   automatic one. If your page replaces the list of an entity, name both: the
   entry then opens the page, only people who may read the entity see it, and
