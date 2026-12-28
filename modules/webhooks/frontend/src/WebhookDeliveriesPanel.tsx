@@ -87,6 +87,7 @@ function SubscriptionDeliveries({ subscriptionId }: { subscriptionId: string }):
       await action();
       await reload();
     } catch (caught) {
+      await reload(); // what was refused may have changed; the reason below stays
       setError(caught instanceof Error ? caught.message : "Action failed.");
     } finally {
       setBusy(false);

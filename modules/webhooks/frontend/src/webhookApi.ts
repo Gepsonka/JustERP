@@ -1,4 +1,4 @@
-import { sendModuleRequest } from "@justerp/engine";
+import { fetchModuleRoute, sendModuleRequest } from "@justerp/engine";
 
 export interface DeliveryEntry {
   delivery_id: string;
@@ -43,19 +43,17 @@ export async function fetchDeliveries(subscriptionId: string): Promise<{
 }
 
 export async function sendTestEvent(subscriptionId: string): Promise<void> {
-  const response = await sendModuleRequest(
+  await fetchModuleRoute(
     `/api/v1/webhooks/subscriptions/${encodeURIComponent(subscriptionId)}/test`,
     { method: "POST" },
   );
-  if (!response.ok) throw new Error(`test event: HTTP ${response.status}`);
 }
 
 export async function redeliver(deliveryId: string): Promise<void> {
-  const response = await sendModuleRequest(
+  await fetchModuleRoute(
     `/api/v1/webhooks/deliveries/${encodeURIComponent(deliveryId)}/redeliver`,
     { method: "POST" },
   );
-  if (!response.ok) throw new Error(`redeliver: HTTP ${response.status}`);
 }
 
 export async function rotateSecret(subscriptionId: string): Promise<string> {

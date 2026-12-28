@@ -190,7 +190,7 @@ async def send_test_event(
         subscription_id=subscription_id,
         event_id=event_id,
         event_type=TEST_EVENT_TYPE,
-        payload={"message": "test delivery from the subscription form"},
+        payload={"payload": {"message": "test delivery from the subscription form"}},
     )
     await send_job(
         tx.connection,

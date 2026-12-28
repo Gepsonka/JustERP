@@ -51,6 +51,7 @@ from erp_webhooks.service import (
     lock_delivery,
     mark_attempt,
     mark_terminal,
+    mark_unsent,
     matching_subscriptions,
     prune_deliveries,
 )
@@ -279,20 +280,18 @@ async def deliver(ctx: Any, delivery_id: str) -> None:
     if row["status"] in ("succeeded", "dead"):
         return
     if row["emptied_at"] is not None:
-        await mark_terminal(
+        await mark_unsent(
             connection,
             tenant_id=ctx.tenant_id,
             delivery_row_id=UUID(str(row["id"])),
-            status=STATUS_DEAD,
             error=CONTENT_GONE,
         )
         return
     if not row["subscription_active"]:
-        await mark_terminal(
+        await mark_unsent(
             connection,
             tenant_id=ctx.tenant_id,
             delivery_row_id=UUID(str(row["id"])),
-            status=STATUS_DEAD,
             error="subscription is disabled or deleted",
         )
         return
@@ -304,11 +303,10 @@ async def deliver(ctx: Any, delivery_id: str) -> None:
             allowed_hosts=allowed,
         )
     except ValueError as exc:
-        await mark_terminal(
+        await mark_unsent(
             connection,
             tenant_id=ctx.tenant_id,
             delivery_row_id=UUID(str(row["id"])),
-            status=STATUS_DEAD,
             error=f"target_url refused at delivery: {exc}",
         )
         return
@@ -320,11 +318,10 @@ async def deliver(ctx: Any, delivery_id: str) -> None:
         settings=settings,
     )
     if secret is None:
-        await mark_terminal(
+        await mark_unsent(
             connection,
             tenant_id=ctx.tenant_id,
             delivery_row_id=UUID(str(row["id"])),
-            status=STATUS_DEAD,
             error="no secret provisioned for this subscription",
         )
         return

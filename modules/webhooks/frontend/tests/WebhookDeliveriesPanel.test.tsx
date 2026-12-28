@@ -94,6 +94,31 @@ describe("WebhookDeliveriesPanel", () => {
     expect(screen.queryByText("Redeliver")).not.toBeInTheDocument();
   });
 
+  it("shows why the server refused and what the delivery is like now", async () => {
+    const detail = "The content of this delivery was removed, so it cannot be sent again";
+    const [failed] = DELIVERIES.deliveries;
+    let gone = false;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((_url: string, init?: RequestInit) => {
+        if (init?.method === "POST") {
+          gone = true;
+          return Promise.resolve(Response.json({ detail }, { status: 409 }));
+        }
+        const delivery = { ...failed, emptied_at: gone ? "2026-12-27" : null };
+        return Promise.resolve(Response.json({ ...DELIVERIES, deliveries: [delivery] }));
+      }),
+    );
+    render(
+      <I18nProvider>
+        <WebhookDeliveriesPanel entity="webhooks.WebhookSubscription" documentId="s1" />
+      </I18nProvider>,
+    );
+    fireEvent.click(await screen.findByText("Redeliver"));
+    expect(await screen.findByRole("alert")).toHaveTextContent(detail);
+    expect(screen.queryByText("Redeliver")).not.toBeInTheDocument();
+  });
+
   it("sends a test event from the panel", async () => {
     mockFetch((url) =>
       url.endsWith("/secret/rotate") ? { secret: "x" } : { ...DELIVERIES, deliveries: [] },

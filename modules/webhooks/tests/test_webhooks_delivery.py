@@ -540,8 +540,42 @@ async def test_a_delivery_that_waits_is_not_sent_without_its_content(
     await _anonymize(admin, event)
     [(msg_id, body)] = await _queue_messages(admin, tenant_id)
     await _process(worker, engine_pool, "webhooks", msg_id, body)
-    assert await _content(admin, tenant_id) == ("dead", "{}", "", service.CONTENT_GONE, True)
+    assert await _content(admin, tenant_id) == ("dead", "{}", None, service.CONTENT_GONE, True)
     assert RECEIVED == []
+    assert (await _delivery(admin, tenant_id))["attempts"] == 0
+
+
+@pytest.mark.parametrize("reason", ["disabled", "refused", "no secret", "content"])
+async def test_what_is_not_sent_is_no_attempt_and_keeps_the_last_answer(
+    admin: asyncpg.Connection,
+    worker: asyncpg.Connection,
+    engine_pool: asyncpg.Pool,
+    seed: dict[str, Any],
+    receiver: str,
+    *,
+    reason: str,
+) -> None:
+    RESPOND.append(500)
+    tenant_id, _ = await _make_subscription(admin, seed, receiver)
+    event = await _customer_event(admin, tenant_id, {"title": "Acme"})
+    await _fan_out(worker, engine_pool, event)
+    for turn in ("sent", "not sent"):
+        [(msg_id, body)] = await _queue_messages(admin, tenant_id)
+        await _process(worker, engine_pool, "webhooks", msg_id, body)
+        if turn == "sent" and reason == "content":
+            await _anonymize(admin, event)
+        elif turn == "sent":
+            change = {
+                "disabled": "UPDATE webhooks.webhook_subscription SET active = false",
+                "refused": "UPDATE webhooks.webhook_subscription SET target_url = 'ftp://x.test'",
+                "no secret": "DELETE FROM webhooks.webhook_secret",
+            }[reason]
+            await admin.execute(f"{change} WHERE tenant_id = $1", tenant_id)
+    row = await _delivery(admin, tenant_id)
+    assert (row["status"], row["attempts"], row["last_status_code"]) == ("dead", 1, 500)
+    assert row["last_response"] == (None if reason == "content" else '{"ok":false}')
+    assert row["last_error"] != "unexpected HTTP 500"
+    assert len(RECEIVED) == 1
 
 
 async def test_an_event_without_its_content_is_logged_and_not_sent(

@@ -297,6 +297,24 @@ async def mark_terminal(
     )
 
 
+async def mark_unsent(
+    connection: EngineConnection, *, tenant_id: UUID, delivery_row_id: UUID, error: str
+) -> None:
+    """Move a delivery to ``dead`` without sending it: no attempt, and the last answer stays."""
+    await update(
+        connection,
+        DELIVERY_LOG,
+        delivery_row_id,
+        {
+            "status": STATUS_DEAD,
+            "last_error": error[:1000],
+            "next_attempt_at": None,
+            "updated_at": NOW,
+        },
+        tenant_id=tenant_id,
+    )
+
+
 async def get_delivery(
     connection: EngineConnection, *, tenant_id: UUID, delivery_id: UUID
 ) -> dict[str, Any] | None:
@@ -355,10 +373,12 @@ async def redeliver(
     if not rows:
         if await get_delivery(connection, tenant_id=tenant_id, delivery_id=delivery_id) is None:
             raise LookupError(f"unknown delivery {delivery_id}")
-        raise errors.ConflictError(
+        refused = errors.ConflictError(
             "The content of this delivery was removed, so it cannot be sent again",
             code="content_gone",
         )
+        refused.details["reason"] = "content_gone"
+        raise refused
     row = rows[0]
     return {
         key: row[key] for key in ("id", "subscription_id", "event_id", "event_type", "status")
