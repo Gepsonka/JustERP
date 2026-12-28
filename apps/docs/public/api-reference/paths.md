@@ -1200,6 +1200,29 @@ Tags: `import_export`
 | `404` | Unknown import, no error report, or rights lost since |
 | `422` | Validation Error |
 
+## `/api/v1/import_export/import/{entity}/{job_id}/preview`
+
+### `POST /api/v1/import_export/import/{entity}/{job_id}/preview`
+
+Preview Import Again
+
+Operation ID: `preview_import_again_api_v1_import_export_import__entity___job_id__preview_post`
+
+Tags: `import_export`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `entity` | path | yes | `string` |
+| `job_id` | path | yes | `string (uuid)` |
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `400` | Bad mapping or way of writing, or the import already ran |
+| `403` | The caller may not create these records |
+| `404` | Unknown import |
+| `422` | Validation Error |
+
 ## `/api/v1/import_export/import/{entity}/{job_id}/run`
 
 ### `POST /api/v1/import_export/import/{entity}/{job_id}/run`
@@ -1218,7 +1241,7 @@ Tags: `import_export`
 | Status | Description |
 | --- | --- |
 | `200` | Successful Response |
-| `400` | Bad mapping, options, or the import already ran |
+| `400` | Bad mapping or options, the file contradicts itself, or the import already ran |
 | `403` | The caller may no longer create or change these records |
 | `404` | Unknown import |
 | `409` | A row conflicts (atomic import), the import is running already, or data is being anonymized |

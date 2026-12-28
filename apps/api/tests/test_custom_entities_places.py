@@ -372,3 +372,39 @@ async def test_rows_of_a_file_become_records(company: Company) -> None:
     done = await company.ok("POST", f"{api}/{job['id']}/run", json={"column_mapping": mapping})
     listed = await company.ok("GET", VEHICLES)
     assert [item["title"] for item in listed["items"]] == ["Van"], done
+
+
+async def test_a_file_keeps_its_amounts_and_dates(company: Company) -> None:
+    """They are read as for a shipped entity (#546), and stored so that filters find them."""
+    api, person = f"{_M}/import_export/import/{KEY}", {"accept-language": "hu"}
+    text = (
+        "Title;Price;Seats;Bought;Seen\n"
+        "Van;1234,56;1.000;2026. 04. 03.;2026. 04. 03. 14:30\n"
+        "Car;0,5;4;2026. 12. 31.;2026. 12. 31. 8:05\n"
+    )
+    file = {"file": ("a.csv", text.encode(), "text/csv")}
+    preview = await company.ok("POST", api, files=file, headers=person)
+    reading = preview["reading"]
+    assert preview["validation"]["invalid"] == 0
+    done = await company.ok(
+        "POST",
+        f"{api}/{preview['job']['id']}/run",
+        json={
+            "column_mapping": preview["suggested_mapping"],
+            "decimal_sign": reading["decimal_sign"]["value"],
+            "date_order": reading["date_order"]["value"],
+        },
+        headers=person,
+    )
+    assert done["summary"]["created"] == 2
+    van = {
+        "title": "Van",
+        "price": "1234.56",
+        "seats": 1000,
+        "bought": "2026-04-03",
+        "seen": "2026-04-03T14:30:00+00:00",
+    }
+    for field, op, value in (("price", "=", "1234.56"), ("bought", "<", "2026-05-01")):
+        params = {"filters": json.dumps({"field": field, "op": op, "value": value})}
+        [found] = (await company.ok("GET", VEHICLES, params=params))["items"]
+        assert {name: found[name] for name in van} == van

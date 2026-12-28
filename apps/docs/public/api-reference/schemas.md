@@ -1797,6 +1797,7 @@ Required: `count`
 | Property | Type |
 | --- | --- |
 | `count` | `integer` |
+| `newest_id` | `string \| null` |
 
 ## `UpdateProfileIn`
 

@@ -645,7 +645,7 @@
   "catalog.detail.website": "Website",
   "catalog.detail.works_without": "Works without",
   "files.title": "My files",
-  "files.description": "Your finished exports, reports and prints. Download them here until they expire.",
+  "files.description": "Your finished exports, reports and prints. Download them here until they expire. A new file can take up to a minute to appear.",
   "files.loading": "Loading your files",
   "files.empty": "No files yet. Exports, reports and prints you make appear here.",
   "files.load_failed": "Your files could not be loaded.",

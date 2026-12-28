@@ -645,7 +645,7 @@
   "catalog.detail.website": "Weboldal",
   "catalog.detail.works_without": "Nélküle is működik",
   "files.title": "Saját fájlok",
-  "files.description": "Az Ön elkészült exportjai, jelentései és nyomtatásai. Itt tölthetők le, amíg le nem járnak.",
+  "files.description": "Az Ön elkészült exportjai, jelentései és nyomtatásai. Itt tölthetők le, amíg le nem járnak. Egy új fájl megjelenése akár egy percig is tarthat.",
   "files.loading": "Fájlok betöltése",
   "files.empty": "Még nincsenek fájlok. Az Ön által készített exportok, jelentések és nyomtatások itt jelennek meg.",
   "files.load_failed": "A fájlokat nem sikerült betölteni.",

@@ -443,9 +443,74 @@
         ]
       }
     },
+    "/api/v1/import_export/import/{entity}/{job_id}/preview": {
+      "post": {
+        "description": "Read the stored upload again, with another mapping or way of writing.\n\nTakes ``column_mapping``, ``decimal_sign`` and ``date_order`` as the run does.\nA way that is left out is suggested, from the file or from the caller's\nlanguage. Nothing is written.",
+        "operationId": "preview_import_again_api_v1_import_export_import__entity___job_id__preview_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "entity",
+            "required": true,
+            "schema": {
+              "title": "Entity",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Bad mapping or way of writing, or the import already ran"
+          },
+          "403": {
+            "description": "The caller may not create these records"
+          },
+          "404": {
+            "description": "Unknown import"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Preview Import Again",
+        "tags": [
+          "import_export"
+        ]
+      }
+    },
     "/api/v1/import_export/import/{entity}/{job_id}/run": {
       "post": {
-        "description": "Run the confirmed import through the single write path (§20).",
+        "description": "Run the confirmed import through the single write path (§20).\n\n``decimal_sign`` (``,`` or ``.``) and ``date_order`` (``ymd``, ``dmy`` or\n``mdy``) say how the file is written. Without them only ``1234.56`` and ISO\ndates are read, and any other number or date is an error of its row.",
         "operationId": "run_import_job_api_v1_import_export_import__entity___job_id__run_post",
         "parameters": [
           {
@@ -478,7 +543,7 @@
             "description": "Successful Response"
           },
           "400": {
-            "description": "Bad mapping, options, or the import already ran"
+            "description": "Bad mapping or options, the file contradicts itself, or the import already ran"
           },
           "403": {
             "description": "The caller may no longer create or change these records"

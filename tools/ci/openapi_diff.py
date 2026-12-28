@@ -32,12 +32,21 @@ Usage::
     python3 tools/ci/openapi_diff.py --base base.json --head head.json --format json
     python3 tools/ci/openapi_diff.py --base kernel-base.json --head kernel.json \
         --target kernel --require-version-bump-on-breaking
+    python3 tools/ci/openapi_diff.py --base base/openapi.v1.json --head openapi.v1.json \
+        --base-snapshots base --head-snapshots apps/api/openapi \
+        --require-version-bump-on-breaking
 
 ``--target`` (issue #221) labels which contract the gate compares
 (``kernel``, ``module:<name>`` or ``merged``); the classifier itself is
 target-agnostic. CI runs the gate once per target, so a breaking change
 in a module bumps that module's version (and changelog section), never
 the kernel's.
+
+The merged document holds the modules' paths and schemas too, under the
+kernel's version. With ``--base-snapshots`` and ``--head-snapshots`` (folders
+laid out like ``apps/api/openapi``) a break in it is accepted when the one
+module it belongs to raised its own version (issue #546). What the kernel or a
+second module has too belongs to nobody alone, and is not accepted.
 
 Exit codes: ``0`` when there is nothing breaking, or when breaking changes
 ride with a version increase under ``--require-version-bump-on-breaking``;
@@ -63,6 +72,10 @@ class Change:
     breaking: bool
     kind: str
     message: str
+    #: The path (``/api/...``) or the name of the schema it is in.
+    place: str = ""
+    #: The module whose raised version allows it, as ``name old -> new``.
+    accepted_by: str | None = None
 
 
 @dataclass
@@ -74,6 +87,13 @@ class DiffResult:
     base_version: str = ""
     head_version: str = ""
     version_increased: bool = False
+
+    @property
+    def unannounced(self) -> list[Change]:
+        """The breaking changes no raised version allows."""
+        if self.version_increased:
+            return []
+        return [change for change in self.breaking if change.accepted_by is None]
 
 
 _METHODS = ("get", "post", "put", "patch", "delete", "head", "options", "trace")
@@ -383,29 +403,66 @@ def diff_documents(base: dict[str, Any], head: dict[str, Any]) -> DiffResult:
     result.base_version = str(base_info.get("version", "")) if isinstance(base_info, dict) else ""
     result.head_version = str(head_info.get("version", "")) if isinstance(head_info, dict) else ""
     result.version_increased = _versions_increased(result.base_version, result.head_version)
-    base_paths = base.get("paths", {})
-    head_paths = head.get("paths", {})
-    _diff_paths(
-        base_paths if isinstance(base_paths, dict) else {},
-        head_paths if isinstance(head_paths, dict) else {},
-        result,
-    )
-    base_schemas = (
-        base.get("components", {}).get("schemas", {})
-        if isinstance(base.get("components", {}), dict)
-        else {}
-    )
-    head_schemas = (
-        head.get("components", {}).get("schemas", {})
-        if isinstance(head.get("components", {}), dict)
-        else {}
-    )
-    _diff_schemas(
-        base_schemas if isinstance(base_schemas, dict) else {},
-        head_schemas if isinstance(head_schemas, dict) else {},
-        result,
-    )
+    for differ, named in ((_diff_paths, _paths), (_diff_schemas, _schemas)):
+        old, new = named(base), named(head)
+        for name in sorted(set(old) | set(new)):
+            part = DiffResult()
+            differ(
+                {name: old[name]} if name in old else {},
+                {name: new[name]} if name in new else {},
+                part,
+            )
+            for change in part.breaking + part.non_breaking:
+                change.place = name
+            result.breaking += part.breaking
+            result.non_breaking += part.non_breaking
     return result
+
+
+def _paths(document: dict[str, Any]) -> dict[str, Any]:
+    paths = document.get("paths", {})
+    return paths if isinstance(paths, dict) else {}
+
+
+def _schemas(document: dict[str, Any]) -> dict[str, Any]:
+    components = document.get("components", {})
+    schemas = components.get("schemas", {}) if isinstance(components, dict) else {}
+    return schemas if isinstance(schemas, dict) else {}
+
+
+_KERNEL = "kernel"
+
+
+def read_snapshots(folder: Path) -> dict[str, dict[str, Any]]:
+    """The kernel's snapshot and each module's, by name."""
+    snapshots = {
+        path.stem: json.loads(path.read_text()) for path in sorted(folder.glob("modules/*.json"))
+    }
+    snapshots[_KERNEL] = json.loads((folder / "kernel.v1.json").read_text())
+    return snapshots
+
+
+def accept_module_breaks(
+    result: DiffResult, base: dict[str, dict[str, Any]], head: dict[str, dict[str, Any]]
+) -> None:
+    """Accept each break in what one owner alone has, if its version was raised.
+
+    The kernel's version is the merged document's, so raising it allows everything.
+    """
+    owners: dict[str, set[str]] = {}
+    for snapshots in (base, head):
+        for owner, document in snapshots.items():
+            for place in (*_paths(document), *_schemas(document)):
+                owners.setdefault(place, set()).add(owner)
+    raised: dict[str, str] = {}
+    for owner in set(base) & set(head):
+        old, new = (str(side[owner]["info"]["version"]) for side in (base, head))
+        if _versions_increased(old, new):
+            raised[owner] = f"{owner} {old} -> {new}"
+    for change in result.breaking:
+        of = owners.get(change.place, set())
+        if len(of) == 1:
+            change.accepted_by = raised.get(next(iter(of)))
 
 
 def format_text(result: DiffResult) -> str:
@@ -417,7 +474,8 @@ def format_text(result: DiffResult) -> str:
         f"breaking: {len(result.breaking)}",
     ]
     for change in result.breaking:
-        lines.append(f"  BREAKING [{change.kind}] {change.message}")
+        accepted = f" (accepted: {change.accepted_by})" if change.accepted_by else ""
+        lines.append(f"  BREAKING [{change.kind}] {change.message}{accepted}")
     lines.append(f"non-breaking: {len(result.non_breaking)}")
     for change in result.non_breaking:
         lines.append(f"  ok [{change.kind}] {change.message}")
@@ -441,7 +499,17 @@ def main(argv: list[str] | None = None) -> int:
         help="contract under comparison: 'kernel', 'module:<name>' or 'merged'"
         " (default). Labels the report; the classifier is unchanged.",
     )
+    for side in ("base", "head"):
+        parser.add_argument(
+            f"--{side}-snapshots",
+            type=Path,
+            help=f"folder with the {side}'s kernel.v1.json and modules/*.json: the merged"
+            " document may break where a module raised its version",
+        )
     args = parser.parse_args(argv)
+    folders = (args.base_snapshots, args.head_snapshots)
+    if any(folders) and (args.target != "merged" or not all(folders)):
+        parser.error("--base-snapshots and --head-snapshots go together, for the merged target")
     for label, path in (("base", args.base), ("head", args.head)):
         if not path.is_file():
             print(f"error: {label} document not found: {path}", file=sys.stderr)
@@ -449,6 +517,10 @@ def main(argv: list[str] | None = None) -> int:
     try:
         base = json.loads(args.base.read_text())
         head = json.loads(args.head.read_text())
+        snapshots = [read_snapshots(folder) for folder in folders if folder]
+    except FileNotFoundError as exc:
+        print(f"error: snapshot not found: {exc.filename}", file=sys.stderr)
+        return 2
     except json.JSONDecodeError as exc:
         print(f"error: invalid JSON: {exc}", file=sys.stderr)
         return 2
@@ -456,6 +528,8 @@ def main(argv: list[str] | None = None) -> int:
         print("error: documents must be JSON objects", file=sys.stderr)
         return 2
     result = diff_documents(base, head)
+    if snapshots:
+        accept_module_breaks(result, *snapshots)
     if args.format == "json":
         print(
             json.dumps(
@@ -464,7 +538,10 @@ def main(argv: list[str] | None = None) -> int:
                     "base_version": result.base_version,
                     "head_version": result.head_version,
                     "version_increased": result.version_increased,
-                    "breaking": [{"kind": c.kind, "message": c.message} for c in result.breaking],
+                    "breaking": [
+                        {"kind": c.kind, "message": c.message, "accepted_by": c.accepted_by}
+                        for c in result.breaking
+                    ],
                     "non_breaking": [
                         {"kind": c.kind, "message": c.message} for c in result.non_breaking
                     ],
@@ -476,16 +553,19 @@ def main(argv: list[str] | None = None) -> int:
     else:
         print(f"target: {args.target}")
         print(format_text(result))
-    if args.require_version_bump_on_breaking and result.breaking and not result.version_increased:
+    if args.require_version_bump_on_breaking and result.unannounced:
         if args.target in ("merged", "kernel"):
             changelog = "apps/api/openapi/CHANGELOG.md"
         else:
             changelog = "apps/api/openapi/modules/CHANGELOG.md"
         print(
             f"error: breaking API changes in {args.target} require an info.version bump"
-            f" (see {changelog})",
+            f" (see {changelog})"
+            + ("; a break in one module alone, that module's version" if snapshots else ""),
             file=sys.stderr,
         )
+        for change in result.unannounced:
+            print(f"  not announced: {change.message}", file=sys.stderr)
         return 1
     return 0
 
