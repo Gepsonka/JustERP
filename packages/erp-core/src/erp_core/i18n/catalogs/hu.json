@@ -20,6 +20,7 @@
   "shell.nav.record": "Rekord",
   "shell.nav.new_record": "Új {entity}",
   "shell.nav.loading": "Navigáció betöltése…",
+  "shell.page.loading": "Oldal betöltése…",
   "shell.nav.load_failed": "Nem sikerült betölteni a navigációt.",
   "shell.nav.empty": "Nincsenek menüelemek — engedélyezzen modult ehhez a bérlőhöz.",
   "shell.nav.retry": "Újra",

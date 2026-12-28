@@ -1,4 +1,4 @@
-import { frontendRegistry, useI18n, type FrontendRoute } from "@justerp/engine";
+import { frontendRegistry, ModuleTexts, useI18n, type FrontendRoute } from "@justerp/engine";
 import { ErrorBoundary } from "@justerp/ui";
 import { type JSX, useMemo, useState, useSyncExternalStore } from "react";
 import {
@@ -56,6 +56,16 @@ export function useModuleRoutes(): FrontendRoute[] {
     () => frontendRegistry.getRoutes(),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- version is the change signal
     [version],
+  );
+}
+
+/** A module's page while its texts are on their way. */
+function ModulePageLoading(): JSX.Element {
+  const { t } = useI18n();
+  return (
+    <p role="status" className="p-6 text-sm text-muted-foreground">
+      {t("shell.page.loading")}
+    </p>
   );
 }
 
@@ -285,7 +295,12 @@ export function AppRoutes(): JSX.Element {
             path={route.path}
             element={
               <RouteBoundary name={`route:module:${route.path}`}>
-                <route.component />
+                <ModuleTexts
+                  module={frontendRegistry.getRouteOwner(route.path)}
+                  fallback={<ModulePageLoading />}
+                >
+                  <route.component />
+                </ModuleTexts>
               </RouteBoundary>
             }
           />
