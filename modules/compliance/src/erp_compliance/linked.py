@@ -8,7 +8,7 @@ them for.
 
 from __future__ import annotations
 
-from collections.abc import Collection, Sequence
+from collections.abc import Collection
 from typing import Any
 from uuid import UUID
 
@@ -70,28 +70,33 @@ async def removed_rows(
 async def same_values(
     engine: common.EngineHandle,
     entity_key: str,
-    columns: Sequence[str],
+    columns: Collection[str],
     *,
     ids: Collection[UUID],
     others: Collection[UUID],
-) -> list[UUID]:
-    """Those of ``ids`` that have a value of one of ``others`` in the same column."""
-    if not columns or not ids:
-        return []
+) -> set[UUID]:
+    """Those of ``ids`` that have a value of one of ``others`` in the same column.
+
+    Neither an empty value nor what an anonymization leaves is the same.
+    """
+    if not columns or not ids or not others:
+        return set()
     table = _quoted((await _stored(engine, entity_key)).table)
     same = " OR ".join(
-        f"nullif(record.{name}::text, '') = other.{name}::text" for name in map(common.qi, columns)
+        f"(record.{name} = other.{name} AND record.{name} NOT IN ('', $4))"
+        for name in map(common.qi, sorted(columns))
     )
     rows = await engine.tx.connection.fetch(
         f"SELECT record.id FROM {table} AS record"  # noqa: S608 quoted names from the metadata
         " WHERE record.tenant_id = $1 AND record.id = ANY($2::uuid[]) AND EXISTS"
         f" (SELECT 1 FROM {table} AS other WHERE other.tenant_id = $1"
-        f" AND other.id = ANY($3::uuid[]) AND ({same})) ORDER BY record.id",
+        f" AND other.id = ANY($3::uuid[]) AND ({same}))",
         engine.tenant_id,
         list(ids),
         list(others),
+        common.REDACTED_TEXT,
     )
-    return [row["id"] for row in rows]
+    return {row["id"] for row in rows}
 
 
 def _quoted(table: str) -> str:

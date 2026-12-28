@@ -16,6 +16,9 @@ from __future__ import annotations
 
 import logging
 import time
+import traceback
+from collections import deque
+from collections.abc import Mapping, Sequence
 from typing import Any, Final
 from uuid import UUID
 
@@ -114,31 +117,75 @@ async def erase_kept_records(ctx: Any) -> dict[str, Any]:
     """Anonymize the records of finished runs whose time to be kept is over (per tenant).
 
     Each portion has a transaction of its own, so what is done stays done. What
-    this night has no time for, the next one goes on with.
+    this night has no time for, the next one goes on with. A portion that fails is
+    halved until only the record that fails is left; the halves wait until
+    everything else had its turn.
     """
     tenant_id = UUID(str(ctx.tenant_id))
     stop = time.monotonic() + ERASE_TIMEOUT * 2 / 3
     async with ctx.transaction() as tx:
         waiting = await compliance_tables.runs_with_kept_records(tx.connection, tenant_id=tenant_id)
-    erased = failed = 0
+    erased = 0
+    failed: set[UUID] = set()
+    halves: deque[tuple[kept.Plan, Sequence[kept.Record]]] = deque()
+
+    async def erase(planned: kept.Plan, part: Sequence[kept.Record]) -> int:
+        run_id = UUID(str(planned.run["id"]))
+        try:
+            async with ctx.transaction() as tx:
+                return await kept.erase_part(
+                    _engine(tx.connection, tenant_id, planned.run), planned, part
+                )
+        except Exception as exc:  # noqa: BLE001 logged below, once a single record is left
+            if len(part) > 1:
+                middle = len(part) // 2
+                halves.extend([(planned, part[:middle]), (planned, part[middle:])])
+                return 0
+            failed.add(run_id)
+            [(entity, record_id)] = part
+            logger.error(  # noqa: TRY400 see _kind
+                "compliance: %s %s of run %s stays for now: %s",
+                entity,
+                record_id,
+                run_id,
+                _kind(exc),
+            )
+            return 0
+
     for run_id in waiting:
-        more = True
-        while more and time.monotonic() < stop:
-            try:
-                async with ctx.transaction() as tx:
-                    count, more = await _erase_portion(tx.connection, tenant_id, run_id)
-                erased += count
-            except Exception:
-                # The next run is about somebody else; this one is tried again tomorrow.
-                logger.exception("compliance: kept records of run %s stay for now", run_id)
-                failed += 1
-                more = False
-    return {"records_erased": erased, "runs_failed": failed}
+        if time.monotonic() >= stop:
+            break
+        try:
+            async with ctx.transaction() as tx:
+                run = await compliance_tables.get_run(
+                    tx.connection, tenant_id=tenant_id, run_id=run_id
+                )
+                planned = await kept.plan(_engine(tx.connection, tenant_id, run), run)
+        except Exception as exc:  # noqa: BLE001 logged, without its text
+            # The next run is about somebody else; this one is tried again tomorrow.
+            logger.error(  # noqa: TRY400 see _kind
+                "compliance: kept records of run %s stay for now: %s", run_id, _kind(exc)
+            )
+            failed.add(run_id)
+            continue
+        for part in planned.parts:
+            if time.monotonic() >= stop:
+                break
+            erased += await erase(planned, part)
+    while halves and time.monotonic() < stop:
+        erased += await erase(*halves.popleft())
+    failed.update(UUID(str(planned.run["id"])) for planned, _ in halves)
+    return {"records_erased": erased, "runs_failed": len(failed)}
 
 
-async def _erase_portion(connection: Any, tenant_id: UUID, run_id: UUID) -> tuple[int, bool]:
-    run = await compliance_tables.get_run(connection, tenant_id=tenant_id, run_id=run_id)
-    engine = EngineHandle(
+def _kind(exc: Exception) -> str:
+    """What failed and where, without the text: it can quote the record's values."""
+    frame = traceback.extract_tb(exc.__traceback__)[-1]
+    return f"{type(exc).__name__} in {frame.name}, line {frame.lineno} of {frame.filename}"
+
+
+def _engine(connection: Any, tenant_id: UUID, run: Mapping[str, Any]) -> EngineHandle:
+    return EngineHandle(
         tx=EngineTransaction(connection, tenant_id=tenant_id),
         registries=EngineRegistries(
             controllers=ControllerRegistry(),
@@ -150,4 +197,3 @@ async def _erase_portion(connection: Any, tenant_id: UUID, run_id: UUID) -> tupl
         user_id=UUID(str(run["requested_by"])),
         roles=(),
     )
-    return await kept.erase_due(engine, run)

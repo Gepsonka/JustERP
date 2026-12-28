@@ -590,6 +590,19 @@ async def finish_run(
     )
 
 
+async def lock_result(connection: Any, *, tenant_id: UUID, run_id: UUID) -> dict[str, Any]:
+    """The result of a finished run, which nobody else changes until the transaction ends."""
+    row = await connection.fetchrow(
+        "SELECT result FROM compliance.anonymization_run"
+        " WHERE tenant_id = $1 AND id = $2 AND status = 'done' FOR UPDATE",
+        tenant_id,
+        run_id,
+    )
+    if row is None:
+        raise RunNotFound(str(run_id))
+    return _json_object(row["result"])
+
+
 async def update_result(
     connection: Any, *, tenant_id: UUID, run_id: UUID, result: dict[str, Any]
 ) -> None:

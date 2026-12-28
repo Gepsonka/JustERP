@@ -30,6 +30,11 @@ class InvoiceCopies:
         "crm.Customer": ((SALES_INVOICE, "customer_id"),),
         "purchasing.Supplier": ((PURCHASE_INVOICE, "supplier_id"),),
     }
+    #: A street, as people share a city; not the second line, which can be a floor.
+    identifying: Mapping[str, Collection[str]] = {
+        kind.entity: (kind.party_field, "tax_number", "party_address_line1")
+        for kind in INVOICE_KINDS.values()
+    }
     reason = "invoicing.retention.reason"
 
     async def issued(
