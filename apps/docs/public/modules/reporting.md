@@ -148,3 +148,7 @@ permissions. Widgets edit in place: reorder them, remove them, and the
 layout saves back to the `reporting.Dashboard` row and shows at once. A widget whose
 source you cannot read fails on its own card without hiding the other
 widgets.
+
+Saving a dashboard, a widget may newly name only a saved report that you can
+open yourself. A widget already there stays as it is, so a dashboard can still
+be edited after one of its reports was deleted or restricted.
