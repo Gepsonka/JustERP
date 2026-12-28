@@ -9,6 +9,7 @@ import {
   I18nProvider,
   loadMessages,
   ModuleTexts,
+  registerKernelCatalogs,
   registerModuleCatalogs,
   resetI18nWarnings,
   resetModuleCatalogs,
@@ -135,6 +136,9 @@ function Probe(): JSX.Element {
       <button type="button" onClick={() => setLanguage("hu")}>
         magyarul
       </button>
+      <button type="button" onClick={() => setLanguage("en")}>
+        in English
+      </button>
     </>
   );
 }
@@ -203,6 +207,56 @@ describe("a module's page with late texts", () => {
 
     expect(await screen.findByRole("heading", { name: "Irányítópultok" })).toBeInTheDocument();
     expect(texts()).not.toMatch(/reporting\.[a-z_]+\.[a-z_]+/);
+  });
+});
+
+describe("the kernel's texts while the English file does not come", () => {
+  const kernelFiles = import.meta.glob(
+    "../../../../packages/erp-core/src/erp_core/i18n/catalogs/*.json",
+  ) as Record<string, CatalogLoader>;
+  const KERNEL = {
+    en: { "auth.require.loading": "Loading…" },
+    hu: { "auth.require.loading": "Betöltés…" },
+  } satisfies Record<string, Catalog>;
+
+  afterEach(() => registerKernelCatalogs(kernelFiles));
+
+  function lateKernel(): ReturnType<typeof lateFiles> {
+    const late = lateFiles(
+      Object.fromEntries(
+        Object.entries(KERNEL).map(([language, texts]) => [
+          `./${language}.json`,
+          () => Promise.resolve(texts),
+        ]),
+      ),
+    );
+    registerKernelCatalogs(late.loaders);
+    return late;
+  }
+
+  it("shows the Hungarian ones as soon as they are in", async () => {
+    const late = lateKernel();
+    renderProbe("hu");
+
+    await late.arrive("hu");
+
+    expect(screen.getByText("Betöltés…")).toBeInTheDocument();
+  });
+
+  it("shows texts that come after the limit", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const kernel = lateKernel();
+    const probe = lateProbe();
+    renderProbe("hu", true);
+    await passTime(TEXTS_WAIT_LIMIT_MS);
+    expect(heading()).toBe("probe.title");
+
+    await kernel.arrive("hu");
+    expect(screen.getByText("Betöltés…")).toBeInTheDocument();
+
+    // The module's Hungarian is shown when it comes, its English still on the way.
+    await probe.arrive("hu");
+    expect(heading()).toBe("Próbaoldal");
   });
 });
 
@@ -310,7 +364,7 @@ describe("the wait for a module's texts", () => {
     // The kernel file is a real import: it has to be on screen before the switch.
     await act(() => loadMessages("en", []));
 
-    fireEvent.click(screen.getByRole("button"));
+    fireEvent.click(screen.getByRole("button", { name: "magyarul" }));
     await act(() => loadMessages("hu", []));
 
     expect(heading()).toBe("Probe page");
@@ -330,7 +384,43 @@ describe("the wait for a module's texts", () => {
     // The kernel file is a real import: it has to be on screen before the switch.
     await act(() => loadMessages("en", []));
 
-    fireEvent.click(screen.getByRole("button"));
+    fireEvent.click(screen.getByRole("button", { name: "magyarul" }));
+    await act(() => loadMessages("hu", []));
+    await passTime(TEXTS_WAIT_LIMIT_MS);
+
+    expect(screen.getByText("Betöltés…")).toBeInTheDocument();
+    expect(heading()).toBe("Probe page");
+  });
+
+  it("ignores a language that was left before its texts came", async () => {
+    const late = lateProbe();
+    renderProbe("en");
+    await late.arrive("en");
+    await act(() => loadMessages("en", []));
+
+    fireEvent.click(screen.getByRole("button", { name: "magyarul" }));
+    fireEvent.click(screen.getByRole("button", { name: "in English" }));
+    await act(() => loadMessages("en", []));
+    await late.arrive("hu");
+    await act(() => loadMessages("hu", []));
+
+    expect(heading()).toBe("Probe page");
+    expect(screen.getByText("Loading…")).toBeInTheDocument();
+  });
+
+  it("keeps the texts on screen for what a switch of language has not loaded", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const never = (): Promise<Catalog> => new Promise(() => undefined);
+    let asked = 0;
+    registerModuleCatalogs("probe", {
+      "./en.json": () => (++asked === 1 ? Promise.resolve(PROBE.en) : never()),
+      "./hu.json": never,
+    });
+    renderProbe("en", true);
+    await act(() => loadMessages("en", []));
+    expect(heading()).toBe("Probe page");
+
+    fireEvent.click(screen.getByRole("button", { name: "magyarul" }));
     await act(() => loadMessages("hu", []));
     await passTime(TEXTS_WAIT_LIMIT_MS);
 

@@ -95,7 +95,10 @@ export const KERNEL_SOURCE = "";
 export interface CatalogLoad {
   /** The kernel and the modules asked for. */
   sources: readonly string[];
-  /** Sources whose files are all in, or have failed. */
+  /**
+   * Sources whose files are all in, or have failed. The kernel is one of them as soon as the
+   * language's own files are: its English is bundled, so nothing waits for that file.
+   */
   arrived: ReadonlySet<string>;
   /** The merged texts of the files that are in, of `only` those sources when given. */
   texts: (only?: ReadonlySet<string>) => Catalog;
@@ -105,7 +108,7 @@ export interface CatalogLoad {
 
 /**
  * Start loading the catalogs of a language: per chain tag (`pt-BR` → `pt` → `en`) the kernel file
- * and each module's file, all at the same time. `onArrive` runs each time a source is complete.
+ * and each module's file, all at the same time. `onArrive` runs after each file.
  */
 export function startCatalogLoad(
   language: string,
@@ -119,15 +122,20 @@ export function startCatalogLoad(
   const arrived = new Set<string>();
   const done = Promise.all(
     sources.map(async (source, column) => {
+      // What the source is waited for: every file, but the kernel not for its English one.
+      const awaited = new Set(
+        source === KERNEL_SOURCE && chain.length > 1 ? chain.filter((tag) => tag !== "en") : chain,
+      );
       await Promise.all(
         chain.map(async (candidate, row) => {
           const texts = await loadFile(source, candidate);
           const cells = files[row];
           if (cells !== undefined) cells[column] = texts;
+          awaited.delete(candidate);
+          if (awaited.size === 0) arrived.add(source);
+          onArrive?.();
         }),
       );
-      arrived.add(source);
-      onArrive?.();
     }),
   ).then(() => undefined);
   const texts = (only?: ReadonlySet<string>): Catalog => {

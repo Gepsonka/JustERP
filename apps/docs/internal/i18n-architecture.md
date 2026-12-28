@@ -60,7 +60,9 @@ translation pass pending)`, never as `FAIL`. Wave-1 translations are
   ends after `TEXTS_WAIT_LIMIT_MS` (5 s): a module with no file by then
   counts as failed and `t()` answers the key until its texts come, as a
   control with an empty name can't be used. A catalog registered after the
-  start (a runtime module) is loaded when it registers.
+  start (a runtime module) is loaded when it registers. The kernel's English
+  is bundled, so its texts in another language go on screen without waiting
+  for the English file; a file that comes after the limit is shown too.
 - **Server formatting**: `RenderContext` (language + time zone) over
   Babel/CLDR; CSV/XLSX exports stay locale-neutral with an explicit
   opt-in. Money shows CLDR display digits only for whole amounts and the
