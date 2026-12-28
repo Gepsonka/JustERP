@@ -271,7 +271,28 @@ async def test_list_returns_enabled_runtime_module(bundle_env: dict[str, Any]) -
     assert entry["shared"] == {"react": "19.0.0"}
     assert entry["depends"] == ["core"]
     assert entry.get("signature") is None
+    assert entry["pages"] == ["/t99"]
     assert body["signing"]["required"] is False
+
+
+async def test_list_names_a_signature_as_the_shell_reads_it(bundle_env: dict[str, Any]) -> None:
+    """``key_id``, not the ``keyId`` of ``bundle.json``: the shell refused the whole list (#624)."""
+    signature = {"keyId": "2026-11", "value": "AAAA"}
+    admin = await asyncpg.connect(ADMIN_DSN)
+    try:
+        await upsert_bundle_row(
+            admin, parse_bundle_manifest({**_manifest(), "signature": signature})
+        )
+        body = (
+            await _get(
+                _app_for(_member(bundle_env), ("Tenant Admin",)),
+                "/api/v1/meta/frontend-modules",
+            )
+        ).json()
+        assert body["modules"][0]["signature"] == {"key_id": "2026-11", "value": "AAAA"}
+    finally:
+        await upsert_bundle_row(admin, parse_bundle_manifest(_manifest()))
+        await admin.close()
 
 
 async def test_list_supports_etag(bundle_env: dict[str, Any]) -> None:
