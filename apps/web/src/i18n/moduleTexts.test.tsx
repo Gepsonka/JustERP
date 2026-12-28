@@ -303,6 +303,8 @@ describe("the wait for a module's texts", () => {
     const late = lateProbe();
     renderProbe("en", true);
     await late.arrive("en");
+    // The kernel file is a real import: it has to be on screen before the switch.
+    await act(() => loadMessages("en", []));
 
     fireEvent.click(screen.getByRole("button"));
     await act(() => loadMessages("hu", []));
@@ -321,6 +323,8 @@ describe("the wait for a module's texts", () => {
     const late = lateProbe();
     renderProbe("en", true);
     await late.arrive("en");
+    // The kernel file is a real import: it has to be on screen before the switch.
+    await act(() => loadMessages("en", []));
 
     fireEvent.click(screen.getByRole("button"));
     await act(() => loadMessages("hu", []));
