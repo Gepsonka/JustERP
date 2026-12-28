@@ -26,7 +26,7 @@ from erp_core.sdk import EngineHandle, EngineRegistries
 from erp_core.services import get_service_registry
 from erp_core.storage import get_s3_client, s3_settings_from_env
 
-from erp_compliance import common, kept
+from erp_compliance import anonymize, common, kept
 from erp_compliance import tables as compliance_tables
 
 __all__ = ["ERASE_JOB", "PURGE_JOB", "erase_kept_records", "jobs", "purge_expired", "schedules"]
@@ -127,8 +127,13 @@ async def erase_kept_records(ctx: Any) -> dict[str, Any]:
         try:
             async with connection.transaction():
                 erased += await kept.erase_due(engine, run)
-        except Exception:
+        except Exception as exc:
             # The next run is about somebody else; this one is tried again tomorrow.
-            logger.exception("compliance: kept records of run %s stay for now", run["id"])
+            # No traceback: its message can quote a record.
+            logger.error(
+                "compliance: kept records of run %s stay for now (%s)",
+                run["id"],
+                anonymize.cause(exc),
+            )
             failed += 1
     return {"records_erased": erased, "runs_failed": failed}

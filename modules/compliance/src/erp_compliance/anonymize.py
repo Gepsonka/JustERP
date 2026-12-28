@@ -794,13 +794,13 @@ async def execute_run(
         # Terminal failure state, no half-claim: the main transaction
         # rolls back, so the log never claims erasures that did not
         # happen; the side-channel status lets operators see it.
-        await common.write_job(tenant_id, "fail_run", run_id=run_id, error=_cause(exc))
+        await common.write_job(tenant_id, "fail_run", run_id=run_id, error=cause(exc))
         raise
     except Exception as exc:
         # Terminal failure state only (no audit rows): the main
         # transaction rolls back, so the log never claims erasures that
         # did not happen; the side-channel status lets operators see it.
-        await common.write_job(tenant_id, "fail_run", run_id=run_id, error=_cause(exc))
+        await common.write_job(tenant_id, "fail_run", run_id=run_id, error=cause(exc))
         raise
     await compliance_tables.finish_run(
         connection, tenant_id=tenant_id, run_id=run_id, result=result
@@ -824,7 +824,7 @@ async def _require_unchanged(
         )
 
 
-def _cause(exc: Exception) -> str:
+def cause(exc: Exception) -> str:
     """What the run says about its failure for good: never the message, which can quote a record.
 
     Whoever started the run has the message in the answer.

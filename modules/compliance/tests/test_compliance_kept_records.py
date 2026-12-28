@@ -272,7 +272,10 @@ async def test_the_job_starts_on_the_day_after_and_takes_the_files(
 
 
 async def test_one_failing_run_does_not_hold_up_the_others(
-    world: dict[str, Any], day: Callable[[date], None], monkeypatch: pytest.MonkeyPatch
+    world: dict[str, Any],
+    day: Callable[[date], None],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     first, second = await _person(world, "PRS-1"), await _person(world, "PRS-2")
     for person in (first, second):
@@ -282,11 +285,14 @@ async def test_one_failing_run_does_not_hold_up_the_others(
 
     async def fails_for_the_first(engine: Any, run_id: Any, due: Any, *args: Any, **kw: Any) -> Any:
         if first in due[PERSON]:
-            raise RuntimeError("broken")
+            raise RuntimeError("cannot use now@example.com")
         return await real(engine, run_id, due, *args, **kw)
 
     monkeypatch.setattr(anonymize, "erase", fails_for_the_first)
     assert await _daily_job(world, monkeypatch) == {"records_erased": 1, "runs_failed": 1}
+    # The log names the run and the kind of error, not what the message quotes.
+    assert "stay for now (RuntimeError)" in caplog.text
+    assert "now@example.com" not in caplog.text
     assert (await _state(world, first))["email"] == "now@example.com"
     assert (await _state(world, second))["email"] is None
 
