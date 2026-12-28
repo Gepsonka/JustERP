@@ -1948,6 +1948,8 @@ services:
       ERP_ROLE: migrate
       DATABASE_URL: ${{DATABASE_URL:-{admin_default}}}
       IDENTITY_DATABASE_URL: ${{IDENTITY_DATABASE_URL:-}}
+      # For `erp config apply`, which stores the signing secrets of webhooks.
+      JUSTERP_WEBHOOK_SECRET_KEY: ${{JUSTERP_WEBHOOK_SECRET_KEY:-}}
     restart: "no"
     depends_on:
       db:

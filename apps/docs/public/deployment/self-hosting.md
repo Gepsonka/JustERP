@@ -212,9 +212,12 @@ matter when pointing at a real stack:
   `0005_privileges.sql` revokes `PUBLIC`'s `CONNECT` on the main
   database and grants it to the application role. Which part of the backend may reach which tables is enforced
   in the backend, not by Postgres grants.
-- The passwords in `.env.example` (the application role's and `erp_auth`'s)
-  are local-dev defaults — set strong passwords from your secrets manager,
-  for example `ALTER ROLE erp_auth WITH PASSWORD '<secret from vault>';`.
+- The secrets in `.env.example` are local-dev defaults that everybody can read: the
+  passwords of the application role and `erp_auth`, `AUTH_SECRET`,
+  `AUTH_INTERNAL_SECRET`, `S3_SECRET_KEY` and `JUSTERP_WEBHOOK_SECRET_KEY`. Set your own
+  from your secrets manager, for example
+  `ALTER ROLE erp_auth WITH PASSWORD '<secret from vault>';`. The API, the worker and
+  the sign-in service each name those still in use in one warning when they start.
 
 ## When the database is away
 
@@ -321,7 +324,7 @@ stops, `compose run` included, for two reasons:
   that for the engine, but other requests can fail in that time. Run them
   again, or use a newer Podman. Fixed addresses for `db`, `api` and `auth`
   would avoid the lookups. The Compose files don't set them: every address
-  has to be changed along with `JUSTERP_SUBNET`, and a service with a fixed
+  has to be changed along with `JUSTERP_COMPOSE_SUBNET`, and a service with a fixed
   address can't run twice.
 
 The bundled nginx looks `api` and `auth` up again every 5 seconds. If you

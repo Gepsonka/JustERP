@@ -253,6 +253,12 @@ async def test_after_a_key_change_the_panel_asks_for_a_new_secret(
         monkeypatch.setenv("JUSTERP_WEBHOOK_SECRET_KEY", Fernet.generate_key().decode())
         get_webhook_settings.cache_clear()
         assert await state() == ("set", True, False)
+        for key, server_key in (("", "missing"), ("too-short", "invalid")):
+            monkeypatch.setenv("JUSTERP_WEBHOOK_SECRET_KEY", key)
+            get_webhook_settings.cache_clear()
+            assert (await state())[0] == server_key
+        monkeypatch.setenv("JUSTERP_WEBHOOK_SECRET_KEY", Fernet.generate_key().decode())
+        get_webhook_settings.cache_clear()
         refused = await client.post(f"{path}/test")
         assert refused.status_code == 400
         assert "Rotate the secret" in refused.json()["detail"]

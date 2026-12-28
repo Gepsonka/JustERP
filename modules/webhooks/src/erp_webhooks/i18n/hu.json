@@ -15,5 +15,5 @@
   "webhooks.WebhookSubscription.fields.active.label": "Aktív",
   "webhooks.error.key_missing": "Ez a kiszolgáló nem tud webhookokat aláírni: a JUSTERP_WEBHOOK_SECRET_KEY nincs beállítva. A kiszolgáló üzemeltetőjének kell beállítania.",
   "webhooks.error.key_invalid": "Ez a kiszolgáló nem tud webhookokat aláírni: a JUSTERP_WEBHOOK_SECRET_KEY nem érvényes kulcs. A kiszolgáló üzemeltetőjének kell kijavítania.",
-  "webhooks.error.secret_unreadable": "Az aláíró titkot egy másik kiszolgálókulccsal tárolták, ezért már nem olvasható. Cserélje le a titkot, és adja meg az újat a fogadó félnek."
+  "webhooks.error.secret_unreadable": "Az aláíró titkot egy másik kiszolgálókulccsal tárolták, ezért már nem olvasható. Válassza a „Rotate secret” gombot a titok cseréjéhez, és adja meg az újat a fogadó félnek."
 }

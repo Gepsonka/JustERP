@@ -194,3 +194,25 @@ def test_importing_the_worker_leaves_logging_alone(tmp_path: Path) -> None:
     )
 
     assert result.returncode == 0, result.stderr[-2000:]
+
+
+def test_the_start_names_secrets_of_the_example_file_once() -> None:
+    """Issue #605: anybody can read them, so a deployment must not keep them."""
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import erp_worker.main as main\n"
+            "async def run(shutdown: object) -> None: ...\n"
+            "main.run = run\n"
+            "main.main()\n",
+        ],
+        env={**os.environ, "S3_SECRET_KEY": "justerp-local-dev-only"},
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=True,
+    )
+    assert result.stderr.count("secrets from .env.example") == 1
+    assert "S3_SECRET_KEY" in result.stderr
+    assert "justerp-local-dev-only" not in result.stderr

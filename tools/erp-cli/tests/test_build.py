@@ -496,7 +496,14 @@ def test_the_web_app_finds_every_name_it_imports_from_the_module_list(tmp_path: 
     committed = Path(__file__).parents[3] / "apps/web/src/modules/index.ts"
     index = run_demo_build(tmp_path)["frontend_index"].read_text(encoding="utf-8")
     assert exported.findall(index) == exported.findall(committed.read_text(encoding="utf-8"))
-    assert '"gamma": "' in index
+    versions = dict(re.findall(r'^  "(\w+)": "([^"]*)",$', index, re.MULTILINE))
+    manifests = [*tmp_path.rglob("modules/*/module.yaml"), *tmp_path.rglob("custom/*/module.yaml")]
+    declared = {
+        manifest["name"]: str(manifest["version"])
+        for manifest in (yaml.safe_load(path.read_text(encoding="utf-8")) for path in manifests)
+    }
+    assert versions["gamma"] == declared["gamma"]
+    assert versions.items() <= declared.items()
 
 
 def test_build_outputs_content(tmp_path: Path) -> None:
