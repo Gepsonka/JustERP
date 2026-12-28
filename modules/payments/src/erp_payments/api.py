@@ -145,6 +145,21 @@ class StatementImportRequest(BaseModel):
     source_file_name: str | None = Field(default=None, description="Original file name")
     period_start: date | None = Field(default=None, description="Statement period start")
     period_end: date | None = Field(default=None, description="Statement period end")
+    replaces: UUID | None = Field(
+        default=None,
+        description="Statement of the same bank account that is deleted, with its lines, first",
+    )
+
+
+class ReadValue(BaseModel):
+    """A value of the file that could have been read as another one."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    field: Literal["date", "amount"]
+    row: int = Field(description="Row of the file; the headings are row 1")
+    written: str = Field(description="What the file has there")
+    value: str = Field(description="What it was read as: an ISO date or a plain number")
 
 
 class ImportResponse(BaseModel):
@@ -155,6 +170,14 @@ class ImportResponse(BaseModel):
     statement: dict[str, Any]
     created: bool
     line_count: int
+    lines_with_payment: int = Field(
+        default=0,
+        description="If the file was imported before: lines that keep it from being replaced",
+    )
+    read_as: list[ReadValue] = Field(
+        default=[],
+        description="The first date and the first amount that depend on how the file writes them",
+    )
 
 
 async def _submit_payment(engine: EngineHandle, created: dict[str, Any]) -> dict[str, Any]:
@@ -252,8 +275,9 @@ async def register_payment(
     operation_id="payments_import_statement",
     responses={
         400: {"description": "Bad mapping, bad row, inactive bank account or currency mismatch"},
-        403: {"description": "No statement/line create grant or no bank account read grant"},
-        404: {"description": "Unknown bank account in this tenant"},
+        403: {"description": "No statement/line create or delete grant, or no bank account read"},
+        404: {"description": "Unknown bank account, or no statement to replace"},
+        409: {"description": "A line of the statement to replace has a payment"},
     },
 )
 async def import_statement_route(
@@ -266,6 +290,9 @@ async def import_statement_route(
     """Import a CSV batch; re-importing the same file returns the same statement.
 
     ``created`` is false then, and nothing changed, whatever the settings say.
+    To correct a statement, name it in ``replaces``: it is deleted with its lines
+    and the file imported in its place, or nothing changes. That is refused while
+    a line of it is matched or a payment was created from one.
     """
     engine = _engine(ctx, tx, registries)
     bank = await read_document(engine, BANK_ACCOUNT, body.bank_account)
@@ -299,9 +326,14 @@ async def import_statement_route(
         source_file_name=body.source_file_name,
         period_start=body.period_start,
         period_end=body.period_end,
+        replaces=body.replaces,
     )
     return ImportResponse(
-        statement=result.statement, created=result.created, line_count=result.line_count
+        statement=result.statement,
+        created=result.created,
+        line_count=result.line_count,
+        lines_with_payment=result.lines_with_payment,
+        read_as=[ReadValue.model_validate(reading) for reading in result.readings],
     )
 
 
@@ -455,7 +487,7 @@ async def create_payment_from_line(
         tx.connection,
         ENTRY_TABLE,
         payment_id,
-        {"statement_line": line_id},
+        {"statement_line": line_id, "statement_line_fingerprint": line["fingerprint"]},
         tenant_id=engine.tenant_id,
     )
     created = await read_document(engine, PAYMENT_ENTRY, payment_id)

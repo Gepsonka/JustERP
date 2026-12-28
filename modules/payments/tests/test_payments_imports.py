@@ -183,7 +183,7 @@ def test_every_refusal_says_that_nothing_was_imported(language: str) -> None:
         (Path(erp_payments.__file__).parent / "i18n" / f"{language}.json").read_text()
     )
     said = {key: text for key, text in catalog.items() if key.startswith("payments.import.")}
-    assert len(said) == 11
+    assert len(said) == 21
     start = {"en": "Nothing was imported. ", "hu": "Semmi sem került be. "}[language]
     assert [key for key, text in said.items() if not text.startswith(start)] == []
 
@@ -196,6 +196,58 @@ def test_a_decimal_comma_without_quotes_is_no_shorter_amount() -> None:
             mapping={"date": "Date", "description": "Description", "amount": "Amount"},
             decimal_sign=",",
         )
+
+
+def _cut(rows: str, heading: str = "Date,Description,Amount,Note", **settings: Any) -> Any:
+    text = f"{heading}\n{rows}"
+    return parse_statement_csv(csv_text=text, mapping=MAPPING, **settings).lines
+
+
+def test_an_amount_that_a_comma_cut_is_asked_about() -> None:
+    """With a spare heading nothing is too long, and 1234,56 was stored as 1234."""
+    rows = "2026-02-14,Zero,500\n2026-02-15,One,1234,56\n2026-02-16,Two,-7,5\n"
+    for sign in (None, ","):
+        with pytest.raises(errors.ValidationError) as caught:
+            _cut(rows, decimal_sign=sign)
+        assert (caught.value.code, dict(caught.value.params)) == (
+            "payments.import.amount_cut",
+            {"row": "3", "value": "1234", "next": "56"},
+        )
+    # The person says that the comma is no decimal sign, so these are two values.
+    assert [line.amount for line in _cut(rows, decimal_sign=".")] == [500, 1234, -7]
+    # One row shows that the next column has something else.
+    for other in ("2026-02-17,Three,8,rent\n", "2026-02-17,Three,8.25,10\n"):
+        assert len(_cut(rows + other)) == 4
+    assert len(_cut(rows.replace(",", ";"), heading="Date;Description;Amount;Note")) == 3
+
+
+def test_an_error_of_the_file_has_a_code_for_its_sentence() -> None:
+    def refused(text: str, **mapping: str) -> tuple[str | None, dict[str, Any]]:
+        with pytest.raises(errors.ValidationError) as caught:
+            parse_statement_csv(csv_text=text, mapping={**MAPPING, **mapping})
+        # Field errors would stand in English behind the translated sentence.
+        assert caught.value.field_errors == []
+        return str(caught.value.code).removeprefix("payments.import."), dict(caught.value.params)
+
+    row = "2026-02-15,One,1.00\n"
+    assert refused("") == ("no_heading", {})
+    assert refused("\n \n") == ("no_heading", {})
+    assert refused("Date,Description,Amount\n") == ("no_rows", {})
+    assert refused(HEADER + row * 1001) == ("too_many_rows", {"count": 1000})
+    assert refused(HEADER + "x" * 2_000_001) == ("too_large", {"megabytes": 2})
+    assert refused(HEADER + row, amount="Sum") == ("column_missing", {"column": "Sum"})
+    assert refused(HEADER + row, reference="Ref") == ("column_missing", {"column": "Ref"})
+    assert refused("Date,Description,Amount,Amount\n" + row) == (
+        "column_twice",
+        {"column": "Amount"},
+    )
+    assert refused(HEADER + row, date="") == ("column_not_named", {})
+    assert refused(HEADER + '2026-02-15,"' + "x" * 200_000) == ("no_csv", {})
+
+
+def test_a_row_number_is_the_one_of_the_file() -> None:
+    """Empty rows count: the person looks for the row in the file."""
+    assert _refusal("\n;;\n2026-02-15;One;x\n")[1] == {"row": "4", "value": "x"}
 
 
 def test_parser_maps_columns_and_normalizes_line_endings() -> None:

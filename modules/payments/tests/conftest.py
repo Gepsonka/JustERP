@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections.abc import AsyncIterator
 from typing import Any
 
-import asyncpg
 import pytest_asyncio
 from erp_core.db import close_pool
 from erp_core.metadata.compiler import invalidate_all_cached
@@ -14,21 +13,12 @@ from payments_helpers import (
     add_user,
     cleanup_tenant,
     connect_admin,
+    enable_modules,
     make_member,
     seed_chart,
 )
 
 BASE_MODULES = ("core", "accounting", "invoicing", "payments")
-
-
-async def _enable(admin: asyncpg.Connection, tenant_id: Any, modules: tuple[str, ...]) -> None:
-    for module in modules:
-        await admin.execute(
-            "INSERT INTO meta.tenant_module (tenant_id, module, state)"
-            " VALUES ($1, $2, 'enabled') ON CONFLICT DO NOTHING",
-            tenant_id,
-            module,
-        )
 
 
 @pytest_asyncio.fixture
@@ -43,7 +33,7 @@ async def payments_tenants() -> AsyncIterator[dict[str, Any]]:
     visitor = await add_user(admin, tenant_id, "visitor", "Visitor")
     other = await make_member(admin, "other", ["Tenant Admin"])
     for tenant in (tenant_id, other["tenant_id"]):
-        await _enable(admin, tenant, BASE_MODULES)
+        await enable_modules(admin, tenant, BASE_MODULES)
     accounts = await seed_chart(admin, tenant_id, tag="PAY")
     other_accounts = await seed_chart(admin, other["tenant_id"], tag="OTH")
     try:
@@ -87,7 +77,7 @@ async def fx_tenant(payments_tenants: dict[str, Any]) -> AsyncIterator[dict[str,
     admin = await connect_admin()
     tenant_id = payments_tenants["tenant_id"]
     try:
-        await _enable(admin, tenant_id, ("masterdata",))
+        await enable_modules(admin, tenant_id, ("masterdata",))
         ids: dict[str, Any] = {}
         for code, name, places in (
             ("USD", "US Dollar", 2),

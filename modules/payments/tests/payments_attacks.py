@@ -131,6 +131,18 @@ async def _import(c: Company) -> Prepared:
     )
 
 
+async def _replace(c: Company) -> Prepared:
+    """Another file that takes the place of a statement."""
+    made = await statement(c)
+    csv = _statement_csv(c)
+    return Prepared(
+        ids={"bank_account": made["bank_account"], "replaces": made["statement"]},
+        call=lambda i: Call(
+            json={"bank_account": i["bank_account"], "replaces": i["replaces"], **csv}
+        ),
+    )
+
+
 async def _create_payment(c: Company) -> Prepared:
     await c.once(advance_account)
     made = await statement(c)
@@ -163,6 +175,7 @@ ROUTES = [
     Attack(f"POST {API}/invoices/{{invoice_entity}}/{{invoice_id}}/register-payment", _register),
     Attack(f"GET {API}/reconciliation", _reconciliation),
     Attack(f"POST {API}/statements/import", _import, holds=()),
+    Attack(f"POST {API}/statements/import", _replace, holds=()),
     Attack(f"POST {API}/statement-lines/{{line_id}}/create-payment", _create_payment),
     Attack(f"POST {API}/statement-lines/{{line_id}}/match", _match),
     Attack(f"POST {API}/statement-lines/{{line_id}}/unmatch", _unmatch),

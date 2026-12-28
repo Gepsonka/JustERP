@@ -8,6 +8,7 @@ describe("payments frontend module", () => {
     expect(definition.slots ?? {}).toEqual({
       "invoicing.SalesInvoice.form.actions": expect.any(Function),
       "invoicing.PurchaseInvoice.form.actions": expect.any(Function),
+      "payments.BankStatement.form.actions": expect.any(Function),
     });
     expect(definition.routes ?? []).toEqual([
       {

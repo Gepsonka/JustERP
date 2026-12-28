@@ -182,6 +182,35 @@ async def test_outdated_version_conflicts_before_the_docstatus(docs: InMemoryDoc
     assert recancelled.value.details["current_version"] == 3
 
 
+async def test_a_draft_is_deleted_and_a_cancelled_document_hidden(
+    docs: InMemoryDocuments,
+) -> None:
+    engine = memory_engine()
+    draft, other = [UUID((await _widget(engine))["id"]) for _ in range(2)]
+
+    with pytest.raises(errors.ConflictError):
+        await sdk.delete_document(engine, ENTITY, draft, {"version": 7})
+    assert await sdk.delete_document(engine, ENTITY, draft, {"version": 1}) is None
+    with pytest.raises(errors.NotFound):
+        await sdk.read_document(engine, ENTITY, draft)
+
+    await sdk.submit_document(engine, ENTITY, other, {"version": 1})
+    with pytest.raises(errors.ValidationError):
+        await sdk.delete_document(engine, ENTITY, other, {"version": 2})
+    await sdk.cancel_document(engine, ENTITY, other, {"version": 2})
+    hidden = await sdk.delete_document(engine, ENTITY, other, {"version": 3})
+    assert hidden is not None
+    assert (hidden["docstatus"], hidden["version"]) == (2, 4)
+    assert hidden["deleted_at"] is not None
+    assert docs.documents(engine.tenant_id, ENTITY) == []
+
+    kept = UUID((await _widget(engine))["id"])
+    docs.deny(ENTITY, "delete")
+    with pytest.raises(errors.PermissionDenied):
+        await sdk.delete_document(engine, ENTITY, kept, {"version": 1})
+    assert len(docs.documents(engine.tenant_id, ENTITY)) == 1
+
+
 async def test_allow_on_submit_fields_stay_writable() -> None:
     docs = InMemoryDocuments(allow_on_submit={ENTITY: {"phone"}})
     with docs.install():

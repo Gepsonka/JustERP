@@ -76,6 +76,7 @@ ENTRY_TABLE: Final = Table(
         "exchange_rate",
         "unallocated_amount",
         "statement_line",
+        "statement_line_fingerprint",
         "modified_at",
         "version",
     ),
@@ -367,8 +368,8 @@ def statement_fingerprint(
 ) -> str:
     """Stable hash of one statement row for idempotent imports.
 
-    The canonical fields are normalised (trimmed text, integer/quantized
-    amount) and a per-file occurrence counter keeps genuinely identical
+    The canonical fields are normalised (trimmed text, an amount without
+    zeros at its end) and a per-file occurrence counter keeps genuinely identical
     transactions distinct while a re-import of the same file reproduces
     the same hashes.
     """
@@ -377,7 +378,7 @@ def statement_fingerprint(
             str(bank_account),
             line_date.isoformat(),
             " ".join(description.split()),
-            format(amount, "f"),
+            format(amount.normalize(), "f"),
             " ".join((reference or "").split()),
             str(occurrence),
         )

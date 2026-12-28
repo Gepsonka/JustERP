@@ -993,7 +993,7 @@ async def test_statement_import_defaults_a_blank_opening_balance_to_zero(
 async def test_an_import_with_the_wrong_dates_can_be_made_good(
     payments_tenants: dict[str, Any],
 ) -> None:
-    """The way that the dialog describes when the file was imported before."""
+    """Over the generic API: the lines one by one, then the statement."""
     tenants = payments_tenants
     app = app_for(tenants["users"]["admin"], ("Tenant Admin",))
     bank = await create_bank_account(app, account=tenants["accounts"]["6700"])

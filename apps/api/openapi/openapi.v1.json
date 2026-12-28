@@ -3273,6 +3273,21 @@
             "title": "Line Count",
             "type": "integer"
           },
+          "lines_with_payment": {
+            "default": 0,
+            "description": "If the file was imported before: lines that keep it from being replaced",
+            "title": "Lines With Payment",
+            "type": "integer"
+          },
+          "read_as": {
+            "default": [],
+            "description": "The first date and the first amount that depend on how the file writes them",
+            "items": {
+              "$ref": "#/components/schemas/ReadValue"
+            },
+            "title": "Read As",
+            "type": "array"
+          },
           "statement": {
             "additionalProperties": true,
             "title": "Statement",
@@ -5687,6 +5702,42 @@
         "title": "ReadAllResult",
         "type": "object"
       },
+      "ReadValue": {
+        "description": "A value of the file that could have been read as another one.",
+        "properties": {
+          "field": {
+            "enum": [
+              "date",
+              "amount"
+            ],
+            "title": "Field",
+            "type": "string"
+          },
+          "row": {
+            "description": "Row of the file; the headings are row 1",
+            "title": "Row",
+            "type": "integer"
+          },
+          "value": {
+            "description": "What it was read as: an ISO date or a plain number",
+            "title": "Value",
+            "type": "string"
+          },
+          "written": {
+            "description": "What the file has there",
+            "title": "Written",
+            "type": "string"
+          }
+        },
+        "required": [
+          "field",
+          "row",
+          "written",
+          "value"
+        ],
+        "title": "ReadValue",
+        "type": "object"
+      },
       "RecordTypeOut": {
         "description": "A record type and what the caller may give an account on it.",
         "properties": {
@@ -6934,6 +6985,19 @@
             ],
             "description": "Statement period start",
             "title": "Period Start"
+          },
+          "replaces": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Statement of the same bank account that is deleted, with its lines, first",
+            "title": "Replaces"
           },
           "source_file_name": {
             "anyOf": [
@@ -19157,7 +19221,7 @@
     },
     "/api/v1/payments/statements/import": {
       "post": {
-        "description": "Import a CSV batch; re-importing the same file returns the same statement.\n\n``created`` is false then, and nothing changed, whatever the settings say.",
+        "description": "Import a CSV batch; re-importing the same file returns the same statement.\n\n``created`` is false then, and nothing changed, whatever the settings say.\nTo correct a statement, name it in ``replaces``: it is deleted with its lines\nand the file imported in its place, or nothing changes. That is refused while\na line of it is matched or a payment was created from one.",
         "operationId": "payments_import_statement",
         "requestBody": {
           "content": {
@@ -19184,10 +19248,13 @@
             "description": "Bad mapping, bad row, inactive bank account or currency mismatch"
           },
           "403": {
-            "description": "No statement/line create grant or no bank account read grant"
+            "description": "No statement/line create or delete grant, or no bank account read"
           },
           "404": {
-            "description": "Unknown bank account in this tenant"
+            "description": "Unknown bank account, or no statement to replace"
+          },
+          "409": {
+            "description": "A line of the statement to replace has a payment"
           },
           "422": {
             "content": {

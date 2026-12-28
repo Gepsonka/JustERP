@@ -1,4 +1,5 @@
 import { defineFrontendModule, registerModuleCatalogs, type CatalogLoader } from "@justerp/engine";
+import { DeleteStatementAction } from "./DeleteStatementButton.js";
 import { ReconciliationPage } from "./ReconciliationPage.js";
 import { RegisterPaymentButton } from "./RegisterPaymentButton.js";
 
@@ -22,6 +23,7 @@ export default defineFrontendModule({
   slots: {
     "invoicing.SalesInvoice.form.actions": RegisterPaymentButton,
     "invoicing.PurchaseInvoice.form.actions": RegisterPaymentButton,
+    "payments.BankStatement.form.actions": DeleteStatementAction,
   },
   routes: [
     {

@@ -36,8 +36,10 @@ __all__ = [
     "SCORE_PARTIAL_AMOUNT",
     "SCORE_REFERENCE",
     "currency_places",
+    "lines_with_payment",
     "match_score",
     "match_statement_line",
+    "payment_from_line",
     "reconciliation_context",
     "reconciliation_summary",
     "refuse_second_payment",
@@ -134,6 +136,48 @@ async def _candidate_payments(
     return [dict(row) for row in rows]
 
 
+#: A payment ``p`` that was created from a line and still stands for it. One that
+#: another line took, or that was cancelled, does not count. The fingerprint says
+#: which line it was: the record may have been deleted and imported again since.
+_OPEN_PAYMENT: Final = (
+    "p.docstatus IN (0, 1) AND p.deleted_at IS NULL AND NOT EXISTS ("
+    " SELECT 1 FROM payments.bank_statement_line other WHERE other.tenant_id = p.tenant_id"
+    " AND other.payment_entry = p.id AND other.fingerprint <> p.statement_line_fingerprint"
+    " AND other.deleted_at IS NULL)"
+)
+
+
+async def lines_with_payment(
+    connection: asyncpg.Connection, *, tenant_id: UUID, statement_id: UUID
+) -> int:
+    """How many lines of a statement are matched, or had a payment created from them."""
+    count = await connection.fetchval(
+        "SELECT count(*) FROM payments.bank_statement_line line"
+        " WHERE line.tenant_id = $1 AND line.statement = $2 AND line.deleted_at IS NULL"
+        " AND (line.payment_entry IS NOT NULL OR EXISTS ("
+        " SELECT 1 FROM payments.payment_entry p WHERE p.tenant_id = line.tenant_id"
+        f" AND p.statement_line_fingerprint = line.fingerprint AND {_OPEN_PAYMENT}))",
+        tenant_id,
+        statement_id,
+    )
+    return int(count)
+
+
+async def payment_from_line(
+    connection: asyncpg.Connection, *, tenant_id: UUID, line_id: UUID
+) -> asyncpg.Record | None:
+    """``name`` and ``docstatus`` of the payment that was created from a line and stands."""
+    return await connection.fetchrow(
+        "SELECT p.name, p.docstatus FROM payments.payment_entry p"
+        " JOIN payments.bank_statement_line line ON line.tenant_id = p.tenant_id"
+        " AND line.fingerprint = p.statement_line_fingerprint"
+        f" WHERE p.tenant_id = $1 AND line.id = $2 AND {_OPEN_PAYMENT}"
+        " ORDER BY p.docstatus DESC, p.name LIMIT 1",
+        tenant_id,
+        line_id,
+    )
+
+
 async def refuse_second_payment(
     connection: asyncpg.Connection, *, tenant_id: UUID, line_id: UUID
 ) -> None:
@@ -141,19 +185,9 @@ async def refuse_second_payment(
 
     Under an approval workflow the line stays open until someone matches the
     approved payment, and a second click would pay twice; so would amending a
-    cancelled payment that was already replaced. A payment that another line
-    took, or that was cancelled, does not count. The caller holds the line's lock.
+    cancelled payment that was already replaced. The caller holds the line's lock.
     """
-    payment = await connection.fetchrow(
-        "SELECT p.name, p.docstatus FROM payments.payment_entry p"
-        " WHERE p.tenant_id = $1 AND p.statement_line = $2 AND p.docstatus IN (0, 1)"
-        " AND p.deleted_at IS NULL AND NOT EXISTS ("
-        " SELECT 1 FROM payments.bank_statement_line l WHERE l.tenant_id = p.tenant_id"
-        " AND l.payment_entry = p.id AND l.id <> $2 AND l.deleted_at IS NULL)"
-        " ORDER BY p.docstatus DESC, p.name LIMIT 1",
-        tenant_id,
-        line_id,
-    )
+    payment = await payment_from_line(connection, tenant_id=tenant_id, line_id=line_id)
     if payment is None:
         return
     name = str(payment["name"])

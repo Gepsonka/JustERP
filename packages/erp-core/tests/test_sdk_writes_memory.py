@@ -79,8 +79,8 @@ def test_sdk_version_announces_the_write_api() -> None:
     # ``erp_core.definitions``, 1.26.0 ``erp_core.time_zones``, 1.27.0
     # ``forget_copies``, ``keeps_copies``, ``record_name`` and ``ANY_RECORD``,
     # 1.28.0 ``query.qualified`` of an entity made in the app is a query in brackets,
-    # 1.30.0 ``enqueue_job``.
-    assert sdk.SDK_VERSION == "1.30.0"
+    # 1.30.0 ``enqueue_job``, 1.31.0 ``delete_document``.
+    assert sdk.SDK_VERSION == "1.31.0"
     assert callable(sdk.query.amount_currency)
     assert callable(sdk.query.places_sql)
     assert list(inspect.signature(sdk.query.row_to_document).parameters) == ["row", "spec"]
