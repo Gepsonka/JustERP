@@ -17,7 +17,7 @@ export function ModulePageLoading(): JSX.Element {
 }
 
 /**
- * A path no route answers, inside the shell (issues #254, #624). A module installed at run
+ * A path no route answers, inside the shell (issues 254, 624). A module installed at run
  * time brings its routes only once its code is in, so "not found" is said last: after what
  * decides which pages there are has arrived, and after ruling out a module that failed.
  */
