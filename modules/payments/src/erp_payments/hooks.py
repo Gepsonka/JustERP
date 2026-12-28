@@ -608,7 +608,7 @@ def bank_statement_line_hooks() -> dict[HookEvent, Hook]:
             document_id,
             tenant_id,
         )
-        if line is None:
+        if document_id is None or line is None:
             return
         if line["payment_entry"] is not None:
             raise errors.ValidationError(
