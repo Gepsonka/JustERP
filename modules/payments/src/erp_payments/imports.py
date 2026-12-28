@@ -15,7 +15,8 @@ over-precise cell is refused with its row number instead of being silently
 reinterpreted, and so is a file that can be read in more than one way. The file hash normalizes line
 endings, and line fingerprints exclude the statement so a re-export with
 overlapping dates skips the transactions already imported for that bank
-account.
+account. A statement that was read in the wrong way can be replaced, as long as
+no line of it has a payment (:mod:`erp_payments.statements`).
 """
 
 from __future__ import annotations
@@ -23,28 +24,30 @@ from __future__ import annotations
 import csv
 import hashlib
 import io
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from contextlib import suppress
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
-from typing import Any, Final
+from typing import Any, Final, Literal
 from uuid import UUID
 
 from erp_core import errors
 from erp_core.naming import allocate_name
-from erp_core.sdk import create_document, read_document, upsert_many
+from erp_core.sdk import create_document, delete_document, read_document, upsert_many
 from erp_core.sdk.written import (
     DATE_ORDERS,
     DECIMAL_SIGNS,
     DateOrder,
     DecimalSign,
     csv_delimiter,
+    cut_decimals,
     read_amount,
     read_date,
     read_number,
 )
 
+from erp_payments import matching
 from erp_payments.documents import (
     BANK_ACCOUNT,
     BANK_STATEMENT,
@@ -59,6 +62,7 @@ __all__ = [
     "ImportResult",
     "ParsedLine",
     "ParsedStatement",
+    "Reading",
     "import_statement",
     "parse_statement_csv",
 ]
@@ -83,20 +87,42 @@ class ParsedLine:
 
 
 @dataclass(frozen=True, slots=True)
+class Reading:
+    """A value of the file that is another one in another way of writing, and how it was read."""
+
+    field: Literal["date", "amount"]
+    row: int
+    written: str
+    value: str
+
+
+@dataclass(frozen=True, slots=True)
 class ParsedStatement:
-    """A parsed statement file, ready for the import orchestration."""
+    """A parsed statement file, ready for the import orchestration.
+
+    ``readings`` has the first date and the first amount that could have been
+    read differently. One mistyped value can prove the wrong way for a whole
+    file, so the person must see what became of the others.
+    """
 
     lines: tuple[ParsedLine, ...]
     source_hash: str
+    readings: tuple[Reading, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
 class ImportResult:
-    """Outcome of one statement import."""
+    """Outcome of one statement import.
+
+    Without ``created`` the file was imported before and ``statement`` is the
+    one it made then; ``lines_with_payment`` of its lines keep it from being replaced.
+    """
 
     statement: dict[str, Any]
     created: bool
     line_count: int
+    lines_with_payment: int = 0
+    readings: tuple[Reading, ...] = ()
 
 
 def normalize_csv_text(csv_text: str) -> str:
@@ -208,44 +234,85 @@ def _parse_description(raw: str, *, row: int) -> str:
     return " ".join(raw.split())
 
 
-def _mapped_rows(
-    normalized: str, mapping: dict[str, str], delimiter: str | None
-) -> list[tuple[int, dict[str, str]]]:
-    """The rows below the header that are not empty, by their number in the file."""
-    reader = csv.DictReader(
-        io.StringIO(normalized), delimiter=delimiter or csv_delimiter(normalized)
+def _refused(problem: str, code: str, **params: Any) -> errors.ValidationError:
+    """An error of the whole file, for the dialog as :func:`_row_error`."""
+    return errors.ValidationError(
+        f"Invalid statement import: {problem}", code=f"payments.import.{code}", params=params
     )
-    if reader.fieldnames is None:
-        raise errors.ValidationError(
-            "Invalid statement import: the file has no header row",
-            field_errors=[{"field": "csv", "message": "missing header row"}],
-        )
-    for canonical in (*REQUIRED_COLUMNS, *OPTIONAL_COLUMNS):
-        header = mapping.get(canonical)
-        if header is not None and header not in reader.fieldnames:
+
+
+type _Rows = list[tuple[int, list[str]]]
+
+
+def _table(normalized: str, delimiter: str) -> tuple[list[str], _Rows]:
+    """The headings, and the rows below that are not empty by their number in the file."""
+    grid = csv.reader(io.StringIO(normalized), delimiter=delimiter)
+    try:
+        filled = [
+            (number, cells)
+            for number, cells in enumerate(grid, start=1)
+            if any(cell.strip() for cell in cells)
+        ]
+    except csv.Error as exc:
+        raise _refused(f"the file is no CSV ({exc})", "no_csv") from exc
+    if not filled:
+        raise _refused("the file has no header row", "no_heading")
+    (_, heading), *rows = filled
+    for number, cells in rows:
+        if len(cells) > len(heading):  # An unquoted 1234,56 in a file with commas is two cells.
             raise errors.ValidationError(
-                f"Invalid statement import: column {header!r} is not in the file",
-                field_errors=[
-                    {"field": "mapping", "message": f"{canonical} names a missing column"}
-                ],
-            )
-    rows: list[tuple[int, dict[str, str]]] = []
-    for row_number, row in enumerate(reader, start=2):
-        if None in row:  # An unquoted 1234,56 in a file with commas is two cells.
-            raise errors.ValidationError(
-                f"Invalid statement row {row_number}: it has more cells than the header",
+                f"Invalid statement row {number}: it has more cells than the header",
                 code="payments.import.too_many_cells",
-                params={"row": str(row_number)},
+                params={"row": str(number)},
             )
-        if not any((value or "").strip() for value in row.values()):
+        cells.extend([""] * (len(heading) - len(cells)))
+    if len(rows) > MAX_IMPORT_ROWS:
+        raise _refused(f"at most {MAX_IMPORT_ROWS} rows", "too_many_rows", count=MAX_IMPORT_ROWS)
+    if not rows:
+        raise _refused("the file has no rows", "no_rows")
+    return heading, rows
+
+
+def _positions(heading: list[str], mapping: dict[str, str]) -> dict[str, int]:
+    """In which cell of a row each mapped field is."""
+    found = {}
+    for canonical in (*REQUIRED_COLUMNS, *OPTIONAL_COLUMNS):
+        name = mapping.get(canonical)
+        if not name:
             continue
-        if len(rows) >= MAX_IMPORT_ROWS:
-            raise errors.ValidationError(
-                f"Invalid statement import: at most {MAX_IMPORT_ROWS} rows",
-                field_errors=[{"field": "csv", "message": f"limit {MAX_IMPORT_ROWS} rows"}],
-            )
-        rows.append((row_number, {name: value or "" for name, value in row.items()}))
-    return rows
+        if name not in heading:
+            raise _refused(f"column {name!r} is not in the file", "column_missing", column=name)
+        if heading.count(name) > 1:
+            raise _refused(f"column {name!r} is in the file twice", "column_twice", column=name)
+        found[canonical] = heading.index(name)
+    return found
+
+
+def _refuse_cut_amounts(rows: _Rows, position: int) -> None:
+    """Refuse a file with commas between the cells that may have cut ``1234,56`` in two."""
+    pairs = [(cells[position], (cells[position + 1 :] or [""])[0]) for _, cells in rows]
+    cut = cut_decimals(pairs)
+    if cut is None:
+        return
+    (one, two), (row, _) = pairs[cut], rows[cut]
+    raise _row_error(
+        row, "amount", one, f"may be the first half of '{one},{two}'", reason="cut", next=two
+    )
+
+
+def _reading[Way](
+    field: Literal["date", "amount"],
+    cells: Sequence[tuple[int, str]],
+    read: Callable[[str, Way], object],
+    ways: tuple[Way, ...],
+    way: Way | None,
+) -> list[Reading]:
+    """The first value that means something else in another way, and what it means in ``way``."""
+    for row, raw in cells:
+        meanings = _meanings(raw, read, ways)
+        if way in meanings and len(set(meanings.values())) > 1:
+            return [Reading(field, row, raw.strip(), str(meanings[way]))]
+    return []
 
 
 def parse_statement_csv(
@@ -263,53 +330,70 @@ def parse_statement_csv(
     ``amount``, optional ``reference``) to the file's column headers.
     Without a ``delimiter`` the file shows it. Without a ``date_order`` or a
     ``decimal_sign`` the values must prove it: one of them can be read in one way
-    only, and it counts for all. A file that leaves it open is refused.
+    only, and it counts for all. A file that leaves it open is refused, and so is
+    one where a comma may have cut the amounts, unless ``decimal_sign`` is a point.
     The source hash covers the normalized file text, so importing the same
     file twice is idempotent. Lines are returned in file order; identical
     rows stay distinct through the per-file occurrence counter used when
     they are stored.
     """
     if len(csv_text.encode("utf-8")) > MAX_IMPORT_BYTES:
-        raise errors.ValidationError(
-            f"Invalid statement import: the file is larger than {MAX_IMPORT_BYTES} bytes",
-            field_errors=[{"field": "csv", "message": "file is too large"}],
+        raise _refused(
+            f"the file is larger than {MAX_IMPORT_BYTES} bytes",
+            "too_large",
+            megabytes=MAX_IMPORT_BYTES // 1_000_000,
         )
-    missing = [name for name in REQUIRED_COLUMNS if not mapping.get(name)]
-    if missing:
-        raise errors.ValidationError(
-            "Invalid statement import: missing column mapping",
-            field_errors=[{"field": "mapping", "message": f"map {', '.join(missing)}"}],
-        )
+    if not all(mapping.get(name) for name in REQUIRED_COLUMNS):
+        raise _refused("missing column mapping", "column_not_named")
     normalized = normalize_csv_text(csv_text)
-    rows = _mapped_rows(normalized, mapping, delimiter)
+    delimiter = delimiter or csv_delimiter(normalized)
+    heading, rows = _table(normalized, delimiter)
+    position = _positions(heading, mapping)
+    if delimiter == "," and decimal_sign != ".":
+        _refuse_cut_amounts(rows, position["amount"])
+    dates = [(number, cells[position["date"]]) for number, cells in rows]
+    amounts = [(number, cells[position["amount"]]) for number, cells in rows]
     if date_order is None:
-        dates = [(number, row[mapping["date"]]) for number, row in rows]
         date_order = _way_shown("date", dates, read_date, DATE_ORDERS)
     if decimal_sign is None:
-        amounts = [(number, row[mapping["amount"]]) for number, row in rows]
         decimal_sign = _way_shown("amount", amounts, read_number, DECIMAL_SIGNS)
+    reference = position.get("reference")
     lines = [
         ParsedLine(
-            description=_parse_description(row[mapping["description"]], row=number),
-            line_date=_parse_date(row[mapping["date"]], row=number, order=date_order),
+            description=_parse_description(cells[position["description"]], row=number),
+            line_date=_parse_date(cells[position["date"]], row=number, order=date_order),
             amount=_parse_amount(
-                row[mapping["amount"]], row=number, sign=decimal_sign, max_places=max_places
+                cells[position["amount"]], row=number, sign=decimal_sign, max_places=max_places
             ),
-            reference=(
-                row[mapping["reference"]].strip() or None if mapping.get("reference") else None
-            ),
+            reference=None if reference is None else cells[reference].strip() or None,
         )
-        for number, row in rows
+        for number, cells in rows
     ]
-    if not lines:
-        raise errors.ValidationError(
-            "Invalid statement import: the file has no rows",
-            field_errors=[{"field": "csv", "message": "at least one statement line is required"}],
-        )
     return ParsedStatement(
         lines=tuple(lines),
         source_hash=hashlib.sha256(normalized.encode("utf-8")).hexdigest(),
+        readings=(
+            *_reading("date", dates, read_date, DATE_ORDERS, date_order),
+            *_reading("amount", amounts, read_number, DECIMAL_SIGNS, decimal_sign),
+        ),
     )
+
+
+async def _remove_replaced(engine: Any, statement_id: UUID, *, bank_account_id: UUID) -> None:
+    """Delete the statement that an import takes the place of, with its lines."""
+    try:
+        replaced = await read_document(engine, BANK_STATEMENT, statement_id)
+    except errors.NotFound as exc:
+        raise errors.NotFound(
+            f"The statement to replace is gone: {statement_id}",
+            code="payments.error.statement_gone",
+        ) from exc
+    if str(replaced["bank_account"]) != str(bank_account_id):
+        raise errors.ValidationError(
+            "Invalid statement import: the statement to replace is of another bank account",
+            field_errors=[{"field": "replaces", "message": "must be of the same bank account"}],
+        )
+    await delete_document(engine, BANK_STATEMENT, statement_id, {"version": replaced["version"]})
 
 
 async def import_statement(
@@ -328,6 +412,7 @@ async def import_statement(
     source_file_name: str | None = None,
     period_start: date | None = None,
     period_end: date | None = None,
+    replaces: UUID | None = None,
 ) -> ImportResult:
     """Import one CSV batch idempotently and return its statement.
 
@@ -336,13 +421,14 @@ async def import_statement(
     transaction, and the same bank account + normalized file hash returns
     the existing statement instead of a duplicate. Lines already imported
     for the bank account are skipped even when they arrive in another
-    overlapping statement.
+    overlapping statement. ``replaces`` names a statement that is deleted first,
+    in the same transaction: a refused import leaves it as it is.
     """
     bank = await read_document(engine, BANK_ACCOUNT, bank_account_id)
     if not bool(bank.get("active")):
         raise errors.ValidationError(
             "Invalid statement import: the bank account is inactive",
-            field_errors=[{"field": "bank_account", "message": "enable the bank account first"}],
+            code="payments.import.account_inactive",
         )
     parsed = parse_statement_csv(
         csv_text=csv_text,
@@ -366,14 +452,23 @@ async def import_statement(
         bank_account_id,
         parsed.source_hash,
     )
-    if existing is not None:
+    if existing is not None and existing["id"] != replaces:
         count = await connection.fetchval(
             "SELECT count(*) FROM payments.bank_statement_line"
             " WHERE tenant_id = $1 AND statement = $2 AND deleted_at IS NULL",
             tenant_id,
             existing["id"],
         )
-        return ImportResult(statement=dict(existing), created=False, line_count=int(count))
+        return ImportResult(
+            statement=dict(existing),
+            created=False,
+            line_count=int(count),
+            lines_with_payment=await matching.lines_with_payment(
+                connection, tenant_id=tenant_id, statement_id=existing["id"]
+            ),
+        )
+    if replaces is not None:
+        await _remove_replaced(engine, replaces, bank_account_id=bank_account_id)
     currency = str(bank.get("currency_code") or "USD")
     statement_values: dict[str, Any] = {
         "bank_account": str(bank_account_id),
@@ -393,15 +488,8 @@ async def import_statement(
         statement_values["source_file_name"] = source_file_name
     statement = await create_document(engine, BANK_STATEMENT, statement_values)
     statement_id = UUID(str(statement["id"]))
-    existing_rows = await connection.fetch(
-        "SELECT fingerprint FROM payments.bank_statement_line"
-        " WHERE tenant_id = $1 AND bank_account = $2 AND deleted_at IS NULL",
-        tenant_id,
-        bank_account_id,
-    )
-    taken = {str(row["fingerprint"]) for row in existing_rows}
     occurrences: dict[tuple[Any, ...], int] = {}
-    fresh: list[tuple[str, ParsedLine, str]] = []
+    by_fingerprint: dict[str, ParsedLine] = {}
     for line in parsed.lines:
         key = (line.line_date, line.description, line.amount, line.reference)
         occurrence = occurrences.get(key, 0)
@@ -414,11 +502,26 @@ async def import_statement(
             reference=line.reference,
             occurrence=occurrence,
         )
-        if fingerprint in taken:
-            continue
-        taken.add(fingerprint)
-        line_name = await allocate_name(connection, tenant_id=tenant_id, series="BSL-.YYYY.-.#####")
-        fresh.append((line_name, line, fingerprint))
+        by_fingerprint.setdefault(fingerprint, line)
+    # The lock waits for a statement that is being deleted: its lines don't count.
+    existing_rows = await connection.fetch(
+        "SELECT fingerprint FROM payments.bank_statement_line"
+        " WHERE tenant_id = $1 AND bank_account = $2 AND fingerprint = ANY($3::text[])"
+        " AND deleted_at IS NULL ORDER BY id FOR KEY SHARE",
+        tenant_id,
+        bank_account_id,
+        list(by_fingerprint),
+    )
+    taken = {str(row["fingerprint"]) for row in existing_rows}
+    fresh = [
+        (
+            await allocate_name(connection, tenant_id=tenant_id, series="BSL-.YYYY.-.#####"),
+            line,
+            fingerprint,
+        )
+        for fingerprint, line in by_fingerprint.items()
+        if fingerprint not in taken
+    ]
     created = 0
     if fresh:
         # One statement per batch for the whole file. The dedup key is the
@@ -451,4 +554,6 @@ async def import_statement(
             tenant_id=tenant_id,
         )
         created = len(inserted)
-    return ImportResult(statement=statement, created=True, line_count=created)
+    return ImportResult(
+        statement=statement, created=True, line_count=created, readings=parsed.readings
+    )

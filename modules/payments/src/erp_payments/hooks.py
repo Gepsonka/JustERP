@@ -45,6 +45,7 @@ from erp_payments.documents import (
     validate_account,
 )
 from erp_payments.money import to_decimal
+from erp_payments.statements import delete_statement_lines
 
 __all__ = [
     "PLAN_ATTR",
@@ -477,7 +478,7 @@ def bank_account_hooks() -> dict[HookEvent, Hook]:
 
 
 def bank_statement_hooks() -> dict[HookEvent, Hook]:
-    """Validate statement dates and normalize its currency."""
+    """Validate statement dates, normalize its currency, delete its lines with it."""
 
     async def validate_statement(doc: Any, ctx: Any) -> None:
         del ctx
@@ -511,8 +512,15 @@ def bank_statement_hooks() -> dict[HookEvent, Hook]:
                 ],
             )
 
+    async def delete_lines(doc: Any, ctx: Any) -> None:
+        del doc
+        engine, _, document_id = _request_state(ctx, BANK_STATEMENT)
+        if document_id is not None:
+            await delete_statement_lines(engine, document_id)
+
     validate_statement.__name__ = "validate_statement_bank_statement"
-    return {"validate": validate_statement}
+    delete_lines.__name__ = "delete_lines_bank_statement"
+    return {"validate": validate_statement, "before_delete": delete_lines}
 
 
 def bank_statement_line_hooks() -> dict[HookEvent, Hook]:

@@ -96,10 +96,45 @@ closing balance, written as in your language.
 Over the API these are `decimal_sign` and `date_order`. If you leave them out, the
 same rule applies.
 
+If a date or an amount could also have been read as another one, the dialog shows
+after the import what became of the first of them: “03.04.2026” in row 2 was read as
+March 4, 2026. Look at it, because one mistyped `04.13.2026` makes the month come
+first in the whole file. Over the API it is `read_as`.
+
+In a file with commas between the cells, an amount such as `1234,56` needs quotes
+around it. Without them it is two cells. If the column behind the amounts has only
+one or two digits in every row that has something there, the file is refused:
+the importer can't know whether they are the decimals. Put the quotes in, or choose
+the decimal point if they are values of their own.
+
+### Correcting a statement
+
 Importing the same file again changes nothing, and the dialog says so (`created`
-is `false` over the API). A statement that was imported in the wrong way can't be
-corrected in the app yet. Over the API it can, as long as no line of it is
-matched: delete its lines, then the statement, and import the file again.
+is `false` over the API). To correct a statement that was read in the wrong way:
+
+1. Import the file again with the right settings.
+2. The dialog says that the file was imported before. Choose **Replace statement**
+   and confirm.
+
+The statement is deleted with all of its lines, also those that were entered by
+hand, and the file takes its place under a new number. If the file is refused, the
+old statement stays.
+
+**Delete statement** on the reconciliation page or on the statement's own page
+deletes it with its lines, for example when the file went into the wrong bank
+account. Both need the right to delete statements and statement lines, which Tenant
+Admin, Payments Manager and Bank Reconciliation have.
+
+A statement stays as long as one of its lines has a payment. Undo the match first.
+If the payment was created from the line, cancel it too, or delete its draft.
+
+If two files overlap, the lines that they share belong to the statement that was
+imported first. After you delete that one, import the later file again and replace
+its statement: that brings the shared lines back.
+
+Over the API, name the statement in `replaces` when you import a file, also a
+corrected one, or delete the statement like any other record:
+`DELETE /api/v1/resource/payments.BankStatement/{id}`.
 
 ## Reconciliation
 

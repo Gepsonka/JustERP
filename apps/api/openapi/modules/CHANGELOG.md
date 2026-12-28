@@ -54,6 +54,13 @@ Stable prefix `/api/v1/invoicing` (plus the `/api/v1/m/invoicing` mount).
 
 Stable prefix `/api/v1/payments` (plus the `/api/v1/m/payments` mount).
 
+- Correcting a statement (issue #590), additive: `POST /statements/import` takes
+  `replaces`, the statement that is deleted with its lines for the file to take its
+  place (`404` if it is gone, `409` while a line of it has a payment). The answer
+  gains `lines_with_payment` and `read_as`. Deleting a `payments.BankStatement`
+  deletes its lines too; it was refused while it had any. A file with commas
+  between the cells that may have cut the amounts in two is a `400`.
+
 - Statement files as written (issue #546). Breaking:
   `POST /statements/import` takes `decimal_sign` (`,` or `.`) and `date_order`
   (`ymd`, `dmy` or `mdy`) in place of `decimal_separator`,
