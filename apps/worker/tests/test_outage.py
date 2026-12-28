@@ -417,12 +417,14 @@ async def test_a_claim_that_was_cut_off_lets_the_others_claim(
     connection = await asyncpg.connect(DSN)
     with acting_as(Component.WORKER):
         claim = asyncio.create_task(job_queue.claim_in_turn(connection, world.queue, vt=60))
-        await asyncio.wait_for(stuck.wait(), PATIENCE)
-        async with asyncio.timeout(PATIENCE):
-            assert await job_queue.claim_in_turn(world.admin, world.queue, vt=60)
-    claim.cancel()
-    await asyncio.gather(claim, return_exceptions=True)
-    connection.terminate()
+        try:
+            await asyncio.wait_for(stuck.wait(), PATIENCE)
+            async with asyncio.timeout(PATIENCE):
+                assert await job_queue.claim_in_turn(world.admin, world.queue, vt=60)
+        finally:  # it would lock out the end of the test as well
+            connection.terminate()
+            claim.cancel()
+            await asyncio.gather(claim, return_exceptions=True)
 
 
 def test_the_pauses_grow_to_half_a_minute() -> None:

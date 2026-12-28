@@ -86,6 +86,11 @@ async def test_a_child_answers() -> None:
     assert not live_children
 
 
+async def test_a_limit_beyond_every_number_of_the_system_does_no_harm() -> None:
+    """A setting with a few zeros too many must not make every PDF fail."""
+    assert await run_child(SCRIPT, b"answer", limits(megabytes=10**15), "echo") == b"answer"
+
+
 async def test_what_a_library_prints_is_no_part_of_the_answer() -> None:
     assert await run_child(SCRIPT, b"answer", limits(), "noisy") == b"answer"
 
