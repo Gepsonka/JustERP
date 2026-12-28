@@ -138,7 +138,8 @@ seconds even if a handler ignores the cancellation.
 Every loop waits by itself (`erp_worker.database`): it logs once that the
 database is away and once that it is back, and tries again after 1, 2, 4, 8, 16
 and then every 30 seconds. `GET /ready` on `WORKER_HEALTH_PORT` answers 503
-meanwhile, `GET /health` 200. Nothing needs a restart. "Too many clients", a
+meanwhile, `GET /health` 200; the log says `/ready answers 503:` once, with each
+loop that has no database and why. Nothing needs a restart. "Too many clients", a
 server that is starting, one that only reads (after a failover) and a refused
 password count as away too, so look at the reason in the log.
 

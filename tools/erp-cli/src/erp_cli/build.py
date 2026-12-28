@@ -1882,11 +1882,10 @@ services:
     restart: on-failure
     # Unhealthy while the database is away; nothing restarts it for that.
     healthcheck:
+      # CMD-SHELL, not a list: podman 4 splits the arguments of a list at their spaces.
       test:
-        - CMD
-        - python
-        - -c
-        - "import urllib.request as r; r.urlopen('http://127.0.0.1:8004/ready', timeout=4)"
+        - CMD-SHELL
+        - python -c "import urllib.request as r; r.urlopen('http://127.0.0.1:8004/ready', None, 4)"
       interval: 30s
       timeout: 5s
       retries: 3
