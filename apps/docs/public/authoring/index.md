@@ -889,7 +889,7 @@ uv run erp modules list
 uv run erp metadata compile --check
 ```
 
-`metadata compile --check` recompiles every module's YAML and fails on
+`metadata compile --check` recompiles every module's metadata and fails on
 drift — run it after every metadata edit.
 
 Create a tenant first if you do not have one (local stack, with the auth
