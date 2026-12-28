@@ -163,6 +163,8 @@
   "invoicing.SalesInvoice.views.form.sec_totals.label": "Totals",
   "invoicing.SalesInvoice.views.form.sec_notes.label": "Notes",
   "invoicing.error.due_before_posting": "The due date must be on or after the posting date.",
+  "invoicing.error.posting_year": "The posting date must be in a year from {first} to {last}.",
+  "invoicing.error.retention_years": "Years to keep issued invoices: enter a number from 1 to {limit}.",
   "invoicing.error.base_currency_fixed": "The base currency cannot be changed from {currency}: the ledger already has entries, and their amounts are stated in {currency}. To keep the books in another currency, set up a new tenant and enter the closing balances there.",
   "invoicing.error.base_currency_company": "The base currency cannot be changed here: the currency of {company} applies ({currency}), and the next posting fixes it. To use another currency, change the currency of {company} first.",
   "invoicing.error.base_currency_drafts": "The base currency cannot be changed from {currency} yet. Draft journal entries with foreign-currency lines: {count}. Their amounts were converted to {currency}. Delete these drafts, change the base currency, then enter them again.",
@@ -262,6 +264,7 @@
   "invoicing.hint.too_long.party_address_country": "The customer's country is too long for an invoice, so it was left out. Enter a shorter one.",
   "invoicing.hint.too_long.uom": "The unit of “{item}” is too long for an invoice, so the line has none. Enter a shorter one.",
   "invoicing.InvoiceSettings.fields.retention_years.label": "Years to keep issued invoices",
+  "invoicing.InvoiceSettings.fields.retention_years.help": "Counted from the end of the year of the posting date. Until then, issued invoices keep the personal data of an anonymized customer or supplier. If you lower the number, the next night erases it for good on the invoices whose time is then over.",
   "invoicing.InvoiceSettings.views.form.sec_retention.label": "Keeping invoices",
   "invoicing.retention.reason": "issued invoices must be kept by law"
 }

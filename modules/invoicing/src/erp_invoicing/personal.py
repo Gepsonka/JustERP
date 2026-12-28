@@ -9,7 +9,7 @@ the company sets. After them it loses the copy as well.
 from __future__ import annotations
 
 from collections.abc import Collection, Mapping
-from datetime import date
+from datetime import MAXYEAR, date
 from typing import Any, Final
 from uuid import UUID
 
@@ -55,6 +55,10 @@ class InvoiceCopies:
         )
         last = years or DEFAULT_RETENTION_YEARS
         return {
-            row["id"]: (str(row["name"]), date(row["posting_date"].year + last, 12, 31))
+            row["id"]: (
+                str(row["name"]),
+                # A mistyped year may lead past the last one that a date can have.
+                date(min(row["posting_date"].year + last, MAXYEAR), 12, 31),
+            )
             for row in rows
         }

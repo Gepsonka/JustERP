@@ -132,9 +132,10 @@ The number of rows you confirm does not include them.
 
 **After that time the copy goes by itself.** A job looks every night at the
 invoices that finished runs left, with the years that are set on that day. It also finds
-invoices that were amended and issued after the run. It leaves drafts alone: a
-draft you make by amending a kept invoice has the old name again, so issue it or
-delete it. If the run was asked to delete attachments, those of the invoice go now
+invoices that were amended and issued after the run. A draft you make by amending a
+kept invoice has the old name again; it loses it together with that invoice. Other
+drafts are left alone. The job works in portions of 500 invoices. What one night has no time for,
+the next one goes on with. If the run was asked to delete attachments, those of the invoice go now
 too. The run's result lists what was done (`erased_later`), and
 `anonymization_log` has a row for it. Like every run, it also deletes the
 export and report files of the tenant.

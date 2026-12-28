@@ -42,7 +42,8 @@ export function CustomerField(props: WidgetProps): JSX.Element | null {
     const picked = typeof value === "string" && value !== "" ? value : null;
     props.onChange(picked);
     if (picked === null || picked === id || setFormValue === undefined) return;
-    for (const field of FILLED_FIELDS) setFormValue(field, null);
+    // Whoever saves before the answer is there gets the details from the server.
+    for (const field of FILLED_FIELDS) setFormValue(field, null, { unknown: true });
     setFormValue("customer", names.current.get(picked) ?? null);
     const details = await fetchBillingDetails(picked).catch(() => null);
     const now = form.current;

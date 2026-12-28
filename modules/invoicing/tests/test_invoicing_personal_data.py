@@ -7,6 +7,7 @@ retention time is over; the run says so, and the daily job finishes it.
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
@@ -138,8 +139,16 @@ async def _daily_job(tenant_id: UUID) -> dict[str, Any]:
     from erp_compliance.jobs import erase_kept_records
 
     admin = await connect_admin()
+
+    @asynccontextmanager
+    async def transaction() -> AsyncIterator[Any]:
+        async with admin.transaction():
+            yield SimpleNamespace(connection=admin, tenant_id=tenant_id)
+
     try:
-        return await erase_kept_records(SimpleNamespace(connection=admin, tenant_id=tenant_id))
+        return await erase_kept_records(
+            SimpleNamespace(transaction=transaction, tenant_id=tenant_id)
+        )
     finally:
         await admin.close()
 
@@ -336,6 +345,10 @@ async def test_unusable_years_are_refused(world: dict[str, Any], years: int) -> 
     response = await _patch_settings(world["app"], current.json(), years)
 
     assert response.status_code == 400, response.text
+    assert response.json()["errors"][0]["field"] == "retention_years"
+    assert response.json()["detail"] == (
+        "Years to keep issued invoices: enter a number from 1 to 100."
+    )
 
 
 async def test_the_daily_job_erases_them_when_the_time_is_over(world: dict[str, Any]) -> None:
@@ -476,6 +489,77 @@ async def test_an_invoice_amended_after_the_run_is_erased_too(world: dict[str, A
     assert await _daily_job(tenant_id) == {"records_erased": 2, "runs_failed": 0}
 
     assert _copy(await _get(app, SALES, submitted.json()["id"])) == EMPTY
+
+
+async def _amended(app: Any, invoice: dict[str, Any]) -> dict[str, Any]:
+    """The draft that corrects an issued invoice."""
+    cancelled = await cancel_doc(app, SALES, invoice)
+    assert cancelled.status_code == 200, cancelled.text
+    amended = await api_request(
+        app,
+        "POST",
+        f"/api/v1/resource/{SALES}/{invoice['id']}/actions/amend",
+        json={"version": cancelled.json()["version"]},
+    )
+    assert amended.status_code in (200, 201), amended.text
+    return amended.json()
+
+
+async def test_a_draft_amended_from_a_kept_invoice_goes_with_it(world: dict[str, Any]) -> None:
+    app, customer, tenant_id = world["app"], world["customer"], world["tenant_id"]
+    date = f"{THIS_YEAR - 2}-05-05"
+    first, second = [await _issued(app, customer, posting_date=date) for _ in range(2)]
+    await _anonymize(app, CUSTOMER, customer["id"])
+    draft = await _amended(app, first)
+    deleted = await _amended(app, second)
+    await _deleted(app, deleted)
+    # Somebody else's details, though the record is still named: that is new work.
+    other = await _invoice(app, customer | {"customer_name": "Nora New"}, **EMPTY)
+    assert (draft["customer"], _copy(draft)) == ("Eva Example", COPY)
+
+    assert await _daily_job(tenant_id) == {"records_erased": 0, "runs_failed": 0}
+    assert (await _get(app, SALES, draft["id"]))["customer"] == "Eva Example"
+    await _keep_for(app, 1)
+    assert await _daily_job(tenant_id) == {"records_erased": 4, "runs_failed": 0}
+
+    after = await _get(app, SALES, draft["id"])
+    assert (after["docstatus"], after["customer"], _copy(after)) == (0, REDACTED, EMPTY)
+    for record in (draft, deleted):
+        assert "Eva Example" not in await _history(record["id"])
+    assert (await _get(app, SALES, other["id"]))["customer"] == "Nora New"
+
+
+async def test_an_invoice_deleted_after_the_run_is_erased_too(world: dict[str, Any]) -> None:
+    app, customer, tenant_id = world["app"], world["customer"], world["tenant_id"]
+    issued = await _issued(app, customer, posting_date=f"{THIS_YEAR - 2}-05-05")
+    await _anonymize(app, CUSTOMER, customer["id"])
+    submitted = await submit_doc(app, SALES, await _amended(app, issued))
+    cancelled = await cancel_doc(app, SALES, submitted.json())
+    await _deleted(app, cancelled.json())
+
+    await _keep_for(app, 1)
+    assert await _daily_job(tenant_id) == {"records_erased": 2, "runs_failed": 0}
+
+    assert _copy(await _raw_invoice(submitted.json()["id"])) == EMPTY
+
+
+async def test_a_mistyped_year_does_not_stop_the_run(world: dict[str, Any]) -> None:
+    app, customer = world["app"], world["customer"]
+    issued = await _issued(app, customer)
+    admin = await connect_admin()
+    try:
+        # Such a date is refused now; an invoice can still have it from before.
+        await admin.execute(
+            "UPDATE invoicing.sales_invoice SET posting_date = '9995-01-01' WHERE id = $1",
+            UUID(issued["id"]),
+        )
+    finally:
+        await admin.close()
+
+    preview = await _preview(app, CUSTOMER, customer["id"])
+
+    [kept] = preview["preview"]["entities"][SALES]["kept"]
+    assert kept["until"] == "9999-12-31"
 
 
 async def test_with_invoicing_switched_off_the_job_waits(world: dict[str, Any]) -> None:

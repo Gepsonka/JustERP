@@ -96,6 +96,7 @@ __all__ = [
     "erase",
     "execute_run",
     "files_left",
+    "personal_columns",
     "placeholder_for",
 ]
 
@@ -674,6 +675,11 @@ async def describe_record(
         "name": document.get("name"),
         "title": None if title is None else str(title),
     }
+
+
+async def personal_columns(engine: common.EngineHandle, entity_key: str) -> list[str]:
+    """The columns of an entity that a run empties."""
+    return [column.name for column in (await _personals(engine, entity_key)).columns]
 
 
 async def files_left(engine: common.EngineHandle) -> list[str]:

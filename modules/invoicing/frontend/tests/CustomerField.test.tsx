@@ -65,10 +65,16 @@ function form(): Record<string, unknown> {
   return JSON.parse(screen.getByTestId("values").textContent) as Record<string, unknown>;
 }
 
+/** Fields whose value is still to come, as the form was told. */
+const unknown = new Set<string>();
+
 function Form({ initial }: { initial: Record<string, unknown> }): JSX.Element {
   const [values, setValues] = useState(initial);
-  const write = (field: string, value: unknown): void =>
+  const write = (field: string, value: unknown, options?: { unknown?: boolean }): void => {
+    if (options?.unknown === true) unknown.add(field);
+    else unknown.delete(field);
     setValues((current) => ({ ...current, [field]: value }));
+  };
   return (
     <I18nProvider initialLanguage="en">
       <CustomerField
@@ -102,6 +108,7 @@ async function pick(name: string): Promise<void> {
 }
 
 afterEach(() => {
+  unknown.clear();
   vi.unstubAllGlobals();
 });
 
@@ -128,8 +135,13 @@ describe("CustomerField", () => {
     const cleared = { customer: "Beta", tax_number: null, party_city: null };
     await waitFor(() => expect(form()).toMatchObject({ customer_id: "b1", ...cleared }));
     expect(form().party_postal_code).toBeNull();
+    // Whoever saves now leaves them out, and the server fills them in.
+    expect([...unknown].sort()).toEqual(
+      ["tax_number", "party_city", ...Object.keys(ADDRESS)].sort(),
+    );
     answer({ ...ADDRESS, ...DETAILS.b1 });
     await waitFor(() => expect(form().tax_number).toBe("TAX-B"));
+    expect([...unknown]).toEqual([]);
   });
 
   it("ignores the answer for a customer who is not the chosen one any more", async () => {

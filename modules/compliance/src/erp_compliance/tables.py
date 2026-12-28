@@ -604,14 +604,14 @@ async def update_result(
     )
 
 
-async def runs_with_kept_records(connection: Any, *, tenant_id: UUID) -> list[dict[str, Any]]:
-    """Finished runs that had to keep records, oldest first."""
+async def runs_with_kept_records(connection: Any, *, tenant_id: UUID) -> list[UUID]:
+    """Finished runs that still have to come back to records, oldest first."""
     rows = await connection.fetch(
-        "SELECT * FROM compliance.anonymization_run WHERE tenant_id = $1 AND status = 'done'"
+        "SELECT id FROM compliance.anonymization_run WHERE tenant_id = $1 AND status = 'done'"
         " AND (result ->> 'kept_rows')::int > 0 ORDER BY finished_at, id",
         tenant_id,
     )
-    return [_render(row) for row in rows]
+    return [row["id"] for row in rows]
 
 
 async def fail_run(connection: Any, *, tenant_id: UUID, run_id: UUID, error: str) -> None:

@@ -163,6 +163,8 @@
   "invoicing.SalesInvoice.views.form.sec_totals.label": "Összegek",
   "invoicing.SalesInvoice.views.form.sec_notes.label": "Megjegyzések",
   "invoicing.error.due_before_posting": "Az esedékesség dátuma nem lehet korábbi a könyvelési dátumnál.",
+  "invoicing.error.posting_year": "A könyvelési dátum éve {first} és {last} közötti lehet.",
+  "invoicing.error.retention_years": "Kiállított számlák megőrzése (év): 1 és {limit} közötti számot adjon meg.",
   "invoicing.error.base_currency_fixed": "Az alappénznem nem módosítható erről: {currency}. A főkönyvben már vannak tételek, és az összegeik ebben a pénznemben vannak megadva. Ha a könyvelést más pénznemben kell vezetni, hozzon létre új bérlőt, és ott rögzítse a záróegyenlegeket.",
   "invoicing.error.base_currency_company": "Az alappénznem itt nem módosítható: {company} pénzneme érvényes ({currency}), és a következő könyvelés rögzíti. Más pénznemhez előbb a vállalat pénznemét módosítsa: {company}.",
   "invoicing.error.base_currency_drafts": "Az alappénznem egyelőre nem módosítható erről: {currency}. Devizás sort tartalmazó naplótétel-piszkozatok száma: {count}. Az összegeiket {currency} pénznemre számították át. Törölje ezeket a piszkozatokat, módosítsa az alappénznemet, majd rögzítse őket újra.",
@@ -262,6 +264,7 @@
   "invoicing.hint.too_long.party_address_country": "Túl hosszú a számlához, ezért kimaradt az ügyfél címéből: ország. Írjon be rövidebbet.",
   "invoicing.hint.too_long.uom": "Túl hosszú a számlához, ezért kimaradt a sorból ennek a tételnek a mértékegysége: „{item}”. Írjon be rövidebbet.",
   "invoicing.InvoiceSettings.fields.retention_years.label": "Kiállított számlák megőrzése (év)",
+  "invoicing.InvoiceSettings.fields.retention_years.help": "A könyvelési dátum évének végétől számítva. A kiállított számlák addig megőrzik az anonimizált ügyfél vagy szállító személyes adatait. Ha csökkenti a számot, a következő éjszaka véglegesen törlődnek azokról a számlákról, amelyek ideje így már lejárt.",
   "invoicing.InvoiceSettings.views.form.sec_retention.label": "Számlák megőrzése",
   "invoicing.retention.reason": "a kiállított számlákat a törvény szerint meg kell őrizni"
 }

@@ -46,6 +46,7 @@ import { useNavigate } from "react-router-dom";
 import { getApi } from "../app/api.js";
 import { recordPath } from "../app/recordPath.js";
 import { failureToRepeat } from "../engine/writeFailure.js";
+import { ModuleWrites } from "./moduleWrites.js";
 
 /** Lifecycle states (§11): 0 Draft, 1 Submitted, 2 Cancelled. */
 export type DocLifecycleStatus = 0 | 1 | 2;
@@ -94,7 +95,7 @@ function isEmpty(field: FieldDef, value: unknown): boolean {
  * `null` empties a field, so it goes out only for one that had a value in
  * `before` and has none now. A field that was empty all along is left out: a
  * new document then gets what the server fills in, and an update stays silent
- * about it.
+ * about it. `writes` knows what widgets did to other fields, see {@link ModuleWrites}.
  *
  * Attachment widgets hold stored references (`AttachmentRef`), but the API
  * speaks id lists: `attachment` fields submit `string[]`, `image` fields one
@@ -105,13 +106,16 @@ export function submitPayload(
   meta: EntityMeta,
   values: Record<string, unknown>,
   before: Record<string, unknown>,
+  writes: ModuleWrites = new ModuleWrites(),
 ): Record<string, unknown> {
   const payload: Record<string, unknown> = {};
   for (const field of meta.fields) {
-    if (!isEditableField(field)) continue;
+    if (!isEditableField(field) || writes.isUnknown(field.name)) continue;
     const value = wireValue(field, values[field.name]);
     if (!isEmpty(field, value)) payload[field.name] = value;
-    else if (!isEmpty(field, before[field.name])) payload[field.name] = null;
+    else if (!isEmpty(field, before[field.name]) || writes.isFilled(field.name)) {
+      payload[field.name] = null;
+    }
   }
   return payload;
 }
@@ -540,14 +544,16 @@ export function useDocumentActions({
     reset: resetForm,
     formState: { isDirty, isSubmitting, errors, defaultValues: startedFrom },
   } = form;
+  const [writes] = useState(() => new ModuleWrites());
   const reset = useCallback(
-    (values?: Record<string, unknown>): void => {
+    (values?: Record<string, unknown>, keep?: ReadonlySet<string>): void => {
+      writes.forget(keep);
       // They were typed for the values that go away here, and so was a save
       // or an action that waits for them.
       links.cancelAll();
       resetForm(values);
     },
-    [links, resetForm],
+    [links, resetForm, writes],
   );
   /** A typed name is unsaved input too, though the form's values do not have it yet. */
   const hasTypedLinks = useSyncExternalStore(links.subscribe, links.all).size > 0;
@@ -581,7 +587,7 @@ export function useDocumentActions({
         .filter(isEditableField)
         .map((field) => ({ field, value: form.getValues<string>(field.name) }))
         .filter(({ field, value }) => isEdit(field, value));
-      reset(values);
+      reset(values, new Set(edits.map(({ field }) => field.name)));
       for (const { field, value } of edits) {
         form.setValue(field.name, value, { shouldDirty: true });
       }
@@ -922,7 +928,7 @@ export function useDocumentActions({
   async function saveDocument(values: Record<string, unknown>): Promise<Document | null> {
     setServerError(null);
     setRetry(null);
-    const changes = submitPayload(meta, values, startedFrom ?? initial);
+    const changes = submitPayload(meta, values, startedFrom ?? initial, writes);
     const payload = Object.fromEntries(
       Object.entries(changes).filter(([name]) => !lock.fields.has(name)),
     );
@@ -1008,7 +1014,7 @@ export function useDocumentActions({
     }
     const found = createdEarlier.current;
     try {
-      const changes = submitPayload(meta, values, found.sent);
+      const changes = submitPayload(meta, values, found.sent, writes);
       return await found.updates.run(changes, Number(found.record.version));
     } catch (caught) {
       // Whoever gives up now should know that there is a record. After a
@@ -1183,6 +1189,7 @@ export function useDocumentActions({
     onLifecycleAction,
     onReload,
     takeHeldUpdate,
+    writes,
   };
 }
 

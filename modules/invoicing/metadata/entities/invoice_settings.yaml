@@ -62,6 +62,11 @@ fields:
     description: >-
       How long the law makes you keep them, counted from the end of the year of the posting
       date. Anonymizing a customer or supplier leaves issued invoices as they are until then
+    options:
+      help: >-
+        Counted from the end of the year of the posting date. Until then, issued invoices keep
+        the personal data of an anonymized customer or supplier. If you lower the number, the
+        next night erases it for good on the invoices whose time is then over.
 
 checks:
   - name: ck_invoice_settings_retention_years

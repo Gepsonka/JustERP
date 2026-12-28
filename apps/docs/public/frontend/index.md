@@ -55,7 +55,10 @@ accessible label.
 `setFormValue(field, value)` writes another field of the form, for a value that
 brings others along: picking a customer on an invoice fills in the address. Only
 a form passes it, not a table row. Write the other fields in the same moment as
-your own, or a quick save sends half of each.
+your own, or a quick save sends half of each. If their values are still to come,
+empty the fields with `setFormValue(field, null, { unknown: true })`: a save before then
+leaves them out, so the server decides. When the person empties a field that you
+filled in, the form sends `null`, also on a new document.
 
 A widget calls `onChange(null)` when the person empties the field; the form then
 sends `null`. Offer a way to do that, by mouse and by keyboard, unless

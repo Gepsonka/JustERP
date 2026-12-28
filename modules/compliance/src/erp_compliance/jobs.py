@@ -15,6 +15,7 @@ after their time is over (issue #527).
 from __future__ import annotations
 
 import logging
+import time
 from typing import Any, Final
 from uuid import UUID
 
@@ -46,6 +47,8 @@ PURGE_CRON: Final = "0 1 * * *"
 
 ERASE_JOB: Final = "compliance.erase_kept_records"
 ERASE_CRON: Final = "30 1 * * *"
+#: Seconds; new portions start in the first two thirds of them.
+ERASE_TIMEOUT: Final = 900.0
 
 
 @scheduled(
@@ -99,36 +102,52 @@ async def purge_expired(ctx: Any) -> dict[str, Any]:
     ERASE_CRON,
     name=ERASE_JOB,
     queue="default",
-    timeout=900.0,
+    timeout=ERASE_TIMEOUT,
     retries=1,
     base_delay_seconds=60.0,
     backoff="constant",
     registry=jobs,
     schedule_registry=schedules,
+    transaction=False,
 )
 async def erase_kept_records(ctx: Any) -> dict[str, Any]:
-    """Anonymize the records of finished runs whose time to be kept is over (per tenant)."""
-    connection = ctx.connection
+    """Anonymize the records of finished runs whose time to be kept is over (per tenant).
+
+    Each portion has a transaction of its own, so what is done stays done. What
+    this night has no time for, the next one goes on with.
+    """
     tenant_id = UUID(str(ctx.tenant_id))
+    stop = time.monotonic() + ERASE_TIMEOUT * 2 / 3
+    async with ctx.transaction() as tx:
+        waiting = await compliance_tables.runs_with_kept_records(tx.connection, tenant_id=tenant_id)
     erased = failed = 0
-    for run in await compliance_tables.runs_with_kept_records(connection, tenant_id=tenant_id):
-        engine = EngineHandle(
-            tx=EngineTransaction(connection, tenant_id=tenant_id),
-            registries=EngineRegistries(
-                controllers=ControllerRegistry(),
-                hooks=HookRegistry(),
-                services=get_service_registry(),
-            ),
-            tenant_id=tenant_id,
-            # Who confirmed the run. It reads nothing with their rights.
-            user_id=UUID(str(run["requested_by"])),
-            roles=(),
-        )
-        try:
-            async with connection.transaction():
-                erased += await kept.erase_due(engine, run)
-        except Exception:
-            # The next run is about somebody else; this one is tried again tomorrow.
-            logger.exception("compliance: kept records of run %s stay for now", run["id"])
-            failed += 1
+    for run_id in waiting:
+        more = True
+        while more and time.monotonic() < stop:
+            try:
+                async with ctx.transaction() as tx:
+                    count, more = await _erase_portion(tx.connection, tenant_id, run_id)
+                erased += count
+            except Exception:
+                # The next run is about somebody else; this one is tried again tomorrow.
+                logger.exception("compliance: kept records of run %s stay for now", run_id)
+                failed += 1
+                more = False
     return {"records_erased": erased, "runs_failed": failed}
+
+
+async def _erase_portion(connection: Any, tenant_id: UUID, run_id: UUID) -> tuple[int, bool]:
+    run = await compliance_tables.get_run(connection, tenant_id=tenant_id, run_id=run_id)
+    engine = EngineHandle(
+        tx=EngineTransaction(connection, tenant_id=tenant_id),
+        registries=EngineRegistries(
+            controllers=ControllerRegistry(),
+            hooks=HookRegistry(),
+            services=get_service_registry(),
+        ),
+        tenant_id=tenant_id,
+        # Who confirmed the run. It reads nothing with their rights.
+        user_id=UUID(str(run["requested_by"])),
+        roles=(),
+    )
+    return await kept.erase_due(engine, run)
