@@ -49,6 +49,7 @@ from pathlib import Path
 from typing import Any, Final
 from uuid import UUID
 
+from babel import Locale, UnknownLocaleError
 from babel.numbers import get_currency_precision
 from erp_core.child_process import (
     ChildCaller,
@@ -374,6 +375,22 @@ def format_currency(
         if exact:
             places = max(places, decimal_places(number))
     return f"{_CURRENCY_SYMBOLS.get(code, f'{code} ')}{number:,.{places}f}"
+
+
+def country_name(value: Any, *, locale: str | None = None) -> str:
+    """The name of a country code (``{{ doc.company_country|country_name }}``).
+
+    What is no known code is printed as it is: the field may hold a name.
+    """
+    text = "" if value is None or value is False else str(value).strip()
+    code = text.upper()
+    if len(code) != 2 or not code.isalpha():
+        return text
+    try:
+        names = Locale.parse(locale or "en", sep="-" if "-" in (locale or "") else "_")
+    except (UnknownLocaleError, ValueError):
+        names = Locale("en")
+    return str(names.territories.get(code, text))
 
 
 #: Longest value a barcode/QR filter encodes, in UTF-8 bytes (output
@@ -924,6 +941,7 @@ def build_environment(locale: str | None = None) -> SandboxedEnvironment:
     env.filters["format_time"] = functools.partial(format_time, locale=locale)
     env.filters["format_number"] = functools.partial(format_number, locale=locale)
     env.filters["format_currency"] = functools.partial(format_currency, locale=locale)
+    env.filters["country_name"] = functools.partial(country_name, locale=locale)
     env.filters["barcode"] = barcode_svg
     env.filters["qrcode"] = qrcode_svg
     env.filters["format"] = _checked_format(env.filters["format"])

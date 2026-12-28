@@ -129,8 +129,10 @@ when it is there, so a format needs no rights of its own. The tax rate of a line
 tax rows, and where more than one row could be meant, the category is printed instead of
 a guess. A line with `reverse_charge` prints that name, not the rate: nothing is
 charged. The stylesheet must not use `>`, the sanitizer escapes it. The letterhead
-prints the lines of `tenant.details` under the name of the tenant; nothing fills them
-until tenants have an address, a tax number and a bank account.
+has the name of the tenant. A document that stores our company, such as an invoice, says
+so with `company` in its layout: then the stored name and address stand there, and the
+name of the tenant only on a draft. Never print today's company on a document that was
+issued before.
 
 ### Linked records
 

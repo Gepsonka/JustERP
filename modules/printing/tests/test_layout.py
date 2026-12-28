@@ -48,6 +48,9 @@ def printed(
     )
     page = render_html(document_template(shipped["layout"]), context)
     text = unescape(re.sub(r"\s+", " ", re.sub(r"<[^>]*>", " ", page)).strip())
+    if "company" in shipped["layout"] and document.get("docstatus") != 0:
+        assert "Seller Ltd" not in text  # The name of today: the document stores its own.
+        return text
     assert text.startswith("Seller Ltd ")
     return text.removeprefix("Seller Ltd ")
 
@@ -73,9 +76,14 @@ def _fields(entity_key: str) -> dict[str, dict[str, Any]]:
 
 def _shown(layout: Mapping[str, Any]) -> Iterator[Mapping[str, Any]]:
     """Every value of the document itself that a layout prints."""
-    if "party" in layout:
-        yield {"field": layout["party"]["field"]}
-        yield from layout["party"].get("fields", ())
+    for side in (layout[part] for part in ("company", "party") if part in layout):
+        yield {"field": side["field"]}
+        yield from side.get("fields", ())
+        names = list(side.get("contact", ()))
+        if address := side.get("address"):
+            names += [*address["street"], *(address[x] for x in ("postal_code", "city", "country"))]
+        yield from ({"field": name} for name in names)
+    yield from layout.get("payment", {}).get("fields", ())
     for part in ("facts", "totals", "after_totals"):
         yield from layout.get(part, ())
     if "notes" in layout:
@@ -91,10 +99,14 @@ def test_a_format_prints_fields_its_document_has(key: str) -> None:
     if "lines" in layout:
         rows = _fields(fields[layout["lines"]["field"]]["target"])
         checks += [(item, rows) for item in layout["lines"]["columns"]]
+        checks += [({"field": x["unit"]}, rows) for x in layout["lines"]["columns"] if "unit" in x]
     if "taxes" in layout:
         assert fields[layout["taxes"]]["type"] == "table"
     for item, known in checks:
-        kind = kinds.get(known[item["field"]]["type"])
+        about = known[item["field"]]
+        kind = kinds.get(about["type"])
+        if about.get("options", {}).get("currency_field") == "base_currency":
+            kind = "base_money"
         assert kind is None or item["kind"] in (kind, "tax_rate"), item
 
 
@@ -322,20 +334,123 @@ def test_every_link_a_format_prints_is_printed_as_one() -> None:
             assert is_link == (item.get("kind") == "link"), (shipped["key"], item)
 
 
-def test_the_head_has_a_place_for_the_seller() -> None:
-    """Under the name, once a tenant has an address, a tax number and a bank account."""
-    context = build_template_context(
-        {"name": "S-1"},
-        format_title="",
-        entity_key="invoicing.SalesInvoice",
-        template_version=1,
-        tenant_id=UUID(int=1),
-        tenant_name="Seller Ltd",
+COMPANY: Final = {
+    "company_name": "Alfa Kft.",
+    "company_address_line1": "Fő utca 1.",
+    "company_address_line2": "2. emelet",
+    "company_postal_code": "1011",
+    "company_city": "Budapest",
+    "company_country": "HU",
+    "company_tax_id": "12345676-2-41",
+    "company_vat_id": "HU12345676",
+    "company_registration_number": "01-09-123456",
+    "company_email": "hello@alfa.example",
+    "company_phone": "+36 1 234 5678",
+    "company_website": "https://alfa.example",
+}
+PARTY: Final = {
+    "customer": "Beta GmbH",
+    "supplier": "Beta GmbH",
+    "party_address_line1": "Ring 9",
+    "party_postal_code": "10115",
+    "party_city": "Berlin",
+    "party_address_country": "DE",
+    "party_country": "AT",
+    "tax_number": "DE123456789",
+}
+BANK: Final = {
+    "company_bank_name": "Alfa Bank",
+    "company_bank_account_number": "11773016-11111018",
+    "company_bank_iban": "HU42117730161111101800000000",
+    "company_bank_bic": "OTPVHUHB",
+}
+
+
+@pytest.mark.parametrize(
+    ("key", "language", "expected"),
+    [
+        (
+            SALES_INVOICE,
+            None,
+            (
+                "Seller Alfa Kft. Fő utca 1. 2. emelet 1011 Budapest Hungary"
+                " Tax number: 12345676-2-41 EU VAT number: HU12345676"
+                " Registration number: 01-09-123456"
+                " hello@alfa.example +36 1 234 5678 https://alfa.example"
+                " Invoice S-1"
+                " Customer Beta GmbH Ring 9 10115 Berlin Germany Tax number: DE123456789"
+            ),
+        ),
+        (
+            PURCHASE_INVOICE,
+            "hu",
+            (
+                "Vevő Alfa Kft. Fő utca 1. 2. emelet 1011 Budapest Magyarország"
+                " Adószám: 12345676-2-41 Közösségi adószám: HU12345676"
+                " Cégjegyzékszám: 01-09-123456"
+                " hello@alfa.example +36 1 234 5678 https://alfa.example"
+                " Beszerzési számla S-1 Szállítói számla belső bizonylata"
+                " Szállító Beta GmbH Ring 9 10115 Berlin Németország"
+                " Adószám: DE123456789"
+            ),
+        ),
+    ],
+)
+def test_both_sides_of_an_invoice_are_the_stored_ones(
+    key: str, language: str | None, expected: str
+) -> None:
+    document = {"name": "S-1", "docstatus": 1, **COMPANY, **PARTY}
+    assert printed(key, document, language) == expected
+
+
+def test_a_part_of_an_address_that_is_missing_leaves_no_gap() -> None:
+    document = {"company_name": "Alfa Kft.", "company_city": "Budapest", "company_phone": None}
+    assert printed(SALES_INVOICE, document) == "Seller Alfa Kft. Budapest Invoice"
+    # Without an address, the country of the tax is all there is to tell.
+    assert printed(SALES_INVOICE, {"customer": "Beta", "party_country": "DE"}).endswith(
+        "Customer Beta Country: Germany"
     )
-    context["tenant"]["details"] = ["1 Main Street", "Tax number 1"]
-    page = render_html(document_template(SHIPPED[SALES_INVOICE]["layout"]), context)
-    text = re.sub(r"\s+", " ", re.sub(r"<[^>]*>", " ", page)).strip()
-    assert text.startswith("Seller Ltd 1 Main Street Tax number 1 Invoice")
+
+
+def test_a_country_that_is_no_code_is_printed_as_it_is() -> None:
+    for written, name in (
+        ("hu", "Hungary"),
+        ("Hungaria", "Hungaria"),
+        ("ZZZ", "ZZZ"),
+        ("Q1", "Q1"),
+    ):
+        assert printed(SALES_INVOICE, {"company_country": written}) == f"{name} Invoice"
+
+
+def test_only_a_submitted_invoice_says_where_to_pay() -> None:
+    bank = (
+        "Payment details Bank: Alfa Bank Account number: 11773016-11111018"
+        " IBAN: HU42117730161111101800000000 BIC: OTPVHUHB"
+    )
+    assert printed(SALES_INVOICE, {**BANK, "docstatus": 1}).endswith(bank)
+    for document in ({**BANK, "docstatus": 2}, {**BANK, "docstatus": 0}, {"docstatus": 1}):
+        assert "Payment details" not in printed(SALES_INVOICE, document)
+        assert "Alfa Bank" not in printed(SALES_INVOICE, document)
+
+
+def test_the_tax_in_the_currency_of_the_company() -> None:
+    document = {"currency_code": "EUR", "base_currency": "HUF", "base_tax_total": "10941.75"}
+    assert printed(SALES_INVOICE, document).endswith("Tax (HUF) HUF 10,941.75")
+    assert printed(PURCHASE_INVOICE, document, "hu").endswith("Adó (HUF) 10 941,75 Ft")
+    # Hidden, or the same currency: nothing to tell.
+    for change in ({"base_currency": None}, {"currency_code": "HUF"}, {"base_tax_total": None}):
+        assert "Tax (" not in printed(SALES_INVOICE, {**document, **change})
+
+
+def test_the_unit_and_the_date_of_supply() -> None:
+    lines = [
+        {"item": "Wood", "qty": "2", "uom": "m³"},
+        {"item": "Advice", "qty": "1", "uom": None},
+    ]
+    document = {"delivery_date": "2026-12-20", "lines": lines}
+    text = printed(SALES_INVOICE, document, "hu")
+    assert "Teljesítés dátuma 2026. dec. 20." in text
+    assert "Mennyiség Wood 2 m³ Advice 1" in text
 
 
 @pytest.mark.parametrize("key", SHIPPED)

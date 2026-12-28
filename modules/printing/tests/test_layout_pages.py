@@ -29,6 +29,16 @@ DOCUMENT: Final[dict[str, Any]] = {
     "customer": "Kovács és Társa Kft.",
     "supplier": "Kovács és Társa Kft.",
     "party": "Kovács és Társa Kft.",
+    "company_name": "Árvíztűrő Tükörfúrógépgyártó, Forgalmazó és Szolgáltató Működő Nyrt.",
+    "company_address_line1": "Bajcsy-Zsilinszky Endre út 123-125.",
+    "company_postal_code": "1011",
+    "company_city": "Budapest",
+    "company_country": "HU",
+    "company_tax_id": "12345676-2-41",
+    "company_bank_iban": "HU42 1177 3016 1111 1018 0000 0000",
+    "party_address_line1": "Nagyszombati Kossuth Lajos utca 9.",
+    "party_city": "Hódmezővásárhely",
+    "delivery_date": "2026-12-20",
     "posting_date": "2026-12-27",
     "order_date": "2026-12-27",
     "valid_until": "2026-12-27",
@@ -50,6 +60,7 @@ def _document(rows: int, **more: Any) -> dict[str, Any]:
         {
             "item": f"Árvíztűrő tükörfúrógép, {number}. sor, with a name that takes two lines",
             "qty": "1.5",
+            "uom": "pcs",
             "rate": "12.50",
             "amount": "18.75",
             "tax_rate": "27",
@@ -155,6 +166,24 @@ async def test_the_totals_stay_with_their_taxes_wherever_the_page_ends(
     for pages in await _printed(monkeypatch, SALES_INVOICE, None, *invoices):
         [last] = [page for page in pages if "1,567.89" in page]
         assert re.search(r"Taxable amount.*1,234\.56.*333\.33.*1,567\.89", last), len(pages)
+
+
+async def test_a_short_unit_is_not_broken_and_a_long_one_does_not_push_out_the_amounts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    name = "Árvíztűrő tükörfúrógép kiegészítő alkatrészkészlettel, hosszú megnevezéssel"
+    row = {"item": name, "qty": "1", "rate": "1234.56", "amount": "9876543.21", "tax_rate": "27"}
+    row |= {"discount_percent": "12.5", "applied_tax_rate": "27", "reverse_charge": True}
+    more = {"discount_total": "1", "company_email": "x" * 40 + "@example.com"}
+    [[page]] = await _printed(
+        monkeypatch,
+        SALES_INVOICE,
+        "hu",
+        {**DOCUMENT, **more, "lines": [{**row, "uom": "négyzetméter"}, {**row, "uom": "W" * 50}]},
+    )
+    assert " négyzetméter " in page
+    assert page.count("W") == 50
+    assert page.count("9 876 543,21 EUR") == 2
 
 
 def _untimed(pages: list[str]) -> list[str]:
