@@ -36,7 +36,7 @@ async def erase_due(
             resolved.setdefault(target.entity, set()).update(found)
     issued = await copies.issued_records(engine, resolved)
     done = {entity: set(ids) for entity, ids in result.get("erased_later", {}).items()}
-    now = copies.today()
+    now = await copies.today(engine)
     due = {
         entity: ids
         for entity, records in issued.items()

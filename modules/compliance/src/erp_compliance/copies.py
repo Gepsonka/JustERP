@@ -11,9 +11,11 @@ from __future__ import annotations
 
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import date
 from typing import Any, Final, Protocol
 from uuid import UUID
+
+from erp_core import time_zones
 
 __all__ = [
     "Kept",
@@ -65,9 +67,16 @@ class PersonalCopies(Protocol):
         """Number and last day to keep of the issued records among ``ids``; no drafts."""
 
 
-def today() -> date:
-    """The day that decides whether a record is still kept."""
-    return datetime.now(UTC).date()
+async def today(engine: Any) -> date:
+    """The day that decides whether a record is still kept: the company's.
+
+    Not the day of whoever starts the run: their profile must not end it sooner.
+    """
+    zone = await time_zones.person_time_zone(
+        engine.tx.connection, tenant_id=engine.tenant_id, user_id=None
+    )
+    with time_zones.use_time_zone(zone or "UTC"):
+        return time_zones.today()
 
 
 async def _states(engine: Any) -> dict[str, str]:
@@ -124,7 +133,7 @@ async def kept_records(
     engine: Any, resolved: Mapping[str, Collection[UUID]]
 ) -> dict[str, dict[UUID, Kept]]:
     """The records among ``resolved`` that a run has to leave as they were issued."""
-    now = today()
+    now = await today(engine)
     return {
         entity: {record_id: kept for record_id, kept in records.items() if kept.until >= now}
         for entity, records in (await issued_records(engine, resolved)).items()
