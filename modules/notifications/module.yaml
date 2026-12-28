@@ -12,6 +12,7 @@ icon: Bell
 # (issue #225; paths kept from #54: /api/v1/notifications...).
 api_prefix: /api/v1/notifications
 provides:
+  entities: [NotificationTemplate]
   features: [notifications.send, notifications.inbox, notifications.email]
 settings:
   - name: JUSTERP_SMTP_FROM_ADDRESS

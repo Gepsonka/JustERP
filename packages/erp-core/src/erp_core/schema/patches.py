@@ -21,6 +21,7 @@ from erp_core.modules.manifest import ModuleManifest
 from erp_core.schema.compiler import SchemaCatalog, compile_added_column
 from erp_core.schema.errors import SchemaError
 from erp_core.schema.links import LinkKind, check_module_links, relation_to
+from erp_core.schema.named import check_named_entities
 from erp_core.schema.specs import module_table_specs
 from erp_core.schema.sql import added_column_ddl
 
@@ -85,12 +86,13 @@ def check_modules(
     *,
     taken: Mapping[str, str] | None = None,
 ) -> dict[str, list[PatchColumn]]:
-    """Hold modules, by name with their directories, to the link and the patch rules.
+    """Hold modules, by name with their directories, to their manifests, the link and the patch rules.
 
     Returns the columns that each one's patches add. ``taken`` is as for
     :func:`load_patches`. Raises :class:`SchemaError` for the first mistake.
     """
     for manifest, _ in modules.values():
+        check_named_entities(manifest, catalog)
         check_module_links(manifest, catalog)
     return load_patches(modules, catalog, taken=taken)
 

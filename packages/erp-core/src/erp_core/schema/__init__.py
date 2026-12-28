@@ -9,6 +9,7 @@
   ``constraints`` and ``sql`` (rendering).
 - :mod:`erp_core.schema.kernel`: the kernel's tables, from
   :mod:`erp_core.kernel.schema` and the kernel's entities.
+- :mod:`erp_core.schema.named`: a module ships the entities its manifest names.
 - :mod:`erp_core.schema.patches`: the columns a module adds to another's table.
 - :mod:`erp_core.schema.snapshot`: a Postgres schema as comparable data, for
   the drift check and the tests.
@@ -24,6 +25,7 @@ from erp_core.schema.compiler import SchemaCatalog, compile_module_schema, load_
 from erp_core.schema.errors import SchemaError
 from erp_core.schema.kernel import KERNEL_MANIFEST, compile_kernel_schema
 from erp_core.schema.links import LinkKind, check_module_links, classify_link
+from erp_core.schema.named import check_named_entities, named_entities
 from erp_core.schema.patches import (
     PatchColumn,
     check_modules,
@@ -51,6 +53,7 @@ __all__ = [
     "SchemaSnapshot",
     "check_module_links",
     "check_modules",
+    "check_named_entities",
     "classify_link",
     "compile_kernel_schema",
     "compile_module_schema",
@@ -59,6 +62,7 @@ __all__ = [
     "load_patch_columns",
     "load_patches",
     "load_schema_catalog",
+    "named_entities",
     "owned_schemas",
     "patched_columns",
     "quote_identifier",

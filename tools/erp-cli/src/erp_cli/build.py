@@ -48,6 +48,7 @@ from erp_core.modules.resolver import resolve, resolve_auto_install
 from erp_core.schema import (
     SchemaError,
     check_module_links,
+    check_named_entities,
     load_patches,
 )
 from packaging.requirements import Requirement
@@ -134,11 +135,11 @@ def _extra_frontends(order: list[str], fetched: dict[str, FetchedModule]) -> lis
         fetched_module = fetched[name]
         if fetched_module.kind == "builtin":
             continue
-        if fetched_module.kind == "package":
+        frontend = fetched_module.source_dir / "frontend"
+        if fetched_module.kind == "package" and not frontend.is_dir():
             if fetched_module.frontend_package:
                 specs.append(f"{fetched_module.frontend_package}@{fetched_module.version}")
             continue
-        frontend = fetched_module.source_dir / "frontend"
         if not frontend.is_dir():
             if fetched_module.frontend_package:
                 raise BuildError(
@@ -434,10 +435,14 @@ def _fetch_git(
 def _fetch_package(
     source: ModuleSource, *, cache_dir: Path, locked: dict[str, str] | None
 ) -> tuple[Path, dict[str, str]]:
-    """Download a module package; return (extracted dir, pin entries)."""
+    """Download the source package of a module; return (extracted dir, pin entries).
+
+    A wheel has only the module's Python code. The source package also has
+    ``module.yaml``, ``metadata/`` and ``migrations/``, like the source tree.
+    """
     assert source.package is not None
     try:
-        Requirement(source.package)
+        distribution = Requirement(source.package).name
     except Exception as exc:
         raise BuildError(
             f"Module '{source.name}': invalid package specifier {source.package!r}: {exc}."
@@ -446,7 +451,6 @@ def _fetch_package(
         dest = cache_dir / f"{source.name}-{locked['sha256'][:16]}"
         if dest.is_dir():
             pin = {
-                "version": locked.get("version", ""),
                 "spec": source.package,
                 "artifact": locked.get("artifact", ""),
                 "sha256": locked["sha256"],
@@ -456,7 +460,8 @@ def _fetch_package(
     if download_dir.is_dir():
         _remove_tree(download_dir, what="stale package download")
     download_dir.mkdir(parents=True, exist_ok=True)
-    cmd = ["pip", "download", "--no-deps", "--dest", str(download_dir), source.package]
+    cmd = ["pip", "download", "--no-deps", "--no-binary", distribution]
+    cmd.extend(["--dest", str(download_dir), source.package])
     if source.index:
         cmd.extend(["--index-url", source.index])
     _run(cmd)
@@ -473,39 +478,52 @@ def _fetch_package(
         )
     artifact = artifacts[0]
     digest = hashlib.sha256(artifact.read_bytes()).hexdigest()
-    dest = cache_dir / f"{source.name}-{digest[:16]}"
-    if dest.is_dir():
-        _remove_tree(dest, what="stale package cache")
-    dest.mkdir(parents=True, exist_ok=True)
-    if artifact.suffixes[-2:] == [".tar", ".gz"] or artifact.suffix == ".zip":
-        try:
-            shutil.unpack_archive(str(artifact), dest)
-        except Exception as exc:
-            raise BuildError(
-                f"Module '{source.name}': cannot extract artifact {artifact.name}: {exc}"
-            ) from exc
-    else:
+    if artifact.suffixes[-2:] != [".tar", ".gz"] and artifact.suffix != ".zip":
         raise BuildError(
             f"Module '{source.name}': unsupported artifact type {artifact.name} "
-            "(want an sdist .tar.gz or a .zip)."
+            "(want an sdist .tar.gz or a .zip; a wheel lacks module.yaml, metadata/ "
+            "and migrations/)."
         )
-    candidates = [dest / "module.yaml", *sorted(dest.glob("*/module.yaml"))]
-    manifest_file = next((c for c in candidates if c.is_file()), None)
-    if manifest_file is None:
+    unpacked = cache_dir / f"{source.name}-unpacked"
+    if unpacked.is_dir():
+        _remove_tree(unpacked, what="stale package files")
+    try:
+        shutil.unpack_archive(str(artifact), unpacked)
+    except Exception as exc:
+        raise BuildError(
+            f"Module '{source.name}': cannot extract artifact {artifact.name}: {exc}"
+        ) from exc
+    # An sdist has everything in one folder, `<name>-<version>/`.
+    candidates = [unpacked, *sorted(path for path in unpacked.iterdir() if path.is_dir())]
+    module_dir = next((path for path in candidates if (path / "module.yaml").is_file()), None)
+    if module_dir is None:
         raise BuildError(
             f"Module '{source.name}': package artifact {artifact.name} does not "
             "ship module.yaml at its top level. Publish the module with "
             "module.yaml next to the packaged code (ADR 0001)."
         )
-    if manifest_file.parent != dest:
-        try:
-            shutil.move(str(manifest_file), dest / "module.yaml")
-        except Exception as exc:
-            raise BuildError(
-                f"Module '{source.name}': cannot stage module.yaml from {artifact.name}: {exc}"
-            ) from exc
-    pin = {"version": "", "spec": source.package, "artifact": artifact.name, "sha256": digest}
-    return dest, pin
+    dest = cache_dir / f"{source.name}-{digest[:16]}"
+    if dest.is_dir():
+        _remove_tree(dest, what="stale package cache")
+    try:
+        shutil.move(module_dir, dest)
+        shutil.rmtree(unpacked, ignore_errors=True)
+    except OSError as exc:
+        raise BuildError(
+            f"Module '{source.name}': cannot unpack {artifact.name} to {dest}: {exc}"
+        ) from exc
+    return dest, {"spec": source.package, "artifact": artifact.name, "sha256": digest}
+
+
+def _check_has_code(manifest: ModuleManifest, source_dir: Path, *, artifact: str) -> None:
+    """Refuse a package without the Python code that its ``module.yaml`` names."""
+    package = manifest.python_package
+    if package is not None and not any(source_dir.rglob(f"{package}/__init__.py")):
+        raise BuildError(
+            f"Module '{manifest.name}': {artifact} has no Python package '{package}', which "
+            "its module.yaml names. The package was built without src/: check "
+            "[tool.hatch.build.targets.sdist] in the module's pyproject.toml."
+        )
 
 
 def fetch_modules(
@@ -575,6 +593,8 @@ def fetch_modules(
                 f"Module '{source.name}': module.yaml declares name "
                 f"'{manifest.name}'. Rename the manifest entry or the module."
             )
+        if source.kind == "package":
+            _check_has_code(manifest, source_dir, artifact=pin["artifact"])
         module_data = _read_yaml_mapping(manifest_file, what="Module manifest")
         raw_platform = module_data.get("platform")
         if raw_platform is not None:
@@ -1256,6 +1276,7 @@ def check_metadata(fetched: dict[str, FetchedModule]) -> None:
             views[key] = view_file
     for manifest in _load_fetched_manifests(fetched).values():
         try:
+            check_named_entities(manifest, definitions)
             check_module_links(manifest, definitions)
         except SchemaError as exc:
             raise BuildError(f"distribution build failed: {exc}") from exc
@@ -2161,7 +2182,7 @@ def _stage_sources(order: list[str], fetched: dict[str, FetchedModule], *, stagi
         _remove_tree(staging, what="stale staging dir")
     for name in order:
         fetched_module = fetched[name]
-        if fetched_module.kind in ("path", "git"):
+        if fetched_module.kind != "builtin":
             dest = staging / "modules" / name
             dest.parent.mkdir(parents=True, exist_ok=True)
             try:
@@ -2170,7 +2191,7 @@ def _stage_sources(order: list[str], fetched: dict[str, FetchedModule], *, stagi
                 raise BuildError(
                     f"Module '{name}': cannot stage source {fetched_module.source_dir}: {exc}"
                 ) from exc
-        elif fetched_module.kind == "package":
+        if fetched_module.kind == "package":
             artifact = fetched_module.pin.get("artifact")
             if artifact:
                 download_dir = fetched_module.source_dir.parent

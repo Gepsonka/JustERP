@@ -6,3 +6,5 @@ application: true
 category: Collaboration
 summary: "Tiny example custom module for the notes-demo distribution (issue #85)"
 frontend_package: "@justerp/module-notes"
+provides:
+  entities: [Note]
