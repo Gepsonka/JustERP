@@ -38,7 +38,10 @@ class TaxCategory(Entity):
         in_filter=True,
     )
     exemption_reason = Data(
-        description="Stored on the tax line (for example Tárgyi adómentes / AAM)",
+        help=(
+            "Printed on the invoice as written here. Leave empty on a seeded category for the"
+            " standard text in the language of the invoice"
+        ),
     )
     active = Check(default=True, in_list_view=True)
     is_system = Check(
