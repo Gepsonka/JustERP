@@ -49,3 +49,14 @@ def test_a_lost_name_lookup_does_not_outlast_the_services_patience() -> None:
     services = _compose()["services"]
     for name in ("api", "auth", "worker", "migrate", "web"):
         assert services[name]["dns_opt"] == ["timeout:1", "attempts:5"], name
+
+
+def test_browsers_reach_the_storage() -> None:
+    """Issue #608: links named `rustfs`, and an upload from the web app was refused."""
+    services = _compose()["services"]
+    assert "127.0.0.1:${RUSTFS_PORT:-9000}:9000" in services["rustfs"]["ports"]
+    for name in ("api", "worker"):
+        public = services[name]["environment"]["S3_PUBLIC_URL"]
+        assert public == "${S3_PUBLIC_URL:-http://127.0.0.1:${RUSTFS_PORT:-9000}}"
+    origins = services["rustfs"]["environment"]["RUSTFS_CORS_ALLOWED_ORIGINS"]
+    assert origins == services["auth"]["environment"]["AUTH_WEB_URL"]

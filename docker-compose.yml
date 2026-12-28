@@ -91,6 +91,8 @@ services:
       S3_ACCESS_KEY: ${S3_ACCESS_KEY:-justerp}
       S3_SECRET_KEY: ${S3_SECRET_KEY:-justerp-local-dev-only}
       S3_REGION: ${S3_REGION:-us-east-1}
+      # Browsers fetch files from the storage itself, under the published port.
+      S3_PUBLIC_URL: ${S3_PUBLIC_URL:-http://127.0.0.1:${RUSTFS_PORT:-9000}}
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -121,6 +123,7 @@ services:
       S3_ACCESS_KEY: ${S3_ACCESS_KEY:-justerp}
       S3_SECRET_KEY: ${S3_SECRET_KEY:-justerp-local-dev-only}
       S3_REGION: ${S3_REGION:-us-east-1}
+      S3_PUBLIC_URL: ${S3_PUBLIC_URL:-http://127.0.0.1:${RUSTFS_PORT:-9000}}
       WORKER_HEALTH_PORT: "8004"
     depends_on:
       migrate:
@@ -208,6 +211,8 @@ services:
       RUSTFS_CONSOLE_ENABLE: "true"
       RUSTFS_ACCESS_KEY: ${S3_ACCESS_KEY:-justerp}
       RUSTFS_SECRET_KEY: ${S3_SECRET_KEY:-justerp-local-dev-only}
+      # Without this a browser may not upload from the web app's address.
+      RUSTFS_CORS_ALLOWED_ORIGINS: ${AUTH_WEB_URL:-http://127.0.0.1:5173}
     volumes:
       - rustfsdata:/data
 

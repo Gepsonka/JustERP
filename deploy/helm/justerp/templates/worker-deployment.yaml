@@ -76,6 +76,15 @@ spec:
                 secretKeyRef:
                   name: {{ $.Values.s3.secretKey.existingSecret.name }}
                   key: {{ $.Values.s3.secretKey.existingSecret.key }}
+            {{- include "justerp.mailRelay" $ | nindent 12 }}
+            {{- range tuple "JUSTERP_SMTP_USERNAME" "JUSTERP_SMTP_PASSWORD" }}
+            - name: {{ . }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $.Values.auth.secretRef }}
+                  key: {{ . }}
+                  optional: true
+            {{- end }}
             # Optional: without it only webhooks do not work, and the app says so.
             - name: JUSTERP_WEBHOOK_SECRET_KEY
               valueFrom:

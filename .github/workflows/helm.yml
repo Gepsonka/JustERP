@@ -97,6 +97,19 @@ jobs:
           echo "$out" | grep -q "kind: ExternalSecret"
           echo "$out" | grep -q "name: \"justerp-auth\""
           echo "$out" | grep -q "kind: Deployment"
+      - name: sidecar and workers know the mail relay, links the public storage
+        run: |
+          for t in auth-deployment worker-deployment; do
+            helm template justerp "$CHART_DIR" \
+              -f "$CHART_DIR/ci/kind-values.yaml" \
+              --set auth.smtp.host=mail.example.com \
+              --show-only "templates/$t.yaml" \
+              | grep -A1 "name: JUSTERP_SMTP_HOST" | grep -q mail.example.com
+          done
+          helm template justerp "$CHART_DIR" \
+            -f "$CHART_DIR/ci/kind-values.yaml" \
+            --set s3.publicUrl=https://files.example.com \
+            | grep -q 'S3_PUBLIC_URL: "https://files.example.com"'
       - name: publicUrl is required and the internal listener stays private
         run: |
           if helm template justerp "$CHART_DIR" \
