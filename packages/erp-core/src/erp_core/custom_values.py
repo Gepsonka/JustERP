@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from datetime import date, datetime, time
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, Final
@@ -37,7 +37,7 @@ from sqlalchemy.sql.elements import ColumnClause, ColumnElement
 if TYPE_CHECKING:
     from erp_core.filters import FieldType
 
-__all__ = ["custom_value", "custom_value_sql", "fitting_values"]
+__all__ = ["custom_value", "custom_value_sql", "default_problem", "fitting_values"]
 
 _POSTGRES: Final[Dialect] = postgresql.dialect()  # type: ignore[no-untyped-call]
 
@@ -168,6 +168,53 @@ def _fitting(value: Any, fieldtype: str) -> Any:
         return read(value)
     except (ArithmeticError, ValueError):
         return None
+
+
+#: A default is written by the administrator, so it is held to the exact JSON
+#: shape of the type, not to everything a stored value can be read from.
+_TEXT_DEFAULTS: Final = frozenset(
+    {"data", "text", "long_text", "rich_text", "select", "dynamic_link"}
+)
+_NO_DEFAULT: Final = frozenset({"attachment", "image", "table", "computed"})
+#: The JSON type of the other defaults; dates, times and links are written as text.
+_DEFAULT_SHAPES: Final[dict[str, type | tuple[type, ...]]] = {
+    "check": bool,
+    "int": int,
+    **dict.fromkeys(("decimal", "currency", "percent", "quantity"), (int, float, str, Decimal)),
+    **dict.fromkeys(("date", "datetime", "time", "link"), str),
+}
+
+
+def _default_fits(fieldtype: str, value: Any) -> bool:
+    if fieldtype in _TEXT_DEFAULTS:
+        return isinstance(value, str)
+    if fieldtype == "multi_select":
+        return isinstance(value, list) and all(isinstance(item, str) for item in value)
+    shape = _DEFAULT_SHAPES.get(fieldtype)
+    if shape is None:
+        return True  # json takes anything
+    return isinstance(value, shape) and _fitting(value, fieldtype) is not None
+
+
+def default_problem(fieldtype: str, value: Any, choices: Sequence[str] = ()) -> str | None:
+    """Why ``value`` cannot be the default of a field of this type; ``None`` if it can.
+
+    ``None`` as the value means that there is no default. ``choices`` are
+    those of a select field.
+    """
+    if value is None:
+        return None
+    if fieldtype in _NO_DEFAULT:
+        return f"a {fieldtype} field takes no default"
+    if (isinstance(value, bool) and fieldtype not in ("check", "json")) or not _default_fits(
+        fieldtype, value
+    ):
+        return f"{value!r} is not a value of a {fieldtype} field"
+    if choices and fieldtype in ("select", "multi_select"):
+        for item in value if isinstance(value, list) else [value]:
+            if item not in choices:
+                return f"{item!r} is not one of the choices"
+    return None
 
 
 def fitting_values(custom: Mapping[str, Any], fieldtypes: Mapping[str, str]) -> dict[str, Any]:

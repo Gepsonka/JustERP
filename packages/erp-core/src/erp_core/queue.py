@@ -8,6 +8,9 @@ semantics:
 
 - :func:`send` enqueues a message, visible after ``delay_seconds`` (0: at
   once; a negative delay too);
+- :func:`enqueue_job` sends a job, the one way to do it (:func:`job_message`
+  is what it sends);
+- :func:`send_again` puts a failed message back, for the worker alone;
 - :func:`read` claims up to ``qty`` visible messages, oldest first, but none of
   a suspended tenant (issue #397: they wait until it is reopened), in one
   statement: ``FOR UPDATE SKIP LOCKED`` (concurrent consumers never get the
@@ -70,13 +73,16 @@ __all__ = [
     "claim_in_turn",
     "create_queue",
     "delete",
+    "enqueue_job",
     "extend",
+    "job_message",
     "names",
     "neglected",
     "pop",
     "read",
     "release",
     "send",
+    "send_again",
     "valid_queue_name",
 ]
 
@@ -197,6 +203,97 @@ async def create_queue(connection: Any, name: str) -> None:
         await connection.execute(str(create.compile(dialect=_DIALECT)))
 
 
+#: What a job message may say about the call: ``fn(ctx, *args, **kwargs)``.
+_CALL_KEYS: Final = frozenset({"args", "kwargs"})
+
+
+def job_message(
+    handler: str,
+    tenant_id: UUID,
+    *,
+    args: Sequence[Any] = (),
+    kwargs: Mapping[str, Any] | None = None,
+    event_id: UUID | None = None,
+    while_suspended: bool = False,
+) -> dict[str, Any]:
+    """The message that has the worker call the job ``handler``: ``fn(ctx, *args, **kwargs)``."""
+    # The worker would drop a job of no tenant, and call one with a text letter by letter.
+    try:
+        UUID(str(tenant_id))
+    except ValueError:
+        raise QueueError(f"job {handler!r} needs a tenant, not {tenant_id!r}") from None
+    if isinstance(args, (str, bytes)):
+        raise QueueError(f"job {handler!r} takes a list of arguments, not a text")
+    call: dict[str, Any] = {}
+    if args:
+        call["args"] = list(args)
+    if kwargs:
+        call["kwargs"] = dict(kwargs)
+    message: dict[str, Any] = {
+        "handler": str(handler),
+        "tenant_id": str(tenant_id),
+        "payload": call,
+        "attempts": 0,
+    }
+    if event_id is not None:
+        message["event_id"] = str(event_id)
+    if while_suspended:
+        message[WHILE_SUSPENDED] = True
+    return message
+
+
+async def enqueue_job(
+    connection: Any,
+    *,
+    queue: str,
+    handler: str,
+    tenant_id: UUID,
+    args: Sequence[Any] = (),
+    kwargs: Mapping[str, Any] | None = None,
+    event_id: UUID | None = None,
+    delay_seconds: float = 0,
+    while_suspended: bool = False,
+) -> int:
+    """Enqueue a ``@job`` call on ``queue`` in the caller's transaction; returns its id.
+
+    The one way to send a job, for the kernel, the worker and the modules.
+    ``event_id`` has it delivered once when the caller has a natural key for it.
+    ``while_suspended`` runs it although the tenant is suspended.
+    """
+    message = job_message(
+        handler,
+        tenant_id,
+        args=args,
+        kwargs=kwargs,
+        event_id=event_id,
+        while_suspended=while_suspended,
+    )
+    return await send(connection, queue, message, delay_seconds=delay_seconds)
+
+
+def _check_job_message(message: Mapping[str, Any] | str) -> None:
+    """Refuse a new job message that the worker would call wrong (issue #598).
+
+    A job message names its ``handler``. Only the worker sends one that has
+    been tried (``attempts``), with :func:`send_again`.
+    """
+    if isinstance(message, str):
+        try:
+            message = json.loads(message)
+        except ValueError:
+            return  # the table refuses it
+    if not isinstance(message, Mapping) or "handler" not in message:
+        return
+    call = message.get("payload", {})
+    if message.get("attempts") or not (
+        isinstance(call, Mapping)
+        and _CALL_KEYS.issuperset(call)
+        and isinstance(call.get("args", []), list)
+        and isinstance(call.get("kwargs", {}), Mapping)
+    ):
+        raise QueueError(f"job message for {message['handler']!r}: send it with enqueue_job()")
+
+
 async def send(
     connection: Any,
     queue: str,
@@ -210,6 +307,28 @@ async def send(
     once). Runs in the caller's transaction: the message exists only if it
     commits.
     """
+    _check_job_message(message)
+    return await _insert(connection, queue, message, delay_seconds)
+
+
+async def send_again(
+    connection: Any,
+    queue: str,
+    message: Mapping[str, Any] | str,
+    *,
+    delay_seconds: float = 0,
+) -> int:
+    """:func:`send` for a message that failed, which goes back as it is.
+
+    The worker's retry: refusing what it claimed would keep it on the queue for
+    ever.
+    """
+    return await _insert(connection, queue, message, delay_seconds)
+
+
+async def _insert(
+    connection: Any, queue: str, message: Mapping[str, Any] | str, delay_seconds: float
+) -> int:
     messages, _ = _tables(_checked(queue))
     with _known(queue):
         rows = await raw_write(

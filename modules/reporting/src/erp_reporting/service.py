@@ -277,7 +277,15 @@ def _parse_report_id(raw: Any) -> UUID:
         ) from exc
 
 
-def _widget_reports(layout: Any) -> set[UUID]:
+def _report_key(raw: Any) -> str:
+    """One report in any spelling; what is no id stays as it was written."""
+    try:
+        return str(UUID(str(raw)))
+    except ValueError:
+        return str(raw)
+
+
+def _widget_reports(layout: Any) -> set[str]:
     """The saved reports that the widgets of a layout name."""
     if isinstance(layout, str):
         layout = json.loads(layout)
@@ -285,7 +293,7 @@ def _widget_reports(layout: Any) -> set[UUID]:
     if not isinstance(widgets, list):
         return set()  # A run says what is wrong with the layout.
     return {
-        _parse_report_id(widget["report_id"])
+        _report_key(widget["report_id"])
         for widget in widgets
         if isinstance(widget, dict) and widget.get("report_id")
     }
@@ -295,13 +303,14 @@ async def check_widget_reports(doc: Any, ctx: Any) -> None:
     """``validate`` hook: a widget names a report that its author may open.
 
     Judged like a link of a form: only what the save changes, so a dashboard with
-    a report that was deleted or closed since can still be edited.
+    a report that was deleted or closed since, or with an id that is none, can
+    still be edited and repaired.
     """
     named = _widget_reports(doc.get("layout"))
     if named and ctx.document_id is not None:
         stored = await ctx.get(DASHBOARD, ctx.document_id)
         named -= _widget_reports(stored.get("layout"))
-    for report_id in sorted(named):
+    for report_id in sorted(_parse_report_id(raw) for raw in named):
         try:
             await open_saved_report(ctx.engine, report_id)
         except (errors.NotFound, errors.PermissionDenied) as exc:

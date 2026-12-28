@@ -76,8 +76,8 @@ def test_sdk_version_announces_the_write_api() -> None:
     # 1.21.0 ``read_documents``, 1.22.0 ``documents_of``, 1.24.0
     # ``erp_core.sdk.written`` and ``files.plain_cell``, 1.25.0
     # ``erp_core.definitions``, 1.27.0 ``forget_copies``, ``keeps_copies``,
-    # ``record_name`` and ``ANY_RECORD``.
-    assert sdk.SDK_VERSION == "1.27.0"
+    # ``record_name`` and ``ANY_RECORD``, 1.30.0 ``enqueue_job``.
+    assert sdk.SDK_VERSION == "1.30.0"
     assert callable(sdk.query.amount_currency)
     assert callable(sdk.query.places_sql)
     assert list(inspect.signature(sdk.query.row_to_document).parameters) == ["row", "spec"]
@@ -101,6 +101,7 @@ def test_sdk_version_announces_the_write_api() -> None:
     assert "lock_sources" in HOOK_EVENTS
     assert sdk.member_emails is directory.member_emails
     assert sdk.queue_send is job_queue.send
+    assert sdk.enqueue_job is job_queue.enqueue_job
     assert sdk.QueueError is job_queue.QueueError
     assert sdk.publishing_transaction is publish.publishing_transaction
     for name in (

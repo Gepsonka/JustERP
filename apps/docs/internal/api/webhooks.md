@@ -80,13 +80,11 @@ Responses are fresh reads (native lists), and the `after_*` hooks
 restore the list so hook side effects stay clean. No shared write-path
 code was changed for this; keep it that way.
 
-## Job payload convention
+## Sending the delivery job
 
-`send_job` (and the test/redeliver endpoints) must nest handler
-arguments under `payload.args`: the runner invokes jobs as
-`fn(ctx, *payload["args"], **payload["kwargs"])`, so a top-level
-`delivery_id` never reaches the handler — the job silently does nothing
-(the row stays `pending` with zero attempts).
+Fan-out, the retry, "send a test event" and "redeliver" all call
+`erp_webhooks.delivery.queue_delivery`, which sends the job with
+`sdk.enqueue_job` (`ARCHITECTURE.md` §13.3).
 
 ## Places and old deliveries
 

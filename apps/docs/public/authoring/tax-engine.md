@@ -34,8 +34,10 @@ class HungarianTaxProvider:
 
 `TaxContext` carries the tenant, transaction kind (`sale`/`purchase`),
 document date, currency and decimal places, the currency rounding rule,
-the seller/buyer countries, the party tax number and status, and an
-optional request `connection`. The connection is the only I/O hook: a
+the seller/buyer countries, the party tax number and status, the
+`language` of the document and an optional request `connection`. Write an
+`exemption_reason` in that language: it is stored with the document and
+printed on it as it is. The connection is the only I/O hook: a
 pack may read its own rate and settings rows through it. `calculate`
 itself never writes and must be deterministic for the same stored data.
 

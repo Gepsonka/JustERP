@@ -351,38 +351,6 @@ class HandlerOutcome:
     erasures_before: int | None = None
 
 
-async def enqueue_job(
-    connection: asyncpg.Connection,
-    *,
-    queue: str,
-    handler: str,
-    tenant_id: UUID,
-    payload: Mapping[str, Any] | None = None,
-    event_id: UUID | None = None,
-    delay_seconds: int = 0,
-    while_suspended: bool = False,
-) -> int:
-    """Enqueue a ``@job`` call on ``queue`` with the tenant context serialized.
-
-    Usable from engine code (requests, hooks, other jobs) on any
-    connection: the runner restores the tenant from the message body.
-    ``event_id`` makes the enqueue idempotent when the caller has a
-    natural key for it (the scheduler always sets one). ``while_suspended``
-    runs it although the tenant is suspended.
-    """
-    body: dict[str, Any] = {
-        "handler": handler,
-        "tenant_id": str(tenant_id),
-        "payload": dict(payload) if payload else {},
-        "attempts": 0,
-    }
-    if event_id is not None:
-        body["event_id"] = str(event_id)
-    if while_suspended:
-        body[job_queue.WHILE_SUSPENDED] = True
-    return await job_queue.send(connection, queue, body, delay_seconds=delay_seconds)
-
-
 async def _claim_delivery(
     connection: asyncpg.Connection,
     *,
@@ -1110,7 +1078,9 @@ async def _settle(
                     erasures_before=letter.erasures_before,
                 )
             if retry_body is not None:
-                await job_queue.send(current, queue, retry_body, delay_seconds=int(retry_delay))
+                await job_queue.send_again(
+                    current, queue, retry_body, delay_seconds=int(retry_delay)
+                )
 
     await _insist(connection, settle, f"the outcome of message {queue_msg_id} on {queue}")
 
