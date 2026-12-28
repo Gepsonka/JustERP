@@ -8,11 +8,10 @@ from typing import Any
 
 import asyncpg
 import pytest
-from erp_api.resource import read
+from erp_api.resource import parts
 from erp_bench import bench, cli
 from erp_bench.config import BenchConfig
 from erp_bench.seed import cleanup, seed_all
-from erp_core.data.pages import PagePart
 from erp_core.db import close_pool
 
 #: Enough for Postgres to prefer the walk through all rows to sorting the matches.
@@ -51,7 +50,11 @@ async def test_lists_of_long_unchanged_documents_read_few_pages(
 ) -> None:
     tenant_id = bench.member_ids(CONFIG.seed)["tenant_id"]
     pages = await bench.pages_read(customers, tenant_id)
-    assert set(pages) == {*bench.PAGE_LIMITED, bench.OWN_OR_SHARED}
+    assert set(pages) == {
+        *bench.PAGE_LIMITED,
+        bench.OWN_OR_SHARED,
+        bench.OWN_OR_SHARED_BY_STATUS,
+    }
     assert bench.over_the_limit(pages) == {}
 
     # The data shows the problem: without the two indexes the check fails.
@@ -70,12 +73,10 @@ async def test_lists_of_long_unchanged_documents_read_few_pages(
     assert set(bench.over_the_limit(slow)) == set(dormant), slow
 
     # Nor would the indexes help lists of several values that are read as one.
-    async def as_one(*_: Any, **__: Any) -> list[PagePart]:
-        return []
-
-    monkeypatch.setattr(read, "list_parts", as_one)
+    monkeypatch.setattr(parts, "_newest_first", lambda _: False)
     assert set(bench.over_the_limit(await bench.pages_read(customers, tenant_id))) == {
         "list_filter_status_several",
         "list_filter_status_all_but",
         bench.OWN_OR_SHARED,
+        bench.OWN_OR_SHARED_BY_STATUS,
     }

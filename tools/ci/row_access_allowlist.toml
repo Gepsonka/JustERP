@@ -305,6 +305,6 @@ findings = 1
 
 [[allow]]
 path = "apps/api/src/erp_api/resource/parts.py"
-scope = "_combined"
-reason = "The values of a column for the parts of a list, which only the query compares with; every part carries the record clause."
+scope = "_by_value"
+reason = "The values of a column for the parts of a list, which only the query compares with; list_parts returns the parts together with the record clause."
 findings = 1

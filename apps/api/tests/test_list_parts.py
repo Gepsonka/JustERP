@@ -1,7 +1,7 @@
 """A list read in parts is the list read as one, whoever looks at it (issue #573).
 
-The list as one query is what is compared with: the same endpoint with
-:func:`erp_api.resource.parts.list_parts` switched off. Both walk through all
+The list as one query is what is compared with: the same endpoint, with
+:mod:`erp_api.resource.parts` dividing nothing. Both walk through all
 pages, so the order, the ties and the places between two pages are compared too.
 """
 
@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import random
+import time
 import uuid
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
@@ -23,11 +24,11 @@ import asyncpg
 import pytest
 import pytest_asyncio
 from erp_api.resource import parts, read
-from erp_api.resource.compiled import _bundle_for, _read_spec
+from erp_api.resource.compiled import _bundle_for, _read_spec, _record_clause
 from erp_api.resource.filters import _resolve_sort
 from erp_api.resource.read import list_documents
 from erp_core.controllers import ControllerRegistry
-from erp_core.data.pages import PagePart
+from erp_core.data.pages import Reached
 from erp_core.db import close_pool, engine_transaction_for_job
 from erp_core.engine import EngineHandle
 from erp_core.hooks import HookRegistry
@@ -89,6 +90,8 @@ CALLERS = (
     # Level 0 is the switch for all fields, and a share opens it for its document.
     Caller("own without fields, shares", grant="own", shares=25, level=1, user_id=OWNERS[4]),
 )
+#: With them every list has a second condition or no index to divide by.
+UNDIVIDED = ("only shares", "own", "own or a status, shares")
 FILTERS: tuple[dict[str, Any] | None, ...] = (
     None,
     _where("status", "=", "Inactive"),
@@ -127,6 +130,7 @@ async def admin() -> AsyncIterator[asyncpg.Connection]:
 @pytest_asyncio.fixture
 async def tenant_id(admin: asyncpg.Connection) -> AsyncIterator[UUID]:
     """A company with 160 widgets of random status, owner and time, and the callers."""
+    parts._index_answers.clear()
     tenant, foreign = uuid.uuid4(), uuid.uuid4()
     chance = random.Random(573)
     await ensure_widget(admin)
@@ -265,9 +269,9 @@ def divided(monkeypatch: pytest.MonkeyPatch) -> list[int]:
     """How many parts each page was read in."""
     counts: list[int] = []
 
-    async def counted(*args: Any, **kwargs: Any) -> list[PagePart]:
+    async def counted(*args: Any, **kwargs: Any) -> Reached:
         found = await parts.list_parts(*args, **kwargs)
-        counts.append(len(found))
+        counts.append(len(found.parts))
         return found
 
     monkeypatch.setattr(read, "list_parts", counted)
@@ -275,10 +279,7 @@ def divided(monkeypatch: pytest.MonkeyPatch) -> list[int]:
 
 
 def _as_one(monkeypatch: pytest.MonkeyPatch) -> None:
-    async def nothing(*_: Any, **__: Any) -> list[PagePart]:
-        return []
-
-    monkeypatch.setattr(read, "list_parts", nothing)
+    monkeypatch.setattr(parts, "_newest_first", lambda _: False)
 
 
 @pytest.mark.parametrize("caller", CALLERS, ids=lambda caller: caller.name)
@@ -291,11 +292,65 @@ async def test_the_parts_together_are_the_list(
             for number, node in enumerate(FILTERS)
             for limit in (17, 200)
         }
-        assert any(divided)
+        assert any(divided) is (caller.name not in UNDIVIDED)
         _as_one(monkeypatch)
         for (number, limit), found in in_parts.items():
             assert found == await _walk(engine, FILTERS[number], limit), FILTERS[number]
     assert in_parts[0, 200], "a caller who sees nothing shows nothing"
+
+
+async def test_random_filters_give_the_same_list_in_parts(
+    tenant_id: UUID, divided: list[int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """For every caller: own documents, shares, User Permissions, record rules."""
+    chance = random.Random(601)
+    for caller in CALLERS:
+        async with _engine(tenant_id, caller) as engine:
+            for _ in range(5):
+                node, limit = _random_filter(chance), chance.choice((9, 50))
+                found = await _walk(engine, node, limit)
+                with monkeypatch.context() as patched:
+                    _as_one(patched)
+                    assert found == await _walk(engine, node, limit), (caller.name, node)
+    assert sum(count > 0 for count in divided) > 50
+
+
+def _random_filter(chance: random.Random, depth: int = 0) -> dict[str, Any]:
+    if depth < 2 and chance.random() < 0.4:
+        children = [_random_filter(chance, depth + 1) for _ in range(chance.randint(1, 3))]
+        return {chance.choice(("and", "or")): children}
+    name, values = chance.choice(
+        (
+            ("status", ["Lead", "Active", "Inactive", "Old", "Nothing"]),
+            ("owner_id", [*map(str, OWNERS), str(ME).upper()]),
+        )
+    )
+    op = chance.choice(("=", "!=", "in", "in", "not_in", "is_null"))
+    if op == "is_null":
+        return _where(name, op, chance.random() < 0.5)
+    several = chance.choices(values, k=chance.randint(1, 4))
+    return _where(name, op, several if op in ("in", "not_in") else several[0])
+
+
+async def test_whoever_reaches_nothing_gets_a_condition_that_says_so(tenant_id: UUID) -> None:
+    """``None`` would mean that nothing is hidden from them."""
+    async with _engine(tenant_id, Caller("nothing", grant=None)) as engine:
+        bundle, _ = await _read_spec(engine.tx, tenant_id, WIDGET)
+        grants = await _bundle_for(engine, WIDGET)
+        clause = await _record_clause(engine, grants, bundle.spec, WIDGET, "read", offset=1)
+        assert clause == ("FALSE", [])
+        for order_by in (None, "name"):
+            sort = await _resolve_sort(engine, bundle=bundle, grants=grants, order_by=order_by)
+            reached = await parts.list_parts(
+                engine,
+                bundle=bundle,
+                grants=grants,
+                sort=sort,
+                filter_node=_where("status", "in", ["Lead", "Old"]),
+                limit=20,
+                params=[tenant_id],
+            )
+            assert reached.where == "FALSE"
 
 
 def _named(name: str) -> Caller:
@@ -351,16 +406,30 @@ async def test_changes_between_two_pages_neither_hide_nor_repeat_the_others(
     ]
 
 
+OF_ME_OR_LEAD = {"or": [_where("owner_id", "=", str(ME)), _where("status", "=", "Lead")]}
 #: A caller, a filter, other arguments, and the number of parts.
 DIVISIONS: tuple[tuple[str, dict[str, Any] | None, dict[str, Any], int], ...] = (
     ("all", None, {}, 0),
     ("all, shares", None, {}, 0),
     ("own", None, {}, 0),
     ("own, shares", None, {}, 2),
-    ("own, shares", _where("status", "in", ["Lead", "Old", "Lead"]), {}, 3),
+    # With a second condition no status is a part: none of its documents may fit.
+    ("own, shares", _where("status", "in", ["Lead", "Old", "Lead"]), {}, 2),
     ("own, shares", _where("status", "!=", "Old"), {}, 2),
     ("own or a status, shares", None, {}, 0),
-    ("own or a status, shares", _where("status", "in", ["Lead", "Old"]), {}, 2),
+    ("own or a status, shares", _where("status", "in", ["Lead", "Old"]), {}, 0),
+    ("own", _where("status", "in", ["Lead", "Old"]), {}, 0),
+    ("own", _where("status", "!=", "Lead"), {}, 0),
+    ("two statuses", None, {}, 2),
+    ("two statuses", _where("status", "!=", "Lead"), {}, 0),
+    ("two statuses, shares", None, {}, 3),
+    ("two statuses, shares", _where("owner_id", "=", str(ME)), {}, 2),
+    ("all but, shares", None, {}, 2),
+    ("only shares", _where("status", "in", ["Lead", "Old"]), {}, 0),
+    ("all", _where("status", "in", ["Lead", "Old"]), {}, 2),
+    ("all", {"and": [_where("status", "in", ["Lead", "Old"])]}, {}, 2),
+    ("all", {"and": [_where("status", "!=", "Lead"), _where("phone", "=", "1")]}, {}, 0),
+    ("all", {"and": [_where("status", "in", ["Lead", "Old"]), OF_ME_OR_LEAD]}, {}, 0),
     ("all", _where("status", "=", "Lead"), {}, 0),
     ("all", _where("status", "!=", "Lead"), {}, 1),
     # An owner can be anybody: a part for each could be thousands.
@@ -369,8 +438,7 @@ DIVISIONS: tuple[tuple[str, dict[str, Any] | None, dict[str, Any], int], ...] = 
     ("all", _where("phone", "in", ["1", "2"]), {}, 0),
     ("all", _where("status", "in", ["Lead", "Old"]), {"order_by": "name"}, 0),
     ("all", _where("status", "in", ["Lead", "Old"]), {"order_by": "modified_at"}, 0),
-    ("own, shares", _where("status", "in", [*map(str, range(19))]), {}, 20),
-    ("own, shares", _where("status", "in", [*map(str, range(21))]), {}, 2),
+    ("all", _where("status", "in", [*map(str, range(20))]), {}, 20),
     ("all", _where("status", "in", [*map(str, range(21))]), {}, 0),
 )
 
@@ -427,17 +495,16 @@ async def test_rows_of_a_child_type_are_never_divided(tenant_id: UUID) -> None:
         sort = await _resolve_sort(engine, bundle=bundle, grants=grants, order_by=None)
 
         async def divide(spec: Any) -> int:
-            return len(
-                await parts.list_parts(
-                    engine,
-                    bundle=replace(bundle, spec=spec),
-                    grants=grants,
-                    sort=sort,
-                    filter_node=None,
-                    limit=20,
-                    params=[tenant_id],
-                )
+            found = await parts.list_parts(
+                engine,
+                bundle=replace(bundle, spec=spec),
+                grants=grants,
+                sort=sort,
+                filter_node=None,
+                limit=20,
+                params=[tenant_id],
             )
+            return len(found.parts)
 
         child = copy(bundle.spec)
         child.is_child = True
@@ -448,3 +515,40 @@ async def test_a_list_for_an_export_is_read_as_one(tenant_id: UUID, divided: lis
     async with _engine(tenant_id, _named("own, shares")) as engine:
         await _page(engine, None, 1000, max_limit=1000)
     assert divided == [0]
+
+
+async def test_the_indexes_are_asked_for_once_in_a_while(
+    admin: asyncpg.Connection,
+    tenant_id: UUID,
+    divided: list[int],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An answer that has become wrong changes how the list is read, not what is in it."""
+    caller, node = _named("own, shares"), None
+    async with _engine(tenant_id, caller) as engine:
+
+        async def questions() -> int:
+            async with logged_queries(engine.tx.connection) as queries:
+                pages.append(await _page(engine, node, 200))
+            return sum("pg_index" in one.sql for one in queries)
+
+        pages: list[dict[str, Any]] = []
+        assert [await questions() for _ in range(3)] == [1, 0, 0]
+    await admin.execute(
+        "drop index t99.widget_tenant_id_owner_id_modified_at_id_idx,"
+        " t99.widget_tenant_id_status_modified_at_id_idx"
+    )
+    async with _engine(tenant_id, caller) as engine:
+        assert await questions() == 0
+        monkeypatch.setattr(parts, "time", _InAWhile)
+        assert await questions() == 1
+    assert divided == [2, 2, 2, 2, 0]
+    assert all(page == pages[0] for page in pages)
+
+
+class _InAWhile:
+    """The clock of :mod:`time` when the answer is too old."""
+
+    @staticmethod
+    def monotonic() -> float:
+        return time.monotonic() + parts.INDEX_ANSWER_SECONDS

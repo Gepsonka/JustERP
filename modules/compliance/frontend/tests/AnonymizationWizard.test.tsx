@@ -1,4 +1,4 @@
-import { I18nProvider } from "@justerp/engine";
+import { I18nProvider, registerModuleCatalogs } from "@justerp/engine";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -7,6 +7,12 @@ import { AnonymizationWizard } from "../src/AnonymizationWizard.js";
 // so these tests prove the real load path, not a stubbed one.
 import "../src/index.js";
 import { mockApi, signIn } from "./server.js";
+
+// The module that keeps records gives the reason, from its own catalog.
+registerModuleCatalogs("t71", {
+  "en.json": () => Promise.resolve({ default: { "t71.reason": "the law requires it" } }),
+  "hu.json": () => Promise.resolve({ default: { "t71.reason": "a törvény előírja" } }),
+});
 
 function renderWizard(element: ReactElement): ReturnType<typeof render> {
   return render(<I18nProvider initialLanguage="en">{element}</I18nProvider>);
@@ -93,6 +99,61 @@ describe("AnonymizationWizard", () => {
       name: /^(Anonymization result|Anonimizálás eredménye)$/,
     });
     expect(result).toHaveTextContent(stay);
+  });
+
+  it.each([
+    [
+      "en",
+      /2 records stay as they were issued.*SINV-1: until Dec 31, 2036 \(the law requires it\).*and 1 more/,
+      /records of Invoicing are not reached/,
+      /2 issued records stay for as long as the law requires\./,
+      "Anonymize now",
+    ],
+    [
+      "hu",
+      /2 rekord a kiállításkori.*SINV-1, a megőrzés vége: 2036\. dec\. 31\. \(a törvény előírja\).*és még 1/,
+      /rekordjai kimaradnak: Számlázás/,
+      /2 kiállított rekord addig megmarad/,
+      "Anonimizálás most",
+    ],
+  ])("names in %s the records that are kept", async (language, kept, off, count, confirm) => {
+    const invoices = {
+      rows: 0,
+      fields: {},
+      kept_rows: 2,
+      kept: [{ id: "i1", name: "SINV-1", until: "2036-12-31", reason: "t71.reason" }],
+    };
+    const entities = { ...PREVIEW.preview.entities, "invoicing.SalesInvoice": invoices };
+    const modules_off = ["invoicing"];
+    mockApi((url) =>
+      url.endsWith("/preview")
+        ? { ...PREVIEW, modules_off, preview: { total_rows: 1, entities } }
+        : { id: "run-1", status: "done", result: { total_rows: 1, entities, modules_off } },
+    );
+    render(
+      <I18nProvider initialLanguage={language}>
+        <AnonymizationWizard />
+      </I18nProvider>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: /^(Preview|Előnézet)$/ }));
+    const preview = await screen.findByRole("region", {
+      name: /^(Dry-run preview|.*előnézet.*)$/i,
+    });
+    await waitFor(() => expect(preview).toHaveTextContent(kept));
+    expect(preview).toHaveTextContent(off);
+    fireEvent.change(screen.getByLabelText(/ANONYMIZE 1 ROW/), {
+      target: { value: "ANONYMIZE 1 ROW" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: /^(Execute anonymization|Anonimizálás végrehajtása)$/ }),
+    );
+    expect(await screen.findByRole("alertdialog")).toHaveTextContent(count);
+    fireEvent.click(screen.getByRole("button", { name: confirm }));
+    const result = await screen.findByRole("region", {
+      name: /^(Anonymization result|Anonimizálás eredménye)$/,
+    });
+    expect(result).toHaveTextContent(kept);
+    expect(result).toHaveTextContent(off);
   });
 
   it.each([

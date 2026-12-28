@@ -9,7 +9,13 @@
  * breaking the form.
  */
 import { evaluateExpression, isTruthy } from "./expressions/index.js";
-import type { Document, WorkflowDefinition, WorkflowState, WorkflowTransition } from "./types.js";
+import type {
+  Document,
+  FieldDef,
+  WorkflowDefinition,
+  WorkflowState,
+  WorkflowTransition,
+} from "./types.js";
 
 /** Find one state by name (undefined for unknown or missing workflows). */
 export function workflowStateDef(
@@ -18,6 +24,25 @@ export function workflowStateDef(
 ): WorkflowState | undefined {
   if (workflow == null || stateName == null) return undefined;
   return workflow.states.find((state) => state.name === stateName);
+}
+
+/**
+ * The state as a select field, which the metadata does not list, so that
+ * lists, boards and the history show it like any other choice.
+ */
+export function workflowStateField(workflow: WorkflowDefinition, label: string): FieldDef {
+  return {
+    name: workflow.state_field,
+    type: "select",
+    label,
+    read_only: true,
+    options: {
+      choices: workflow.states.map((state) => ({
+        value: state.name,
+        label: state.label ?? state.name,
+      })),
+    },
+  };
 }
 
 /**

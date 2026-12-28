@@ -12,7 +12,7 @@ from uuid import UUID, uuid4
 import asyncpg
 import pytest
 from erp_core.data import analyze
-from erp_core.data.pages import PagePart, page_sql, values_sql
+from erp_core.data.pages import PagePart, Reached, page_sql, values_sql
 
 DSN = os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55433/justerp")
 TENANT = UUID(int=573)
@@ -61,6 +61,7 @@ def _page(parts: Sequence[PagePart], *, order_sql: str = NEWEST) -> str:
         source=SOURCE,
         name="pages_item",
         where=['"tenant_id" = $1'],
+        reached=Reached(None),
         parts=parts,
         order_sql=order_sql,
         limit="$2",
@@ -96,6 +97,28 @@ async def test_the_parts_give_the_page_of_the_whole(conn: asyncpg.Connection, li
     )
     expected = await _expected(conn, "kind in ($2, $3) or id = any($4::uuid[])", "a", "D", shared)
     assert await _ids(conn, sql, limit, "a", "D", shared) == expected[:limit]
+
+
+def test_nobody_leaves_out_who_may_see_the_list() -> None:
+    """Neither with parts for the order nor by forgetting it."""
+    page: dict[str, Any] = {
+        "columns": "*",
+        "source": SOURCE,
+        "name": "i",
+        "order_sql": NEWEST,
+        "limit": "$2",
+    }
+    where = ['"tenant_id" = $1']
+    by_order = (PagePart('"amount" is not null'), PagePart('"amount" is null', only_if_room=True))
+    for parts in ((), by_order[:1], by_order):
+        sql = page_sql(**page, where=where, reached=Reached('"kind" = $3'), parts=parts)
+        assert sql.count('"kind" = $3') == sql.count("FROM " + SOURCE) == max(len(parts), 1)
+    in_parts = Reached('"kind" = $3', (PagePart('"id" = $4'), PagePart('"id" = $5')))
+    assert page_sql(**page, where=where, reached=in_parts).count('"kind" = $3') == 2
+    with pytest.raises(ValueError, match="divided"):
+        page_sql(**page, where=where, reached=in_parts, parts=by_order)
+    with pytest.raises(TypeError, match="reached"):
+        page_sql(**page, where=where, parts=by_order)
 
 
 @pytest.mark.parametrize("limit", [1, 7, 60, 1000])

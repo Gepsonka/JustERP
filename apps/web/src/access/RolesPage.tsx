@@ -38,7 +38,7 @@ function RoleDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }): JSX.Element {
-  const { t } = useI18n();
+  const { t, roleLabel } = useI18n();
   const createRole = useCreateRole();
   const updateRole = useUpdateRole();
   const [name, setName] = useState(role?.name ?? "");
@@ -84,14 +84,14 @@ function RoleDialog({
         aria-label={
           role === null
             ? t("access.roles.dialog_create_label")
-            : t("access.roles.dialog_edit_label", { name: role.name })
+            : t("access.roles.dialog_edit_label", { name: roleLabel(role.name) })
         }
       >
         <DialogHeader>
           <DialogTitle>
             {role === null
               ? t("access.roles.dialog_create_title")
-              : t("access.roles.dialog_edit_title", { name: role.name })}
+              : t("access.roles.dialog_edit_title", { name: roleLabel(role.name) })}
           </DialogTitle>
           <DialogDescription>
             {role?.standard === true
@@ -162,7 +162,7 @@ function RoleDialog({
  * standard-role and last-Administrator guardrails as messages.
  */
 export function RolesPage(): JSX.Element {
-  const { t, language } = useI18n();
+  const { t, language, roleLabel } = useI18n();
   const rolesQuery = useAccessRoles();
   const deleteRole = useDeleteRole();
   const [dialog, setDialog] = useState<{ role: AccessRole | null; open: boolean }>({
@@ -231,11 +231,17 @@ export function RolesPage(): JSX.Element {
               <TableRow key={role.id}>
                 <TableCell>
                   <span className="flex flex-wrap items-center gap-2 font-medium">
-                    {role.name}
+                    {roleLabel(role.name)}
+                    {roleLabel(role.name) !== role.name && (
+                      // The name that workflows and imports go by.
+                      <span className="text-xs text-muted-foreground">{role.name}</span>
+                    )}
                     {role.standard && (
                       <Badge
                         variant="secondary"
-                        aria-label={t("access.roles.standard_label", { name: role.name })}
+                        aria-label={t("access.roles.standard_label", {
+                          name: roleLabel(role.name),
+                        })}
                       >
                         <ShieldCheck className="size-3" aria-hidden="true" />
                         {t("access.roles.standard_badge")}
@@ -256,7 +262,7 @@ export function RolesPage(): JSX.Element {
                       type="button"
                       variant="ghost"
                       size="icon"
-                      aria-label={t("access.roles.edit_label", { name: role.name })}
+                      aria-label={t("access.roles.edit_label", { name: roleLabel(role.name) })}
                       onClick={() => setDialog({ role, open: true })}
                     >
                       <Pencil className="size-4" aria-hidden="true" />
@@ -265,7 +271,7 @@ export function RolesPage(): JSX.Element {
                       type="button"
                       variant="ghost"
                       size="icon"
-                      aria-label={t("access.roles.delete_label", { name: role.name })}
+                      aria-label={t("access.roles.delete_label", { name: roleLabel(role.name) })}
                       disabled={role.standard}
                       title={role.standard ? t("access.roles.delete_disabled") : undefined}
                       onClick={() => setConfirmDelete(role)}
@@ -291,7 +297,10 @@ export function RolesPage(): JSX.Element {
           if (!open) setConfirmDelete(null);
         }}
         title={t("access.roles.delete_title", {
-          name: confirmDelete?.name ?? t("access.roles.fallback_name"),
+          name:
+            confirmDelete === null
+              ? t("access.roles.fallback_name")
+              : roleLabel(confirmDelete.name),
         })}
         description={t("access.roles.delete_description")}
         confirmLabel={t("access.roles.delete_confirm")}

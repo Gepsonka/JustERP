@@ -1,7 +1,7 @@
 import type { FieldDef } from "@justerp/engine";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useUiText } from "../text.js";
-import { copyRow, insertItem, isEmptyRow, moveItem } from "./table-columns.js";
+import { copyRow, insertItem, isUntouched, moveItem, newRow } from "./table-columns.js";
 
 export type ChildRow = Record<string, unknown>;
 
@@ -14,9 +14,9 @@ export interface RowActions {
   typeCell: (key: string, column: string, cell: unknown) => void;
   /** Adds a row to the document and opens it. */
   addRow: () => void;
-  /** Shows an empty row below the others, not part of the document yet. Returns its key. */
+  /** Shows a new row below the others, not part of the document yet. Returns its key. */
   startRow: () => string;
-  /** Makes the started row part of the document, though it is still empty. */
+  /** Makes the started row part of the document, though nothing is typed into it. */
   keepRow: (key: string) => void;
   dropStartedRow: () => void;
   /** Returns the key of the copy. */
@@ -31,8 +31,10 @@ export interface RowActions {
 export interface TableRows {
   /** One key per row: its id, or a made-up one until it is saved. */
   keys: string[];
-  /** The empty row the grid shows below the others. */
+  /** The row the grid shows below the others until something is typed into it. */
   startedKey: string | null;
+  /** What it starts with. */
+  blank: ChildRow;
   /** The row open in the sheet, or -1. */
   openIndex: number;
   /** Row whose sheet was open last: the focus returns to it. */
@@ -85,11 +87,23 @@ export function useTableRows({
     typeof row.id === "string" ? `id-${row.id}` : (madeUpKeys[index] ?? `extra-${index}`),
   );
 
+  const blank = useMemo(() => newRow(columns), [columns]);
+
   // Several writes may happen before the next render (a widget that writes on
   // blur, right before the sheet closes): each needs the rows of the last one.
-  const latest = useRef({ rows, keys, columns, onChange, hasTypedLink, startedKey, opened, t });
+  const latest = useRef({
+    rows,
+    keys,
+    columns,
+    blank,
+    onChange,
+    hasTypedLink,
+    startedKey,
+    opened,
+    t,
+  });
   useEffect(() => {
-    latest.current = { rows, keys, columns, onChange, hasTypedLink, startedKey, opened, t };
+    latest.current = { rows, keys, columns, blank, onChange, hasTypedLink, startedKey, opened, t };
   });
 
   const commit = useCallback((next: ChildRow[], nextKeys: string[] = latest.current.keys) => {
@@ -110,11 +124,11 @@ export function useTableRows({
       if (next !== null) setLastOpened(next.key);
     };
     const isBlank = (key: string, row: ChildRow | undefined): boolean =>
-      isEmptyRow(row) && !latest.current.hasTypedLink(key);
+      isUntouched(row, latest.current.blank) && !latest.current.hasTypedLink(key);
     const keepRow = (key: string): void => {
       if (key !== latest.current.startedKey) return;
       start(null);
-      commit([...latest.current.rows, {}], [...latest.current.keys, key]);
+      commit([...latest.current.rows, latest.current.blank], [...latest.current.keys, key]);
     };
     const without = (key: string): void => {
       const { rows: before, keys: known } = latest.current;
@@ -139,16 +153,17 @@ export function useTableRows({
     };
     return {
       readCell: (key, column) => {
-        if (key === latest.current.startedKey) return null;
-        const row = latest.current.rows[latest.current.keys.indexOf(key)];
+        const { startedKey: started, rows: now, keys: known, blank: fresh } = latest.current;
+        const row = key === started ? fresh : now[known.indexOf(key)];
         return row === undefined ? undefined : (row[column] ?? null);
       },
       setCell,
       typeCell: (key, column, cell) => {
         if (key === latest.current.startedKey) {
-          if (isEmptyRow({ [column]: cell })) return;
+          const row = { ...latest.current.blank, [column]: cell };
+          if (isUntouched(row, latest.current.blank)) return;
           start(null);
-          commit([...latest.current.rows, { [column]: cell }], [...latest.current.keys, key]);
+          commit([...latest.current.rows, row], [...latest.current.keys, key]);
           return;
         }
         setCell(key, column, cell);
@@ -161,7 +176,7 @@ export function useTableRows({
       },
       addRow: () => {
         const key = newRowKey();
-        commit([...latest.current.rows, {}], [...latest.current.keys, key]);
+        commit([...latest.current.rows, latest.current.blank], [...latest.current.keys, key]);
         open({ key, isNew: true });
       },
       startRow: () => {
@@ -220,5 +235,5 @@ export function useTableRows({
     return () => onEditingChange(false);
   }, [isOpen, onEditingChange]);
 
-  return { keys, startedKey, openIndex, lastOpened, announcement, actions };
+  return { keys, startedKey, blank, openIndex, lastOpened, announcement, actions };
 }

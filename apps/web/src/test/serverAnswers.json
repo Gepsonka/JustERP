@@ -1,0 +1,309 @@
+{
+  "stored": {
+    "none": {
+      "rights": {
+        "write": true,
+        "read_only_fields": []
+      },
+      "metadata": {
+        "write": true,
+        "caller_read_only_fields": []
+      },
+      "read": {
+        "status": 200
+      },
+      "same_again": {
+        "status": 200
+      },
+      "other_with_the_key": {
+        "status": 422,
+        "body": {
+          "type": "validation_error",
+          "title": "Invalid request",
+          "status": 422,
+          "detail": "Idempotency-Key '{key}' was already used with a different request body",
+          "errors": [
+            {
+              "field": "Idempotency-Key",
+              "message": "key was already used"
+            }
+          ]
+        }
+      },
+      "change_of_an_old_version": {
+        "status": 409,
+        "body": {
+          "type": "conflict",
+          "title": "Conflict",
+          "status": 409,
+          "detail": "This record changed since you opened it. Reload and try again.",
+          "errors": [],
+          "details": {
+            "current_version": 3
+          }
+        }
+      },
+      "change": {
+        "status": 200
+      }
+    },
+    "rule": {
+      "rights": {
+        "write": false,
+        "read_only_fields": []
+      },
+      "metadata": {
+        "write": true,
+        "caller_read_only_fields": []
+      },
+      "read": {
+        "status": 200
+      },
+      "same_again": {
+        "status": 200
+      },
+      "other_with_the_key": {
+        "status": 422,
+        "body": {
+          "type": "validation_error",
+          "title": "Invalid request",
+          "status": 422,
+          "detail": "Idempotency-Key '{key}' was already used with a different request body",
+          "errors": [
+            {
+              "field": "Idempotency-Key",
+              "message": "key was already used"
+            }
+          ]
+        }
+      },
+      "change_of_an_old_version": {
+        "status": 403,
+        "body": {
+          "type": "forbidden",
+          "title": "Forbidden",
+          "status": 403,
+          "detail": "You do not have write access to this document ({entity}).",
+          "details": {
+            "entity": "{entity}",
+            "right": "write"
+          }
+        }
+      },
+      "change": {
+        "status": 403,
+        "body": {
+          "type": "forbidden",
+          "title": "Forbidden",
+          "status": 403,
+          "detail": "You do not have write access to this document ({entity}).",
+          "details": {
+            "entity": "{entity}",
+            "right": "write"
+          }
+        }
+      }
+    },
+    "share": {
+      "rights": {
+        "write": false,
+        "read_only_fields": "every"
+      },
+      "metadata": {
+        "write": false,
+        "caller_read_only_fields": "every"
+      },
+      "read": {
+        "status": 200
+      },
+      "same_again": {
+        "status": 200
+      },
+      "other_with_the_key": {
+        "status": 422,
+        "body": {
+          "type": "validation_error",
+          "title": "Invalid request",
+          "status": 422,
+          "detail": "Idempotency-Key '{key}' was already used with a different request body",
+          "errors": [
+            {
+              "field": "Idempotency-Key",
+              "message": "key was already used"
+            }
+          ]
+        }
+      },
+      "change_of_an_old_version": {
+        "status": 403,
+        "body": {
+          "type": "forbidden",
+          "title": "Forbidden",
+          "status": 403,
+          "detail": "You do not have write access to {entity}.",
+          "details": {
+            "entity": "{entity}",
+            "right": "write"
+          }
+        }
+      },
+      "change": {
+        "status": 403,
+        "body": {
+          "type": "forbidden",
+          "title": "Forbidden",
+          "status": 403,
+          "detail": "You do not have write access to {entity}.",
+          "details": {
+            "entity": "{entity}",
+            "right": "write"
+          }
+        }
+      }
+    },
+    "role": {
+      "rights": {
+        "write": false,
+        "read_only_fields": "every"
+      },
+      "metadata": {
+        "write": false,
+        "caller_read_only_fields": "every"
+      },
+      "read": {
+        "status": 200
+      },
+      "same_again": {
+        "status": 200
+      },
+      "other_with_the_key": {
+        "status": 422,
+        "body": {
+          "type": "validation_error",
+          "title": "Invalid request",
+          "status": 422,
+          "detail": "Idempotency-Key '{key}' was already used with a different request body",
+          "errors": [
+            {
+              "field": "Idempotency-Key",
+              "message": "key was already used"
+            }
+          ]
+        }
+      },
+      "change_of_an_old_version": {
+        "status": 403,
+        "body": {
+          "type": "forbidden",
+          "title": "Forbidden",
+          "status": 403,
+          "detail": "You do not have write access to {entity}.",
+          "details": {
+            "entity": "{entity}",
+            "right": "write"
+          }
+        }
+      },
+      "change": {
+        "status": 403,
+        "body": {
+          "type": "forbidden",
+          "title": "Forbidden",
+          "status": 403,
+          "detail": "You do not have write access to {entity}.",
+          "details": {
+            "entity": "{entity}",
+            "right": "write"
+          }
+        }
+      }
+    }
+  },
+  "new": {
+    "same_again": {
+      "status": 201
+    },
+    "other_with_the_key": {
+      "status": 422,
+      "body": {
+        "type": "validation_error",
+        "title": "Invalid request",
+        "status": 422,
+        "detail": "Idempotency-Key '{key}' was already used with a different request body",
+        "errors": [
+          {
+            "field": "Idempotency-Key",
+            "message": "key was already used"
+          }
+        ]
+      }
+    },
+    "create": {
+      "status": 403,
+      "body": {
+        "type": "forbidden",
+        "title": "Forbidden",
+        "status": 403,
+        "detail": "You do not have create access to {entity}.",
+        "details": {
+          "entity": "{entity}",
+          "right": "create"
+        }
+      }
+    }
+  },
+  "gone": {
+    "same_again": {
+      "status": 410,
+      "body": {
+        "type": "answer_gone",
+        "title": "Already done",
+        "status": 410,
+        "detail": "This went through the first time and was not done again. Its answer is no longer kept.",
+        "details": {
+          "records": [
+            {
+              "entity": "{entity}",
+              "id": "{record}"
+            }
+          ]
+        }
+      }
+    },
+    "other_with_the_key": {
+      "status": 410,
+      "body": {
+        "type": "answer_gone",
+        "title": "Already done",
+        "status": 410,
+        "detail": "This went through the first time and was not done again. Its answer is no longer kept.",
+        "details": {
+          "records": [
+            {
+              "entity": "{entity}",
+              "id": "{record}"
+            }
+          ]
+        }
+      }
+    },
+    "change_of_the_version_it_made": {
+      "status": 409,
+      "body": {
+        "type": "conflict",
+        "title": "Conflict",
+        "status": 409,
+        "detail": "This record changed since you opened it. Reload and try again.",
+        "errors": [],
+        "details": {
+          "current_version": 4
+        }
+      }
+    }
+  },
+  "rows": {
+    "before": ["1", "2", "3"],
+    "sent": ["3", "2", "without id"],
+    "after": ["3", "2", "new"]
+  }
+}

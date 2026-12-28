@@ -3,6 +3,7 @@ import {
   choiceList,
   fieldLabel,
   useI18n,
+  workflowStateField,
   frontendRegistry,
   type FrontendRegistry,
   type EntityMeta,
@@ -128,8 +129,10 @@ export function ListView({ entity, registry }: ListViewProps): JSX.Element {
   const displaySpecs = useMemo<ColumnSpec[]>(() => {
     if (meta?.workflow == null) return specs;
     if (specs.some((spec) => spec.field === "workflow_state")) return specs;
-    return [...specs, { field: "workflow_state", label: "State", sortable: false, type: "select" }];
-  }, [specs, meta]);
+    const def = workflowStateField(meta.workflow, t("workflow.state_label"));
+    const label = fieldLabel(def);
+    return [...specs, { field: def.name, label, sortable: false, type: def.type, def }];
+  }, [specs, meta, t]);
 
   const tableNode = useMemo<{
     default_sort_field?: string;
