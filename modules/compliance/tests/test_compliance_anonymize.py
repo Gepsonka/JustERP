@@ -15,12 +15,14 @@ import asyncio
 import json
 import os
 import uuid
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
 import asyncpg
 import pytest
 from compliance_testkit import ADMIN_DSN, FakeS3, _enable, app_for, request, storage_key_for
+from erp_compliance import jobs as compliance_jobs
 from erp_compliance import tables as compliance_tables
 from erp_compliance.anonymize import placeholder_for
 from erp_compliance.tables import ANONYMIZATION_LOG, ANONYMIZATION_RUN
@@ -588,6 +590,35 @@ async def test_stale_preview_fails_closed(seed: dict[str, Any]) -> None:
             )
             == 2
         )
+    finally:
+        await admin.close()
+
+
+async def test_a_run_whose_process_was_killed_ends_as_failed(
+    seed: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    admin, tenant_a = await _admin(), seed["tenant_a"]
+    monkeypatch.setattr(compliance_jobs, "get_s3_client", lambda _settings: FakeS3())
+    try:
+        app = app_for(tenant_a, FakeS3())
+        runs = []
+        for hours in (23, 25):
+            _, run = await _preview(app, {"kind": "entity", "entity": "t71.Person"})
+            await admin.execute(
+                "UPDATE compliance.anonymization_run SET status = 'running',"
+                " updated_at = now() - make_interval(hours => $2) WHERE id = $1",
+                UUID(run["id"]),
+                hours,
+            )
+            runs.append(run["id"])
+        context = SimpleNamespace(connection=admin, tenant_id=str(tenant_a["tenant_id"]))
+        assert (await compliance_jobs.purge_expired(context))["runs_lost"] == 1
+        ended = []
+        for run_id in runs:
+            shown = await request(app, "GET", f"/api/v1/compliance/anonymizations/{run_id}")
+            ended.append((shown.json()["status"], shown.json()["error"]))
+        # The first one may still be at work.
+        assert ended == [("running", None), ("failed", "interrupted")]
     finally:
         await admin.close()
 

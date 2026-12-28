@@ -42,6 +42,8 @@ __all__ = [
 #: SQL: the copy names a record of ``$2``. Postgres makes a hash table of the list, once.
 #: With a join it may go through all names for every row instead, which takes minutes for
 #: thousands of them: what it expects of a table can be far from what is there.
+#: Only a plan for this very list has the hash table. A generic plan takes a minute, so this
+#: relies on ``statement_cache_size=0``, with which the pools prepare nothing for reuse.
 NAMES_ONE_OF: Final = "EXISTS (SELECT 1 FROM unnest(records) AS held WHERE held = ANY($2::text[]))"
 
 #: SQL: the copy names a record of the entities ``$2``, or any record.

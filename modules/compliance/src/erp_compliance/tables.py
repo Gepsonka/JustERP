@@ -11,11 +11,11 @@ insert into it.
 from __future__ import annotations
 
 import json
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
-from erp_core.data import NOW, Column, In, Increment, Lt, Ne, Table, update, update_where
+from erp_core.data import NOW, Column, In, Increment, Lt, Ne, NowMinus, Table, update, update_where
 from erp_core.filters import FilterField
 from erp_core.store import TableStore
 
@@ -386,6 +386,21 @@ async def expire_stale_previews(connection: Any, *, tenant_id: UUID) -> int:
         ANONYMIZATION_RUN,
         {"status": "cancelled", "updated_at": NOW, "finished_at": NOW},
         {"status": "preview", "expires_at": Lt(NOW)},
+        tenant_id=tenant_id,
+    )
+    return len(rows)
+
+
+async def fail_lost_runs(connection: Any, *, tenant_id: UUID) -> int:
+    """Mark runs as failed whose process ended in the middle; nothing of them was kept.
+
+    A run takes minutes, and all it changes is one transaction.
+    """
+    rows = await update_where(
+        connection,
+        ANONYMIZATION_RUN,
+        {"status": "failed", "error": "interrupted", "updated_at": NOW, "finished_at": NOW},
+        {"status": "running", "updated_at": Lt(NowMinus(timedelta(days=1)))},
         tenant_id=tenant_id,
     )
     return len(rows)

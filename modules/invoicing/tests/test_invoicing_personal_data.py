@@ -608,6 +608,38 @@ async def test_an_invoice_amended_after_the_run_is_erased_too(world: dict[str, A
     assert _copy(await _get(app, SALES, submitted.json()["id"])) == EMPTY
 
 
+async def test_a_deleted_draft_of_a_kept_invoice_leaves_nothing(world: dict[str, Any]) -> None:
+    """The draft had the name again, and its history, event and answer still have it."""
+    app, customer, tenant_id = world["app"], world["customer"], world["tenant_id"]
+    values = ("Eva Example", "Garden Street 1", "TAX-1")
+    issued = await _issued(app, customer, posting_date=f"{THIS_YEAR - 2}-05-05")
+    await _anonymize(app, CUSTOMER, customer["id"])
+    assert (await cancel_doc(app, SALES, issued)).status_code == 200
+    cancelled = await _get(app, SALES, issued["id"])
+    *_, amended = await _repeatable(
+        app, f"/{issued['id']}/actions/amend", {"version": cancelled["version"]}
+    )
+    draft = amended.json()
+    assert _copy(draft) == COPY
+    # A draft that somebody works on is left alone.
+    assert await _daily_job(tenant_id) == {"records_erased": 0, "runs_failed": 0}
+    assert _copy(await _get(app, SALES, draft["id"])) == COPY
+    deleted = await api_request(app, "DELETE", f"/api/v1/resource/{SALES}/{draft['id']}")
+    assert deleted.status_code in (200, 204), deleted.text
+    assert "Eva Example" in await _history(draft["id"])
+
+    # What is left of the draft goes at once, and only once. The invoice stays.
+    assert await _daily_job(tenant_id) == {"records_erased": 1, "runs_failed": 0}
+    assert not [value for value in values if value in await _history(draft["id"])]
+    assert await _places_of(tenant_id, *values) == {"invoicing.sales_invoice", "audit.change_log"}
+    assert await _daily_job(tenant_id) == {"records_erased": 0, "runs_failed": 0}
+    assert _copy(await _get(app, SALES, issued["id"])) == COPY
+
+    await _keep_for(app, 1)
+    assert await _daily_job(tenant_id) == {"records_erased": 1, "runs_failed": 0}
+    assert await _places_of(tenant_id, *values) == set()
+
+
 async def test_with_invoicing_switched_off_the_job_waits(world: dict[str, Any]) -> None:
     app, customer, tenant_id = world["app"], world["customer"], world["tenant_id"]
     issued = await _issued(app, customer, posting_date=f"{THIS_YEAR - 2}-05-05")

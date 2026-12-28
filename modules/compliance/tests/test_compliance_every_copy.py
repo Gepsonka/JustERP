@@ -359,6 +359,17 @@ ANNA = {
     "born": "1990-04-05",
     "income": 1250,
 }
+MARIA = {
+    "full_name": "Somebody",
+    "status": "New",
+    "email": "maria.szabo@example.com",
+    "phone": "+36 70 444 0199",
+    "nickname": "Heron",
+    "given": "Szabó Mária",
+    "town": "Pécs",
+    "born": "1970-01-01",
+    "income": 700,
+}
 BELA = {
     "full_name": "Somebody",
     "status": "New",
@@ -374,7 +385,10 @@ BELA = {
 
 @pytest_asyncio.fixture
 async def anna(world: World) -> UUID:
-    """Anna, with personal custom fields of every kind, and Béla."""
+    """Anna, who had another name, with personal custom fields of every kind; two others.
+
+    Mária's number ends like Anna's, so that the end alone leads to nobody.
+    """
     for name, kind in (
         ("nickname", "data"),
         ("given", "data"),
@@ -390,7 +404,17 @@ async def anna(world: World) -> UUID:
         )
         assert made.status_code in {200, 201}, made.text
     await Sent(world.app, PERSON_PATH, BELA).first()
-    return UUID((await Sent(world.app, PERSON_PATH, ANNA).first())["id"])
+    await Sent(world.app, PERSON_PATH, MARIA).first()
+    before = {"email": "anna.nagy@example.com", "phone": "+36 20 6120-7799", "given": "Nagy Anna"}
+    made = await Sent(world.app, PERSON_PATH, {**ANNA, **before}).first()
+    changed = await request(
+        world.app,
+        "PATCH",
+        f"{PERSON_PATH}/{made['id']}",
+        json={"version": made["version"], **{name: ANNA[name] for name in before}},
+    )
+    assert changed.status_code == 200, changed.text
+    return UUID(made["id"])
 
 
 @pytest.mark.parametrize(
@@ -414,11 +438,28 @@ async def anna(world: World) -> UUID:
         ("Amount", where("income", "=", "1250.00"), False),
         # Each part fits Béla or somebody else too, both together only Anna.
         ("Both", {"and": [where("given", "like", "Kovács%"), where("phone", "like", "%9")]}, False),
+        # What finds nobody, but shows Anna: a part of a value, or written in another way.
+        ("Without the third", where("given", "=", "Kovács Anna"), False),
+        ("No accents", where("given", "like", "%kovacs anna%"), False),
+        ("Digits only", where("phone", "=", "+36305550199"), False),
+        ("From inside", where("phone", "like", "%0630 555 0199%"), False),
+        ("Turned around", where("given", "=", "Anna Kovács"), False),
+        # What Anna was called before.
+        ("Old mail", where("email", "=", "anna.nagy@example.com"), False),
+        ("Old number", where("phone", "like", "%6120-7799"), False),
+        ("Old name", where("given", "=", "Nagy Anna"), False),
+        ("Old beginning", where("given", "like", "Nag%"), False),
+        ("Old, in two", {"and": [where("given", "like", "%Nagy%"), NEW]}, False),
         # What leads to others as well, or to nobody.
+        ("First name of two", where("given", "=", "Mária"), True),
+        ("Someone else", where("given", "=", "Kovács Péter"), True),
+        ("Another number", where("phone", "=", "+36305550100"), True),
+        ("Domain", where("email", "like", "%@example.com"), True),
         ("Shared town", where("town", "=", "Szeged"), True),
         ("Surname", where("given", "like", "Kovács%"), True),
         ("Another", where("nickname", "=", "Robin"), True),
-        ("Nobody", where("nickname", "=", "Blue"), True),
+        ("Part of a word", where("nickname", "=", "Blue"), True),
+        ("Nobody", where("nickname", "=", "Woodpecker"), True),
         ("Has one", where("nickname", "is_null", False), True),
         ("Not personal", where("full_name", "=", "Bluebird"), True),
         (
@@ -431,6 +472,9 @@ async def anna(world: World) -> UUID:
         ("ANNA's open ones", NEW, False),
         ("Call +36 30 555 0199", NEW, False),
         ("Over 1250", NEW, False),
+        ("+36305550199", NEW, False),
+        ("Kovacs Anna", NEW, False),
+        ("Nagy Anna, before the wedding", NEW, False),
         ("Kovács", NEW, True),
         ("Annual contracts", NEW, True),
         ("Blue ones", NEW, True),

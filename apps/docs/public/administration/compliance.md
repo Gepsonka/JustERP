@@ -140,7 +140,8 @@ The number of rows you confirm does not include them.
 invoices that finished runs left, with the years that are set on that day. It also finds
 invoices that were amended and issued after the run. It leaves drafts alone: a
 draft you make by amending a kept invoice has the old name again, so issue it or
-delete it. If the run was asked to delete attachments, those of the invoice go now
+delete it. What a deleted draft leaves behind, its history and the copies elsewhere, goes in the
+next night. If the run was asked to delete attachments, those of the invoice go now
 too. The run's result lists what was done (`erased_later`), and
 `anonymization_log` has a row for it. Like every run, it also deletes the
 export and report files of the tenant.
@@ -210,9 +211,16 @@ The run also empties every other copy that JustERP keeps of the records in scope
   leads there if it finds the record by an erased value and finds no other record
   of that type: "city = Budapest" stays while somebody else lives there. It is compared as
   the list compares it, so parts of a value (`%Kovács Anna%`) and `1250` for `1250.00`
-  count too. The name of a filter is compared by whole words: "Call Anna Kovács" goes,
-  "Annual contracts" stays when an Ann is erased. When in doubt the filter is deleted, and
-  the result says how many were.
+  count too.
+
+  A condition that finds nobody can still show the person. So its texts, and the name of
+  the filter, are also compared by whole words with all values that the person has or had,
+  former names, addresses and numbers too. Upper case and accents don't matter, and phone
+  numbers are the same if their last eight digits are: `Kovacs Anna`, `06305550199` for
+  "+36 30 555 0199" and the name before a wedding go. "Annual contracts" stays when an Ann
+  is erased, and so does a filter for a first name or a town that somebody else has. When
+  in doubt the filter is deleted, and the result says how many were. It does not name
+  them, because their names can be the person's.
 
 A run waits for a webhook delivery or an email that is just being sent, about 10 seconds
 at most.
@@ -231,7 +239,9 @@ name of the person; so does the name of a supplier, who may be a sole trader. A 
 replaces both.
 
 If a run fails, it keeps only what kind of error it was. Whoever started it has the
-message in the answer.
+message in the answer. A run whose server was stopped in the middle has changed nothing. You
+can start a new one right away; the old one is marked as failed (`interrupted`) a day later,
+by a nightly job.
 
 If the run covers only rows of a document, the document counts as changed too. A
 form that somebody opened before the run can then no longer be saved, because it

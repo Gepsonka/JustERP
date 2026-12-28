@@ -7,8 +7,13 @@ such a filter is a copy of the value. An anonymization deletes it, whoever saved
 person when it finds a record in scope, compared as a list compares it (but upper and
 lower case are the same here), and no record outside: "city = Budapest" says nothing
 about one person, and a colleague may need it. A value that a condition only leaves out
-or takes as a limit counts like one that it looks for. The name of a filter leads to a
-person when it has words of their values, and no other record has the same words there.
+or takes as a limit counts like one that it looks for.
+
+A condition that finds nobody can still show the person: with a former name, a part of
+the name, or a phone number written in another way. So the texts in conditions and the
+name of the filter are also compared with all values that the person has or had
+(:mod:`erp_compliance.known_values`). They lead to the person when they have words of these
+values, and no record outside has the same words there.
 
 When in doubt, a filter goes; the result of the run says how many did.
 """
@@ -29,6 +34,16 @@ from erp_core.sdk.query import filter_fields, read_spec
 from erp_core.tables import USER_VIEW_SETTINGS
 
 from erp_compliance import common
+from erp_compliance.known_values import (
+    LAST_DIGITS,
+    KnownValues,
+    folded,
+    phone_numbers,
+    plain_number,
+    read_history,
+    words,
+    words_sql,
+)
 
 __all__ = ["SavedFilters", "delete_filters", "filters_about"]
 
@@ -56,6 +71,8 @@ class _Condition:
 
     sql: str
     values: list[Any]
+    #: The pattern of a "like", to compare with former values.
+    pattern: str | None = None
 
 
 @dataclass(slots=True)
@@ -68,26 +85,32 @@ class _Scope:
     ids: Collection[UUID]
     #: The personal fields that are erased, as a list filters by them.
     fields: Mapping[str, FilterField]
+    known: KnownValues
 
     async def leads_there(self, conditions: list[_Condition]) -> bool:
         """Whether a record in scope meets all ``conditions``, and none outside does."""
+        return await self._meets(conditions, "id = ANY($2::uuid[])") and not await self.others(
+            conditions
+        )
+
+    async def others(self, conditions: list[_Condition]) -> bool:
+        """Whether a record outside the scope meets all ``conditions``."""
+        return await self._meets(conditions, "deleted_at IS NULL AND id <> ALL($2::uuid[])")
+
+    async def _meets(self, conditions: list[_Condition], which: str) -> bool:
         parts: list[str] = []
         values: list[Any] = []
         for condition in conditions:
             parts.append(_shifted(condition.sql, len(values)))
             values += condition.values
-        sql = (
+        found = await self.connection.fetchval(
             f"SELECT 1 FROM {self.table}"  # noqa: S608 quoted identifiers
-            f" WHERE tenant_id = $1 AND {' AND '.join(parts)}"
+            f" WHERE tenant_id = $1 AND {which} AND {' AND '.join(parts)} LIMIT 1",
+            self.tenant_id,
+            list(self.ids),
+            *values,
         )
-        arguments = [self.tenant_id, list(self.ids), *values]
-        if not await self.connection.fetchval(
-            f"{sql} AND id = ANY($2::uuid[]) LIMIT 1", *arguments
-        ):
-            return False
-        return not await self.connection.fetchval(
-            f"{sql} AND deleted_at IS NULL AND id <> ALL($2::uuid[]) LIMIT 1", *arguments
-        )
+        return found is not None
 
     def text(self, name: str) -> str:
         """The value of a field as text."""
@@ -138,7 +161,7 @@ async def filters_about(
         kept = [
             item
             for item in saved
-            if not await _named_after(scope, str(item.get("name", "")))
+            if not await _names_somebody(scope, str(item.get("name", "")))
             and not await _looks_for(scope, item.get("filter"))
         ]
         if len(kept) < len(saved):
@@ -166,13 +189,31 @@ async def _scope(
 ) -> _Scope:
     bundle, _ = await read_spec(engine.tx, engine.tenant_id, entity)
     declared = filter_fields(bundle.spec)
-    return _Scope(
-        engine.tx.connection,
-        engine.tenant_id,
-        f"{common.qi(bundle.schema)}.{common.qi(bundle.table)}",
-        ids,
-        {name: declared[name] for name in sorted(erased) if name in declared},
+    fields = {name: declared[name] for name in sorted(erased) if name in declared}
+    table = f"{common.qi(bundle.schema)}.{common.qi(bundle.table)}"
+    scope = _Scope(engine.tx.connection, engine.tenant_id, table, ids, fields, KnownValues([]))
+    former = await read_history(engine.tx.connection, engine.tenant_id, ids, fields)
+    scope.known = KnownValues([*former, *await _present(scope)])
+    return scope
+
+
+async def _present(scope: _Scope) -> list[tuple[UUID, str, str]]:
+    """The values that the records in scope have now."""
+    if not scope.fields:
+        return []
+    columns = ", ".join(f"{scope.text(name)} AS v{at}" for at, name in enumerate(scope.fields))
+    rows = await scope.connection.fetch(
+        f"SELECT id, {columns} FROM {scope.table}"  # noqa: S608 quoted identifiers
+        " WHERE tenant_id = $1 AND id = ANY($2::uuid[])",
+        scope.tenant_id,
+        list(scope.ids),
     )
+    return [
+        (row["id"], name, row[f"v{at}"])
+        for row in rows
+        for at, name in enumerate(scope.fields)
+        if row[f"v{at}"]
+    ]
 
 
 # ---------------------------------------------------------------------------
@@ -183,7 +224,7 @@ async def _looks_for(scope: _Scope, node: Any) -> bool:
     if not isinstance(node, dict):
         return False
     if "field" in node:
-        return await _any_leads_there(scope, _conditions(scope, node))
+        return await _any_leads_there(scope, node)
     children = node.get("and") or node.get("or") or []
     for child in children:
         if await _looks_for(scope, child):
@@ -194,14 +235,52 @@ async def _looks_for(scope: _Scope, node: Any) -> bool:
         for child in children
         if "and" in node and (conditions := _conditions(scope, child))
     ]
-    return len(together) > 1 and await scope.leads_there(together)
+    if len(together) > 1 and await scope.leads_there(together):
+        return True
+    shown = [text for child in children if "and" in node for text in _texts(scope, child)]
+    return len(shown) > 1 and await _shares_words(scope, words(" ".join(shown)))
 
 
-async def _any_leads_there(scope: _Scope, conditions: list[_Condition]) -> bool:
-    for condition in conditions:
+async def _any_leads_there(scope: _Scope, node: Any) -> bool:
+    """Whether one condition leads to the scope by what it finds, found, or shows."""
+    for condition in _conditions(scope, node):
         if await scope.leads_there([condition]):
             return True
+        if condition.pattern is not None:
+            found = _like(condition.pattern)
+            former = scope.known.texts[_field_of(node)]
+            if any(found.fullmatch(text) for text in former) and not await scope.others(
+                [condition]
+            ):
+                return True
+    for text in _texts(scope, node):
+        if await _names_somebody(scope, text):
+            return True
     return False
+
+
+def _field_of(node: Any) -> str:
+    return str(node["field"]).removeprefix("custom.")
+
+
+def _texts(scope: _Scope, node: Any) -> list[str]:
+    """The values that a condition on an erased field shows, without the signs of a pattern."""
+    if not _conditions(scope, node):
+        return []
+    value = node["value"]
+    shown = [str(one) for one in (value if isinstance(value, list) else [value])]
+    if node.get("op") == "like":
+        return [re.sub(r"[%_\\]", " ", one) for one in shown]
+    return [plain_number(one) for one in shown]
+
+
+def _like(pattern: str) -> re.Pattern[str]:
+    """The pattern of a "like" for :func:`folded` texts."""
+    parts = re.findall(r"\\.|.", folded(pattern), flags=re.DOTALL)
+    signs = {"%": ".*", "_": "."}
+    return re.compile(
+        "".join(signs.get(part) or re.escape(part[-1]) for part in parts), flags=re.DOTALL
+    )
 
 
 def _conditions(scope: _Scope, node: Any) -> list[_Condition]:
@@ -214,7 +293,7 @@ def _conditions(scope: _Scope, node: Any) -> list[_Condition]:
     target, text, fieldtype = scope.value(name), scope.text(name), scope.fields[name].fieldtype
     operands = value if isinstance(value, list) else [value]
     if op == "like":
-        return [_Condition(f"lower({text}) LIKE lower($3::text)", [str(value)])]
+        return [_Condition(f"lower({text}) LIKE lower($3::text)", [str(value)], str(value))]
     try:
         bound = [_operand(operand, fieldtype, name) for operand in operands]
     except FilterError:
@@ -254,57 +333,55 @@ def _shifted(sql: str, by: int) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Names
+# Texts: names of filters, and the values in conditions
 # ---------------------------------------------------------------------------
-async def _named_after(scope: _Scope, title: str) -> bool:
-    """Whether the name of a filter leads to the scope."""
-    words = re.findall(r"[^\W_]+", title.lower())
-    if not words or not scope.fields:
+async def _names_somebody(scope: _Scope, text: str) -> bool:
+    """Whether ``text`` leads to the scope by the words or the phone number in it."""
+    wanted = words(text)
+    if not wanted:
         return False
-    whole = f" {' '.join(words)} "
-    # A value in full, or a name that is nothing but a part of one.
-    for name in scope.fields:
-        value = _words_of(scope.text(name))
-        in_full = _Condition(
-            f"(length({value}) > 4 AND strpos($3::text, {value}) > 0"
-            f" OR strpos({value}, $3::text) > 0)",
-            [whole],
-        )
-        if await scope.leads_there([in_full]):
+    for field in scope.fields:
+        if scope.known.named_in(field, wanted) and not await scope.others(
+            [_named(scope, field, wanted)]
+        ):
             return True
-    return await _shares_words(scope, [word for word in dict.fromkeys(words) if _WORD.match(word)])
+    for digits in phone_numbers(text):
+        for field in scope.fields:
+            if scope.known.has_number(field, digits) and not await scope.others(
+                [_numbered(scope, field, digits)]
+            ):
+                return True
+    return await _shares_words(scope, wanted)
 
 
-async def _shares_words(scope: _Scope, words: list[str]) -> bool:
-    """Whether some record in scope is the only one with the ``words`` that it has."""
-    has = [
-        _Condition(
-            f"coalesce(strpos({_words_of(scope.text(name), local=True)}, $3::text) > 0, false)",
-            [f" {word} "],
-        )
-        for name, declared in scope.fields.items()
-        if declared.fieldtype == "text"
-        for word in words
-    ]
-    if not has:
-        return False
-    flags = ", ".join(_shifted(one.sql, index) for index, one in enumerate(has))
-    rows = await scope.connection.fetch(
-        f"SELECT DISTINCT ARRAY[{flags}] AS has FROM {scope.table}"  # noqa: S608 quoted identifiers
-        " WHERE tenant_id = $1 AND id = ANY($2::uuid[])",
-        scope.tenant_id,
-        list(scope.ids),
-        *(value for one in has for value in one.values),
+def _named(scope: _Scope, field: str, wanted: str) -> _Condition:
+    """A value in full, or a text that is nothing but a part of one."""
+    value = words_sql(scope.text(field))
+    return _Condition(
+        f"(length({value}) > 4 AND strpos($3::text, {value}) > 0 OR strpos({value}, $3::text) > 0)",
+        [wanted],
     )
-    for row in rows:
-        shared = [one for one, there in zip(has, row["has"], strict=True) if there]
-        if shared and await scope.leads_there(shared):
+
+
+def _numbered(scope: _Scope, field: str, digits: str) -> _Condition:
+    value = f"regexp_replace({scope.text(field)}, '[^0-9]', '', 'g')"
+    return _Condition(
+        f"(strpos({value}, $3::text) > 0 OR right({value}, {LAST_DIGITS}) = $4::text)",
+        [digits, digits[-LAST_DIGITS:]],
+    )
+
+
+async def _shares_words(scope: _Scope, wanted: str) -> bool:
+    """Whether some record in scope is the only one with the words of ``wanted`` that it has."""
+    asked = [word for word in dict.fromkeys(wanted.split()) if _WORD.match(word)]
+    for shared in scope.known.shared_words(asked):
+        conditions = [
+            _Condition(
+                f"strpos({words_sql(scope.text(field), local=True)}, $3::text) > 0", [f" {word} "]
+            )
+            for field, word in sorted(shared)
+            if scope.fields[field].fieldtype == "text"
+        ]
+        if conditions and not await scope.others(conditions):
             return True
     return False
-
-
-def _words_of(text: str, *, local: bool = False) -> str:
-    """SQL for the words of ``text``, each between spaces; ``local`` without email domains."""
-    if local:
-        text = f"regexp_replace({text}, '@[^[:space:]]*', ' ', 'g')"
-    return f"(' ' || trim(regexp_replace(lower({text}), '[^[:alnum:]]+', ' ', 'g')) || ' ')"

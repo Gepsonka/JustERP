@@ -60,7 +60,7 @@ ERASE_CRON: Final = "30 1 * * *"
     schedule_registry=schedules,
 )
 async def purge_expired(ctx: Any) -> dict[str, Any]:
-    """Delete expired export files and cancel stale previews (per tenant)."""
+    """Delete expired export files, cancel stale previews, end lost runs (per tenant)."""
     connection = ctx.connection
     tenant_id = UUID(str(ctx.tenant_id))
     settings = s3_settings_from_env()
@@ -86,13 +86,16 @@ async def purge_expired(ctx: Any) -> dict[str, Any]:
         )
         deleted += 1
     stale = await compliance_tables.expire_stale_previews(connection, tenant_id=tenant_id)
+    lost = await compliance_tables.fail_lost_runs(connection, tenant_id=tenant_id)
     logger.info(
-        "compliance purge for tenant %s: %d export files deleted, %d stale previews cancelled",
+        "compliance purge for tenant %s: %d export files deleted, %d stale previews cancelled,"
+        " %d interrupted anonymizations marked as failed",
         tenant_id,
         deleted,
         stale,
+        lost,
     )
-    return {"exports_deleted": deleted, "previews_cancelled": stale}
+    return {"exports_deleted": deleted, "previews_cancelled": stale, "runs_lost": lost}
 
 
 @scheduled(

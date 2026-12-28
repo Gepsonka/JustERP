@@ -35,4 +35,8 @@ INSERT INTO core.tenant_erasures (tenant_id) SELECT id FROM core.tenant;
 UPDATE events.outbox SET records = ARRAY[entity_key || ':' || document_id::text]
 WHERE entity_key IS NOT NULL AND document_id IS NOT NULL;
 
+-- An event about no record can quote any, as a new one does.
+UPDATE events.outbox SET records = ARRAY['*']
+WHERE (entity_key IS NULL OR document_id IS NULL) AND payload <> '{}';
+
 UPDATE events.dead_letters SET records = ARRAY['*'];
