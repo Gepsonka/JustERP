@@ -1,4 +1,4 @@
-import { frontendRegistry, ModuleTexts, useI18n, type FrontendRoute } from "@justerp/engine";
+import { frontendRegistry, ModuleTexts, type FrontendRoute } from "@justerp/engine";
 import { ErrorBoundary } from "@justerp/ui";
 import { type JSX, useMemo, useState, useSyncExternalStore } from "react";
 import {
@@ -24,6 +24,7 @@ import { LoginPage } from "./app/LoginPage.js";
 import { reportError } from "./app/reportError.js";
 import { ResetPasswordPage } from "./app/ResetPasswordPage.js";
 import { AppErrorFallback, RouteBoundary } from "./app/RouteBoundary.js";
+import { ModulePageLoading, UnknownPage } from "./app/UnknownPage.js";
 import { AppDetailPage } from "./catalog/AppDetailPage.js";
 import { AppsPage } from "./catalog/AppsPage.js";
 import { MyFilesPage } from "./files/MyFilesPage.js";
@@ -57,22 +58,6 @@ export function useModuleRoutes(): FrontendRoute[] {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- version is the change signal
     [version],
   );
-}
-
-/** A module's page while its texts are on their way. */
-function ModulePageLoading(): JSX.Element {
-  const { t } = useI18n();
-  return (
-    <p role="status" className="p-6 text-sm text-muted-foreground">
-      {t("shell.page.loading")}
-    </p>
-  );
-}
-
-/** Shell 404 page for unknown paths (issue 254). */
-function NotFoundPage(): JSX.Element {
-  const { t } = useI18n();
-  return <p role="alert">{t("error.route.not_found")}</p>;
 }
 
 /** Route table without the browser router, so tests can mount it in memory. */
@@ -305,15 +290,16 @@ export function AppRoutes(): JSX.Element {
             }
           />
         ))}
+        {/* Inside the shell, which loads the run-time modules that may own the path. */}
+        <Route
+          path="*"
+          element={
+            <RouteBoundary name="route:not-found">
+              <UnknownPage />
+            </RouteBoundary>
+          }
+        />
       </Route>
-      <Route
-        path="*"
-        element={
-          <RouteBoundary name="route:not-found">
-            <NotFoundPage />
-          </RouteBoundary>
-        }
-      />
     </Routes>
   );
 }

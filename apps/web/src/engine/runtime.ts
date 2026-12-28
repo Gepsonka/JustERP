@@ -1,28 +1,44 @@
 import {
+  featureKeys,
   frontendModulesKeys,
   frontendRegistry,
   loadRuntimeModules,
+  navigationKeys,
   useSessionStore,
+  type BundledModuleVersion,
+  type FrontendModulesResponse,
   type RuntimeModuleFailure,
   type RuntimeModuleInfo,
 } from "@justerp/engine";
 import { toast } from "@justerp/ui";
-import { useQuery } from "@tanstack/react-query";
+import { useIsFetching, useQuery, type Query } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef } from "react";
 import { getApi } from "../app/api.js";
 import { reportError } from "../app/reportError.js";
 import { wrapRuntimeModule } from "../app/RuntimeModuleBoundary.js";
 import { frontendModules, frontendModuleVersions } from "../modules/index.js";
 import { SHARED_VERSIONS } from "../shared/versions.js";
+import { crashedModules } from "./crashedModules.js";
+
+/** A refused module, with the paths that are known to be its pages. */
+export interface FailedRuntimeModule extends RuntimeModuleFailure {
+  /** Route patterns (React Router's) of the pages of the module. */
+  paths: string[];
+}
 
 /** What the runtime loader settled on for this tenant and session. */
 export interface RuntimeModuleStatus {
   /** Module names successfully registered this session. */
   loaded: string[];
   /** Per-module refusals (visible and logged, never fatal). */
-  failures: RuntimeModuleFailure[];
-  /** True while the tenant list or a bundle is still loading. */
+  failures: FailedRuntimeModule[];
+  /**
+   * True while something that decides which pages there are is on its way: the tenant list and
+   * its bundles, or, after a module changed, the menu and the features.
+   */
   isLoading: boolean;
+  /** The tenant list itself could not be fetched. */
+  isError: boolean;
 }
 
 /**
@@ -62,6 +78,91 @@ function bundledVersions(): { name: string; version: string }[] {
   return versions;
 }
 
+/** Runtime modules registered so far, by name, with the version that was loaded. */
+const runtimeVersions = new Map<string, string>();
+
+/** The end of the round of loading that is under way: rounds never overlap. */
+let previousRound: Promise<unknown> = Promise.resolve();
+
+function registeredRuntimeModules(): string[] {
+  return [...runtimeVersions.keys()].filter((name) => frontendRegistry.hasModule(name));
+}
+
+/** What is registered already: the build's modules, and runtime ones that replace or add to them. */
+function registeredVersions(): BundledModuleVersion[] {
+  const versions = new Map(bundledVersions().map((mod) => [mod.name, mod.version]));
+  for (const name of registeredRuntimeModules()) {
+    versions.set(name, runtimeVersions.get(name) as string);
+  }
+  return [...versions].map(([name, version]) => ({ name, version }));
+}
+
+/**
+ * The paths of a module's menu entries, and everything below them. An entry at the root claims
+ * no more than the root.
+ */
+function pagePatterns(pages: readonly string[]): string[] {
+  return pages.map((page) => {
+    const base = page.replace(/\/+$/, "");
+    return base === "" ? "/" : `${base}/*`;
+  });
+}
+
+/** One round: verify, import and register what the list names and is not registered yet. */
+async function loadRound(
+  response: FrontendModulesResponse,
+  signal: AbortSignal,
+): Promise<Omit<RuntimeModuleStatus, "isLoading" | "isError">> {
+  const { loaded, failures } = await loadRuntimeModules(
+    // A module that crashed stays off until a reload, as its message says.
+    response.modules.filter((info) => !crashedModules.has(info.module)),
+    registeredVersions(),
+    response.signing,
+    {
+      fetchBundleSource: async (info) => {
+        const resource = await fetch(info.entry, { signal });
+        if (!resource.ok) {
+          throw new Error(`bundle ${info.module} answered HTTP ${resource.status}`);
+        }
+        return new Uint8Array(await resource.arrayBuffer());
+      },
+      importBundle: async (_info, source) => {
+        const url = URL.createObjectURL(
+          new Blob([source as Uint8Array<ArrayBuffer>], { type: "text/javascript" }),
+        );
+        try {
+          return (await import(/* @vite-ignore */ url)) as unknown;
+        } finally {
+          URL.revokeObjectURL(url);
+        }
+      },
+      sharedVersions: SHARED_VERSIONS,
+      registry: frontendRegistry,
+      wrapModule: wrapRuntimeModule,
+    },
+  );
+  for (const info of loaded) {
+    runtimeVersions.set(info.module, info.version);
+    for (const { href, integrity } of runtimeStylesheets(info)) {
+      ensureRuntimeStylesheet(href, integrity);
+    }
+  }
+  return {
+    loaded: registeredRuntimeModules(),
+    failures: failures.map((failure) => ({
+      ...failure,
+      paths: pagePatterns(
+        response.modules.find((info) => info.module === failure.module)?.pages ?? [],
+      ),
+    })),
+  };
+}
+
+/** True for a query that is fetched for the first time, or again because a module changed. */
+function isChanging(query: Query): boolean {
+  return query.state.data === undefined || query.state.isInvalidated;
+}
+
 /**
  * Load the tenant's runtime frontend modules (`ARCHITECTURE.md` §17.5).
  *
@@ -79,44 +180,16 @@ export function useRuntimeModules(): RuntimeModuleStatus {
     queryKey: [...frontendModulesKeys.all, tenantId],
     enabled: tenantId !== null,
     staleTime: 60_000,
-    queryFn: async ({ signal }): Promise<Omit<RuntimeModuleStatus, "isLoading">> => {
+    queryFn: async ({ signal }): Promise<Omit<RuntimeModuleStatus, "isLoading" | "isError">> => {
       const response = await getApi().getFrontendModules({ signal });
-      if (response.modules.length === 0) return { loaded: [], failures: [] };
-      const { loaded, failures } = await loadRuntimeModules(
-        response.modules,
-        bundledVersions(),
-        response.signing,
-        {
-          fetchBundleSource: async (info) => {
-            const resource = await fetch(info.entry, { signal });
-            if (!resource.ok) {
-              throw new Error(`bundle ${info.module} answered HTTP ${resource.status}`);
-            }
-            return new Uint8Array(await resource.arrayBuffer());
-          },
-          importBundle: async (_info, source) => {
-            const url = URL.createObjectURL(
-              new Blob([source as Uint8Array<ArrayBuffer>], { type: "text/javascript" }),
-            );
-            try {
-              return (await import(/* @vite-ignore */ url)) as unknown;
-            } finally {
-              URL.revokeObjectURL(url);
-            }
-          },
-          sharedVersions: SHARED_VERSIONS,
-          registry: frontendRegistry,
-          wrapModule: wrapRuntimeModule,
-        },
-      );
-      for (const info of loaded) {
-        for (const { href, integrity } of runtimeStylesheets(info)) {
-          ensureRuntimeStylesheet(href, integrity);
-        }
-      }
-      return { loaded: loaded.map((info) => info.module), failures };
+      const round = previousRound.then(() => loadRound(response, signal));
+      previousRound = round.catch(() => undefined);
+      return round;
     },
   });
+  const navigating = useIsFetching({ queryKey: navigationKeys.all, predicate: isChanging });
+  const gating = useIsFetching({ queryKey: featureKeys.all, predicate: isChanging });
+  const listing = useIsFetching({ queryKey: frontendModulesKeys.all, predicate: isChanging });
   const failures = useMemo(() => query.data?.failures ?? [], [query.data]);
   useEffect(() => {
     for (const failure of failures) {
@@ -132,6 +205,7 @@ export function useRuntimeModules(): RuntimeModuleStatus {
   return {
     loaded: query.data?.loaded ?? [],
     failures,
-    isLoading: query.isLoading,
+    isLoading: query.isPending || listing + navigating + gating > 0,
+    isError: query.isError && query.data === undefined,
   };
 }

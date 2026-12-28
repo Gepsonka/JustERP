@@ -687,6 +687,7 @@ Required: `module`, `version`, `entry`, `integrity`
 | `files` | `array[object]` |
 | `integrity` | `string` |
 | `module` | `string` |
+| `pages` | `array[string]` |
 | `shared` | `object` |
 | `signature` | `FrontendBundleSignatureOut \| null` |
 | `version` | `string` |
