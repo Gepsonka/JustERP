@@ -335,22 +335,63 @@ async def _unique_columns(connection: EngineConnection, schema: str, table: str)
 async def _resolve_ids(
     engine: common.EngineHandle, scope: dict[str, Any]
 ) -> tuple[dict[str, list[UUID]], list[str]]:
-    """Resolve a scope to per-entity document ids (permission-checked).
+    """Resolve a scope to record ids by entity (permission-checked).
 
     ``document``: the one document (404 when missing, hidden or foreign).
-    ``entity``: every row of one entity, optionally narrowed by a filter
+    ``entity``: every record of one entity, optionally narrowed by a filter
     DSL string (enumerated through the list endpoint, so record rules
-    apply). ``subject``: the document plus its child rows plus the rows
-    that link to it (one hop through the compiled metadata link graph).
-    Soft-deleted rows are out of scope and documented as such.
+    apply). ``subject``: the document plus the records that link to it (one
+    hop through the compiled metadata link graph). Each document brings the
+    rows of all its tables (issue #599). Soft-deleted records are out of
+    scope and documented as such.
 
     Returns ``(resolved, skipped_entities)``: per-entity id lists plus
     the linked entities the caller may not read (left out, never failed).
     """
+    documents, skipped = await _resolve_documents(engine, scope)
+    resolved = {entity_key: list(ids) for entity_key, ids in documents.items()}
+    for entity_key, ids in documents.items():
+        for child_key, rows in (await _rows_of(engine, entity_key, ids)).items():
+            known = set(resolved.setdefault(child_key, []))
+            resolved[child_key].extend(row for row in rows if row not in known)
+    return resolved, skipped
+
+
+async def _rows_of(
+    engine: common.EngineHandle, entity_key: str, ids: list[UUID]
+) -> dict[str, list[UUID]]:
+    """The rows in the tables of the documents ``ids``, by the entity of the rows."""
+    found: dict[str, list[UUID]] = {}
+    for field_name, child_key in await _tables_of(engine, entity_key):
+        schema, _, table = (await _compiled(engine, child_key)).table.partition(".")
+        for start in range(0, len(ids), limits.SCOPE_PAGE_ROWS):
+            rows = await common.child_row_ids(
+                engine.tx.connection,
+                engine.tenant_id,
+                schema=schema,
+                table=table,
+                parent_ids=ids[start : start + limits.SCOPE_PAGE_ROWS],
+                parent_field=field_name,
+            )
+            if rows:
+                found.setdefault(child_key, []).extend(rows)
+    return found
+
+
+async def _tables_of(engine: common.EngineHandle, entity_key: str) -> list[tuple[str, str]]:
+    """The table fields of an entity, each with the entity of its rows."""
+    from erp_core.metadata.compiler import sql_column_map
+
+    children = sql_column_map(await _compiled(engine, entity_key))["children"]
+    return [(str(field), str(child)) for field, child in children.items()]
+
+
+async def _resolve_documents(
+    engine: common.EngineHandle, scope: dict[str, Any]
+) -> tuple[dict[str, list[UUID]], list[str]]:
+    """What :func:`_resolve_ids` describes, without the rows of the documents."""
     from erp_core.sdk import read_document
 
-    connection = engine.tx.connection
-    tenant_id = engine.tenant_id
     kind = scope.get("kind")
     if kind == "document":
         entity_key = str(scope.get("entity", ""))
@@ -391,22 +432,6 @@ async def _resolve_ids(
             ) from exc
         await read_document(engine, entity_key, document_id)
         resolved: dict[str, list[UUID]] = {entity_key: [document_id]}
-        compiled = await _compiled(engine, entity_key)
-        from erp_core.metadata.compiler import sql_column_map
-
-        for field_name, child_key in sql_column_map(compiled)["children"].items():
-            child_compiled = await _compiled(engine, str(child_key))
-            schema, _, table = child_compiled.table.partition(".")
-            rows = await common.fetch_child_rows(
-                connection,
-                tenant_id,
-                schema=schema,
-                table=table,
-                parent_id=document_id,
-                parent_field=field_name,
-            )
-            if rows:
-                resolved.setdefault(str(child_key), []).extend(row["id"] for row in rows)
         for target in await common.link_targets(engine, entity_key):
             try:
                 linked_ids: list[UUID] = []
@@ -844,6 +869,7 @@ async def _erase(
     # Before the values go: afterwards nobody can tell which filters look for them.
     filters = await filters_about(engine, resolved, erased)
     total_rows = await _execute_resolved(engine, run_id, resolved, scope, entities, affected)
+    removed_scrubbed = await _scrub_removed_rows(engine, resolved)
     await _touch_documents_of_rows(engine, affected)
     filters_deleted = await delete_filters(
         engine.tx.connection, tenant_id=engine.tenant_id, found=filters
@@ -870,6 +896,7 @@ async def _erase(
     return {
         "entities": entities,
         "total_rows": total_rows,
+        "removed_rows_scrubbed": removed_scrubbed,
         "saved_filters_deleted": filters_deleted,
         "attachments_deleted": deleted,
         "attachments_failed": failed,
@@ -1221,6 +1248,34 @@ async def _scrub_audit_diffs(
                     tenant_id=tenant_id,
                 )
                 rewritten += 1
+    return rewritten
+
+
+async def _scrub_removed_rows(
+    engine: common.EngineHandle, resolved: Mapping[str, list[UUID]]
+) -> int:
+    """Scrub the history of rows that were taken out of the documents before the run.
+
+    The row is gone, but the history of its document still shows what was in it.
+    Returns the number of audit rows rewritten.
+    """
+    connection, tenant_id = engine.tx.connection, engine.tenant_id
+    rewritten = 0
+    for entity_key, ids in sorted(resolved.items()):
+        for child_key in sorted({child for _, child in await _tables_of(engine, entity_key)}):
+            personals = await _personals(engine, child_key)
+            rows = await connection.fetch(
+                "SELECT DISTINCT document_id FROM audit.change_log"
+                " WHERE tenant_id = $1 AND entity = $2 AND diff->>'parent_id' = ANY($3::text[])"
+                " AND document_id <> ALL($4::uuid[])",
+                tenant_id,
+                f"{personals.schema}.{personals.table}",
+                [str(item) for item in ids],
+                resolved.get(child_key, []),
+            )
+            removed: dict[UUID, dict[str, Any]] = {row["document_id"]: {} for row in rows}
+            with audit_scrub():
+                rewritten += await _scrub_audit_diffs(connection, tenant_id, removed, personals)
     return rewritten
 
 

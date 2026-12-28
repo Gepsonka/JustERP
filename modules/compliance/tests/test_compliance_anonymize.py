@@ -221,10 +221,11 @@ async def test_preview_changes_nothing(seed: dict[str, Any]) -> None:
         assert status == 201
         assert run["status"] == "preview"
         preview = run["preview"]
-        assert preview["total_rows"] == 1
+        assert preview["total_rows"] == 2
         assert preview["entities"]["t71.Person"]["rows"] == 1
+        assert preview["entities"]["t71.Line"]["fields"] == {"ssn": 1}
         assert preview["entities"]["t71.Person"]["fields"] == {"email": 1, "phone": 1}
-        assert run["confirmation"] == "ANONYMIZE 1 ROW"
+        assert run["confirmation"] == "ANONYMIZE 2 ROWS"
         assert run["preview_hash"]
         # Nothing changed: no row writes, no audit rows, no log rows.
         assert await _person(admin, person_id) == before
@@ -516,6 +517,48 @@ async def test_subject_scope_covers_graph(seed: dict[str, Any]) -> None:
         note = await admin.fetchrow("SELECT body, person FROM t71.note WHERE id = $1", note_id)
         assert note["body"] == "call back soon"
         assert note["person"] == person_id
+    finally:
+        await admin.close()
+
+
+@pytest.mark.parametrize("kind", ["document", "entity", "subject"])
+async def test_the_rows_of_a_document_belong_to_every_run(seed: dict[str, Any], kind: str) -> None:
+    """In the preview, the confirmation, the record, its history and the copies (issue #599)."""
+    admin = await _admin()
+    try:
+        app = app_for(seed["tenant_a"], FakeS3())
+        lines = [{"label": "a", "ssn": "111-22-3333"}, {"label": "b", "ssn": "removed-1"}]
+        person = await _new_person(app, email="rows@example.com", lines=lines)
+        kept = person["lines"][0]
+        saved = await _save(app, person["id"], lines=[{"id": kept["id"], "label": "a"}])
+        assert saved.status_code == 200, saved.text
+        scope = {"kind": kind, "entity": "t71.Person"}
+        if kind != "entity":
+            other = await _new_person(app, lines=[{"label": "c", "ssn": "somebody-else"}])
+            scope["document_id"] = person["id"]
+
+        _, run = await _preview(app, scope)
+        assert run["preview"]["entities"]["t71.Line"]["rows"] == 1
+        assert run["preview"]["entities"]["t71.Line"]["fields"] == {"ssn": 1}
+        assert run["confirmation"] == "ANONYMIZE 2 ROWS"
+        executed = await _execute(app, run["id"], run["confirmation"])
+        assert executed.status_code == 200, executed.text
+        assert executed.json()["result"]["entities"]["t71.Line"]["rows"] == 1
+        assert executed.json()["result"]["removed_rows_scrubbed"] == 2
+
+        shown = await request(app, "GET", "/api/v1/resource/t71.Person/" + person["id"])
+        assert [(row["label"], row["ssn"]) for row in shown.json()["lines"]] == [("a", None)]
+        for table in ("audit.change_log", "events.outbox"):
+            rows = await admin.fetch(
+                f"SELECT t::text AS row FROM {table} AS t WHERE tenant_id = $1",  # noqa: S608
+                seed["tenant_a"]["tenant_id"],
+            )
+            texts = " ".join(row["row"] for row in rows)
+            assert "111-22-3333" not in texts and "removed-1" not in texts
+            assert kind == "entity" or "somebody-else" in texts
+        if kind != "entity":
+            shown = await request(app, "GET", "/api/v1/resource/t71.Person/" + other["id"])
+            assert shown.json()["lines"][0]["ssn"] == "somebody-else"
     finally:
         await admin.close()
 

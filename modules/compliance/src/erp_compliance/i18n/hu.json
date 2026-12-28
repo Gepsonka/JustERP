@@ -48,6 +48,7 @@
   "compliance.anonymization.result": "Anonimizálás eredménye",
   "compliance.anonymization.result_status": "Állapot: {status}",
   "compliance.anonymization.result_row": "{entity}: {rows} sor anonimizálva",
+  "compliance.anonymization.filters_deleted": "{count} mentett listaszűrő törölve, mert az anonimizált rekordokhoz vezetett.",
   "compliance.dialog.cancel": "Mégse",
   "compliance.subject.entity": "Entitás",
   "compliance.subject.entity_placeholder": "pl. crm.Contact",

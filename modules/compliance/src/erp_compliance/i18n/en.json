@@ -48,6 +48,7 @@
   "compliance.anonymization.result": "Anonymization result",
   "compliance.anonymization.result_status": "Status: {status}",
   "compliance.anonymization.result_row": "{entity}: {rows, plural, one {# row} other {# rows}} anonymized",
+  "compliance.anonymization.filters_deleted": "{count, plural, one {# saved list filter that led to the erased records was} other {# saved list filters that led to the erased records were}} deleted.",
   "compliance.dialog.cancel": "Cancel",
   "compliance.subject.entity": "Entity",
   "compliance.subject.entity_placeholder": "e.g. crm.Contact",
