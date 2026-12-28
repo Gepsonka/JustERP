@@ -23,14 +23,19 @@ PATIENCE = 30
 
 @contextlib.contextmanager
 def _receiver(start: bytes, drop: bytes = b"") -> Iterator[int]:
-    """A server that answers ``start``, and then a ``drop`` now and again for ever."""
+    """A server that answers ``start``, and then a ``drop`` now and again.
+
+    It ends long after the deadline, so a request without one fails and does not hang.
+    """
     over = threading.Event()
 
     def answer(connection: socket.socket) -> None:
         with connection, contextlib.suppress(OSError):
             connection.recv(65_536)
             connection.sendall(start)
-            while not over.wait(SECONDS / 6):
+            for _ in range(60):
+                if over.wait(SECONDS / 6):
+                    break
                 connection.sendall(drop)
 
     def accept() -> None:
@@ -76,16 +81,15 @@ def test_the_deadline_is_for_the_whole_answer(start: bytes, drop: bytes) -> None
 
 
 def test_the_deadline_is_for_the_tls_handshake_too() -> None:
-    with _receiver(b"\x16\x03\x03\x40\x00", b"x") as port:
-        with pytest.raises(TimeoutError, match="did not finish"):
-            _send(port, scheme="https")
+    hello = b"\x16\x03\x03\x40\x00"
+    with _receiver(hello, b"x") as port, pytest.raises(TimeoutError, match="did not finish"):
+        _send(port, scheme="https")
 
 
 def test_the_deadline_is_for_the_request_too() -> None:
     """A receiver that reads nothing keeps a large body waiting."""
-    with socket.create_server(("127.0.0.1", 0)) as server:
-        with pytest.raises(TimeoutError, match="did not finish"):
-            _send(server.getsockname()[1], body=b"x" * 20_000_000)
+    with _receiver(b"") as port, pytest.raises(TimeoutError, match="did not finish"):
+        _send(port, body=b"x" * 20_000_000)
 
 
 def test_the_time_of_the_name_lookup_counts(monkeypatch: pytest.MonkeyPatch) -> None:

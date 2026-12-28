@@ -404,11 +404,13 @@ async def test_a_loop_that_was_away_looks_for_the_handlers_first(
             ):
                 asked = handlers.asked
                 consuming = asyncio.create_task(consume)
-                await _until(lambda asked=asked: handlers.asked > asked + 2)  # type: ignore[misc]
+                try:
+                    await _until(lambda asked=asked: handlers.asked > asked + 2)  # type: ignore[misc]
+                finally:
+                    stop.set()
+                    await asyncio.wait_for(consuming, PATIENCE)
+                    stop.clear()
                 assert await claims() == 0
-                stop.set()
-                await asyncio.wait_for(consuming, PATIENCE)
-                stop.clear()
     assert runs == []
 
 
