@@ -124,7 +124,9 @@ export function CustomizeDialog({
         >
           <DialogHeader>
             <DialogTitle>{t("custom.dialog.title", { label: entityLabel })}</DialogTitle>
-            <DialogDescription>{t("custom.dialog.hint")}</DialogDescription>
+            <DialogDescription>
+              {t(ofRows ? "custom.dialog.hint_rows" : "custom.dialog.hint")}
+            </DialogDescription>
           </DialogHeader>
           {rows.writable.length > 0 && (
             <div className="grid gap-1.5">
@@ -137,7 +139,7 @@ export function CustomizeDialog({
                   <SelectItem value={entity}>{entityLabel}</SelectItem>
                   {rows.writable.map((row) => (
                     <SelectItem key={row.entity} value={row.entity}>
-                      {t("custom.dialog.target_rows", { label: row.label })}
+                      {t("custom.dialog.target_rows", { document: entityLabel, label: row.label })}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -274,10 +276,15 @@ export function CustomizeDialog({
             <AlertDialogTitle>
               {t("custom.dialog.deactivate_title", { label: deleting?.label ?? "" })}
             </AlertDialogTitle>
-            <AlertDialogDescription>{t("custom.dialog.deactivate_hint")}</AlertDialogDescription>
+            <AlertDialogDescription>
+              {t(ofRows ? "custom.dialog.deactivate_hint_rows" : "custom.dialog.deactivate_hint")}
+            </AlertDialogDescription>
             {stored.isSuccess && (
               <p className="text-sm font-medium">
-                {t("custom.dialog.deactivate_count", { count: stored.data.records })}
+                {t(
+                  ofRows ? "custom.dialog.deactivate_count_rows" : "custom.dialog.deactivate_count",
+                  { count: stored.data.records },
+                )}
               </p>
             )}
             {stored.isLoading && (

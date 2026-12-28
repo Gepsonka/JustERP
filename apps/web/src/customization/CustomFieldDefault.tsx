@@ -53,11 +53,11 @@ export function DefaultInput({
   error,
 }: DefaultInputProps): JSX.Element {
   const { t } = useI18n();
-  const described = error === undefined ? "custom-default-hint" : "custom-default-error";
   const shared = {
     id: "custom-default",
     "aria-invalid": error !== undefined,
-    "aria-describedby": `custom-default-hint ${described}`,
+    "aria-describedby":
+      error === undefined ? "custom-default-hint" : "custom-default-hint custom-default-error",
   };
   const picks =
     type === "check"

@@ -1,6 +1,7 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import {
   ApiError,
+  decimalEditText,
   useI18n,
   type CustomField,
   type CustomFieldDefault,
@@ -55,7 +56,13 @@ interface FormValues {
   personalData: boolean | null;
 }
 
-function initialValues(editing: CustomField | null): FormValues {
+/** A stored default as the text the person types, with their decimal sign. */
+function defaultText(field: CustomField | null, language: string): string {
+  const text = String(field?.default ?? "");
+  return field?.type === "decimal" ? decimalEditText(text, language) : text;
+}
+
+function initialValues(editing: CustomField | null, language: string): FormValues {
   return {
     label: editing?.label ?? "",
     name: editing?.name ?? "",
@@ -64,7 +71,7 @@ function initialValues(editing: CustomField | null): FormValues {
     required: editing?.required ?? false,
     inListView: editing?.in_list_view ?? true,
     helpText: editing?.help_text ?? "",
-    defaultText: String(editing?.default ?? ""),
+    defaultText: defaultText(editing, language),
     personalData: editing?.personal_data ?? null,
   };
 }
@@ -145,8 +152,8 @@ export function CustomFieldForm({
   pending,
   onSubmit,
 }: CustomFieldFormProps): JSX.Element {
-  const { t } = useI18n();
-  const before = initialValues(editing);
+  const { t, language } = useI18n();
+  const before = initialValues(editing, language);
   // A configuration file allows more than this form. What it set may stay.
   const kept = (value: string, stored: string): boolean => editing !== null && value === stored;
   const fieldShape = z.object({
@@ -212,6 +219,8 @@ export function CustomFieldForm({
   const type = watch("type");
   const old = useOldValues(entity, editing === null && NAME_PATTERN.test(name) ? name : null);
   const bringsPersonalData = old !== null && old.personal_data && comeBack(old, type);
+  // Orders made from a quotation and the like fill no field of yours.
+  const warnsNoDefault = ofRows && watch("required") && watch("defaultText") === "";
 
   // Keep the name derived from the label only until the user edits it.
   useEffect(() => {
@@ -221,10 +230,13 @@ export function CustomFieldForm({
 
   // Reset when switching between add and edit targets.
   useEffect(() => {
-    reset(initialValues(editing));
-  }, [editing, reset]);
+    reset(initialValues(editing, language));
+  }, [editing, language, reset]);
 
   const [serverError, setServerError] = useState<string | null>(null);
+
+  // The default's control is not registered with the form, which would focus it itself.
+  const focusDefault = (): void => document.getElementById("custom-default")?.focus();
 
   async function submit(values: FormValues): Promise<void> {
     const options = values.type === "select" ? optionsFromText(values.optionsText) : null;
@@ -246,7 +258,12 @@ export function CustomFieldForm({
   /** Map API `errors: [{ field, message }]` onto the matching control. */
   function submitWithServerErrors(event: React.SyntheticEvent): void {
     event.preventDefault();
-    void handleSubmit(submit)().catch((caught: unknown) => {
+    const refused = handleSubmit(submit, (invalid) => {
+      if (invalid.defaultText && !invalid.label && !invalid.name && !invalid.optionsText) {
+        focusDefault();
+      }
+    });
+    void refused().catch((caught: unknown) => {
       if (!(caught instanceof ApiError)) {
         setServerError(
           caught instanceof Error && caught.message !== ""
@@ -262,8 +279,10 @@ export function CustomFieldForm({
         else if (item.field === "options") setError("optionsText", { message: item.message });
         else if (item.field === "type") setError("type", { message: item.message });
         else if (item.field === "help_text") setError("helpText", { message: item.message });
-        else if (item.field === "default") setError("defaultText", { message: item.message });
-        else continue;
+        else if (item.field === "default") {
+          setError("defaultText", { message: item.message });
+          focusDefault();
+        } else continue;
         mapped = true;
       }
       // Non-field failures (and validation errors without a field) surface
@@ -345,6 +364,7 @@ export function CustomFieldForm({
           {/* A refused type is a matter of old values: one message says both. */}
           <OldValuesNotice
             entity={entity}
+            ofRows={ofRows}
             old={old}
             type={type}
             error={errors.type?.message}
@@ -380,13 +400,25 @@ export function CustomFieldForm({
             error={errors.defaultText?.message}
           />
         )}
-        <div className="flex items-center justify-between gap-2">
-          <Label htmlFor="custom-required">{t("custom.fields.required")}</Label>
-          <Switch
-            id="custom-required"
-            checked={watch("required")}
-            onCheckedChange={(checked) => setValue("required", checked)}
-          />
+        <div className="grid gap-1.5">
+          <div className="flex items-center justify-between gap-2">
+            <Label htmlFor="custom-required">{t("custom.fields.required")}</Label>
+            <Switch
+              id="custom-required"
+              aria-describedby={warnsNoDefault ? "custom-required-warning" : undefined}
+              checked={watch("required")}
+              onCheckedChange={(checked) => setValue("required", checked)}
+            />
+          </div>
+          {warnsNoDefault && (
+            <p
+              id="custom-required-warning"
+              role="status"
+              className="rounded-md bg-warning-soft px-3 py-2 text-sm text-warning-soft-foreground"
+            >
+              {t("custom.fields.required_no_default_rows")}
+            </p>
+          )}
         </div>
         {!ofRows && (
           <div className="flex items-center justify-between gap-2">
