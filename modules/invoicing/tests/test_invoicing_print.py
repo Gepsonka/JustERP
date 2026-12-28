@@ -31,6 +31,8 @@ from invoicing_helpers import (
     app_for,
     cancel_doc,
     connect_admin,
+    create_doc,
+    patch_doc,
     seed_invoice,
     submit_doc,
 )
@@ -65,13 +67,13 @@ async def services() -> AsyncIterator[None]:
         set_service_registry(before)
 
 
-async def _enable_printing(tenant_id: UUID) -> None:
+async def _enable(tenant_id: UUID, *modules: str) -> None:
     admin = await connect_admin()
     try:
-        await admin.execute(
+        await admin.executemany(
             "INSERT INTO meta.tenant_module (tenant_id, module, state)"
-            " VALUES ($1, 'printing', 'enabled')",
-            tenant_id,
+            " VALUES ($1, $2, 'enabled') ON CONFLICT DO NOTHING",
+            [(tenant_id, module) for module in modules],
         )
     finally:
         await admin.close()
@@ -86,7 +88,7 @@ async def printing_tenant(
     """The billing tenant with printing and the formats invoicing ships."""
     _ = services
     tenant_id = invoicing_tenants["tenant_id"]
-    await _enable_printing(tenant_id)
+    await _enable(tenant_id, "printing")
     admin = await connect_admin()
     try:
         await ensure_default_formats(TenantConnection(admin, tenant_id), tenant_id=tenant_id)
@@ -209,14 +211,7 @@ async def test_a_sales_invoice_prints_its_stored_amounts(printing_tenant: dict[s
 
 async def test_a_foreign_invoice_in_hungarian(printing_tenant: dict[str, Any]) -> None:
     """Texts, dates and amounts in the language of the tenant, with the exchange rate."""
-    tenant_id = printing_tenant["tenant_id"]
-    admin = await connect_admin()
-    try:
-        await admin.execute(
-            "UPDATE core.tenant SET default_language = 'hu' WHERE id = $1", tenant_id
-        )
-    finally:
-        await admin.close()
+    await _speak(printing_tenant["tenant_id"], "hu")
     app = app_for(printing_tenant["users"]["admin"], ("Tenant Admin",))
     lines = [{**line, "rate": str(Decimal(line["rate"]) * 1000)} for line in LINES]
     invoice = await seed_invoice(
@@ -354,6 +349,189 @@ async def test_a_purchase_invoice_is_an_internal_record(printing_tenant: dict[st
     assert ["Status", "Draft"] in _rows(page)
 
 
+async def _speak(tenant_id: UUID, language: str) -> None:
+    admin = await connect_admin()
+    try:
+        await admin.execute(
+            "UPDATE core.tenant SET default_language = $2 WHERE id = $1", tenant_id, language
+        )
+    finally:
+        await admin.close()
+
+
+async def _submitted(app: Any, entity: str, draft: dict[str, Any]) -> dict[str, Any]:
+    response = await submit_doc(app, entity, draft)
+    assert response.status_code == 200, response.text
+    invoice: dict[str, Any] = response.json()
+    return invoice
+
+
+def _text(page: str) -> str:
+    """What a person reads, without the time of the print."""
+    text = re.sub(r"\s+", " ", unescape(re.sub(r"<[^>]*>", " ", page)))
+    return re.sub(r"Printed: .*? UTC", "", text)
+
+
+async def test_an_old_invoice_prints_as_it_was_issued(
+    sales_tenant: dict[str, Any], printing_tenant: dict[str, Any]
+) -> None:
+    """Whatever changes later: the company, its bank, the customer or the workspace."""
+    tenant_id = printing_tenant["tenant_id"]
+    await _enable(tenant_id, "payments")
+    app = app_for(printing_tenant["users"]["admin"], ("Tenant Admin",))
+    company = await create_doc(
+        app,
+        "core.Company",
+        {"company_name": "Alfa Kft.", "address_line1": "Old Street 1", "tax_id": "OLD-TAX"},
+    )
+    bank = {
+        "account": str(printing_tenant["accounts"]["6500"]),
+        "currency_code": "USD",
+        "invoice_default": True,
+    }
+    account = await create_doc(
+        app, "payments.BankAccount", {"bank_name": "Old Bank", "iban": "OLD-IBAN", **bank}
+    )
+    customer = await create_doc(
+        app, "crm.Customer", {"customer_name": "Old Buyer", "tax_id": "OLD-BUYER-TAX"}
+    )
+    address = {"customer": customer["id"], "kind": "Billing", "city": "Oldtown"}
+    address = await create_doc(app, "crm.Address", {"address_line1": "Old Road 2", **address})
+    about = {"customer": "Old Buyer", "customer_id": customer["id"]}
+    old = await _submitted(
+        app,
+        SALES_INVOICE,
+        await seed_invoice(app, SALES_INVOICE, lines=LINES, delivery_date="2026-02-03", **about),
+    )
+    before = _text(await _page(app, SALES_INVOICE, old["id"]))
+    details = ["Alfa Kft.", "Old Street 1", "OLD-TAX", "Old Bank", "OLD-IBAN", "2026-02-03"]
+    buyer = ["Old Buyer", "Old Road 2", "Oldtown", "OLD-BUYER-TAX"]
+    assert [text for text in details + buyer if text not in before] == []
+
+    for entity, record, change in (
+        (
+            "core.Company",
+            company,
+            {"company_name": "New Kft.", "address_line1": "New Street 1", "tax_id": "NEW-TAX"},
+        ),
+        ("payments.BankAccount", account, {"bank_name": "New Bank", "iban": "NEW-IBAN"}),
+        ("crm.Customer", customer, {"customer_name": "New Buyer", "tax_id": "NEW-BUYER-TAX"}),
+        ("crm.Address", address, {"address_line1": "New Road 2", "city": "Newtown"}),
+    ):
+        changed = await patch_doc(app, entity, record, change)
+        assert changed.status_code == 200, changed.text
+    admin = await connect_admin()
+    try:
+        await admin.execute("UPDATE core.tenant SET name = 'New name' WHERE id = $1", tenant_id)
+    finally:
+        await admin.close()
+
+    assert _text(await _page(app, SALES_INVOICE, old["id"])) == before
+    draft = await seed_invoice(
+        app, SALES_INVOICE, lines=LINES, **{**about, "customer": "New Buyer"}
+    )
+    # A draft stores no company yet: it has the name of the workspace, and no bank.
+    page = _text(await _page(app, SALES_INVOICE, draft["id"]))
+    assert "New name" in page
+    assert "New Kft." not in page
+    assert "New Bank" not in page
+    page = _text(
+        await _page(app, SALES_INVOICE, (await _submitted(app, SALES_INVOICE, draft))["id"])
+    )
+    new = [text.replace("Old", "New").replace("OLD", "NEW") for text in (*details, *buyer)]
+    new[0], new[5] = "New Kft.", "New Buyer"
+    assert [text for text in new if text not in page] == []
+    assert "New name" not in page
+
+
+async def test_a_purchase_invoice_names_our_company_as_the_buyer(
+    printing_tenant: dict[str, Any],
+) -> None:
+    app = app_for(printing_tenant["users"]["admin"], ("Tenant Admin",))
+    await create_doc(app, "core.Company", {"company_name": "Alfa Kft.", "city": "Budapest"})
+    draft = await seed_invoice(
+        app, PURCHASE_INVOICE, lines=[{**LINES[2], "uom": "pcs"}], party_city="Szeged"
+    )
+    invoice = await _submitted(app, PURCHASE_INVOICE, draft)
+    page = await _page(app, PURCHASE_INVOICE, invoice["id"])
+    assert "Buyer Alfa Kft. Budapest" in _text(page)
+    assert f"Supplier {invoice['supplier']} Szeged" in _text(page)
+    assert "Payment details" not in page
+    assert ["Book", "1.5 pcs"] in [row[:2] for row in _rows(page)]
+
+
+async def test_the_tax_in_the_currency_of_the_ledger(printing_tenant: dict[str, Any]) -> None:
+    app = app_for(printing_tenant["users"]["admin"], ("Tenant Admin",))
+    draft = await seed_invoice(
+        app, SALES_INVOICE, lines=LINES, currency_code="EUR", exchange_rate="1.0835"
+    )
+    assert "Tax (USD)" not in await _page(app, SALES_INVOICE, draft["id"])
+    invoice = await _submitted(app, SALES_INVOICE, draft)
+    page = await _page(app, SALES_INVOICE, invoice["id"])
+    assert _total(page, "Tax (USD)") == Decimal(invoice["base_tax_total"]) > 0
+
+
+@pytest.mark.parametrize(
+    ("language", "words"), [("en", "Reverse charge"), ("hu", "Fordított adózás")]
+)
+async def test_a_sale_under_reverse_charge_says_so(
+    hu_tenant: dict[str, Any], printing_tenant: dict[str, Any], language: str, words: str
+) -> None:
+    app = app_for(hu_tenant["users"]["admin"], ("Tenant Admin",))
+    settings = "/api/v1/settings/core.TaxSettings"
+    version = (await api_request(app, "GET", settings)).json()["version"]
+    chosen = await api_request(app, "PATCH", settings, json={"version": version, "provider": "hu"})
+    assert chosen.status_code == 200, chosen.text
+    await _speak(printing_tenant["tenant_id"], language)
+    line = {"item": "Advice", "qty": "1", "rate": "100", "tax_category": "reverse_charge"}
+    draft = await seed_invoice(
+        app,
+        SALES_INVOICE,
+        lines=[line],
+        tax_country="HU",
+        party_country="DE",
+        tax_number="DE123456789",
+    )
+    invoice = await _submitted(app, SALES_INVOICE, draft)
+    page = await _page(app, SALES_INVOICE, invoice["id"])
+    [advice] = [row for row in _rows(page) if row[0] == "Advice"]
+    assert advice[-2] == words
+    [taxed] = [row for row in _rows(page) if len(row) == 3 and words.lower() in row[0].lower()]
+    assert taxed[2] == words
+    assert "27" not in "".join(cell for row in _rows(page) for cell in row)
+    assert Decimal(invoice["tax_total"]) == 0
+
+
+async def test_a_kept_invoice_prints_as_issued_and_an_anonymized_one_without_the_person(
+    sales_tenant: dict[str, Any], printing_tenant: dict[str, Any]
+) -> None:
+    from erp_compliance.common import close_side_pool
+    from test_invoicing_personal_data import CUSTOMER, _anonymize, _daily_job, _issued, _keep_for
+
+    tenant_id = printing_tenant["tenant_id"]
+    await _enable(tenant_id, "compliance")
+    app = app_for(printing_tenant["users"]["admin"], ("Tenant Admin",))
+    person = {"customer_name": "Eva Example", "tax_id": "TAX-1", "kind": "Person"}
+    customer = await create_doc(app, CUSTOMER, person)
+    issued = await _issued(app, customer, posting_date="2020-05-05")
+    before = _text(await _page(app, SALES_INVOICE, issued["id"]))
+    shown = ("Eva Example", "Garden Street 1", "1111 Budapest", "TAX-1")
+    assert [text for text in shown if text not in before] == []
+    try:
+        await _anonymize(app, CUSTOMER, customer["id"])
+        assert _text(await _page(app, SALES_INVOICE, issued["id"])) == before
+        await _keep_for(app, 1)
+        assert (await _daily_job(tenant_id))["records_erased"] == 1
+    finally:
+        await close_side_pool()
+    page = await _page(app, SALES_INVOICE, issued["id"])
+    assert [text for text in shown if text in page] == []
+    assert "Customer [redacted]" in _text(page)
+    # The amounts and the number stay: they are the company's books.
+    assert issued["name"] in page
+    assert _total(page, "Total") == Decimal(issued["grand_total"])
+
+
 async def test_hidden_fields_stay_hidden(printing_tenant: dict[str, Any]) -> None:
     """A format prints what its reader may see: by field level, in the lines too."""
     admin_app = app_for(printing_tenant["users"]["admin"], ("Tenant Admin",))
@@ -406,7 +584,7 @@ async def test_the_order_of_enabling_does_not_matter(
     context: Any = SimpleNamespace(connection=TenantConnection(db, tenant_id), tenant_id=tenant_id)
     modules = [printing_module, invoicing_module]
     try:
-        await _enable_printing(tenant_id)
+        await _enable(tenant_id, "printing")
         async with db.transaction():
             await modules[0 if printing_first else 1].on_install(context)
         assert await _titles(tenant_id) == titles
@@ -424,7 +602,7 @@ async def test_printing_offers_only_the_formats_of_enabled_modules(
     invoicing_tenants: dict[str, Any], services: None
 ) -> None:
     tenant_id = invoicing_tenants["tenant_id"]
-    await _enable_printing(tenant_id)
+    await _enable(tenant_id, "printing")
     db = await connect_admin()
     context: Any = SimpleNamespace(connection=TenantConnection(db, tenant_id), tenant_id=tenant_id)
     try:

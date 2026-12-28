@@ -521,7 +521,8 @@ def test_an_mcp_change_runs_only_the_mcp_tests() -> None:
 def test_a_module_change_runs_the_platform_suites_and_the_modules_it_affects() -> None:
     dirs = db_dirs("modules/webhooks/src/erp_webhooks/api.py")
     assert dirs >= PLATFORM_DB_TESTS
-    assert modules_of(dirs) == {"webhooks", *DB_TESTS.walkers}
+    # Invoicing's tests look for a person's data in the deliveries.
+    assert modules_of(dirs) == {"webhooks", "invoicing", *DB_TESTS.walkers}
 
     # Declared dependents (sales depends on crm) and `uses` of their features
     # (invoicing reads sales.invoice_sources) are retested.

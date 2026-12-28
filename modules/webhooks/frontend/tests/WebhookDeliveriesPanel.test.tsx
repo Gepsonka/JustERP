@@ -22,6 +22,7 @@ const DELIVERIES = {
       last_status_code: 500,
       last_error: "unexpected HTTP 500",
       created_at: new Date().toISOString(),
+      emptied_at: null,
       updated_at: new Date().toISOString(),
     },
     {
@@ -34,6 +35,7 @@ const DELIVERIES = {
       last_status_code: 200,
       last_error: null,
       created_at: new Date().toISOString(),
+      emptied_at: null,
       updated_at: new Date().toISOString(),
     },
   ],
@@ -85,6 +87,44 @@ describe("WebhookDeliveriesPanel", () => {
     await waitFor(() =>
       expect(fetchCalls).toContain("POST /api/v1/webhooks/deliveries/d1/redeliver"),
     );
+  });
+
+  it("says that the content is gone instead of offering to send it again", async () => {
+    const [failed] = DELIVERIES.deliveries;
+    const emptied = { ...failed, status: "dead", last_error: null, emptied_at: "2026-12-27" };
+    mockFetch(() => ({ ...DELIVERIES, deliveries: [emptied] }));
+    render(
+      <I18nProvider>
+        <WebhookDeliveriesPanel entity="webhooks.WebhookSubscription" documentId="s1" />
+      </I18nProvider>,
+    );
+    expect(await screen.findByText(/^The content was removed/)).toBeInTheDocument();
+    expect(screen.queryByText("Redeliver")).not.toBeInTheDocument();
+  });
+
+  it("shows why the server refused and what the delivery is like now", async () => {
+    const detail = "The content of this delivery was removed, so it cannot be sent again";
+    const [failed] = DELIVERIES.deliveries;
+    let gone = false;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((_url: string, init?: RequestInit) => {
+        if (init?.method === "POST") {
+          gone = true;
+          return Promise.resolve(Response.json({ detail }, { status: 409 }));
+        }
+        const delivery = { ...failed, emptied_at: gone ? "2026-12-27" : null };
+        return Promise.resolve(Response.json({ ...DELIVERIES, deliveries: [delivery] }));
+      }),
+    );
+    render(
+      <I18nProvider>
+        <WebhookDeliveriesPanel entity="webhooks.WebhookSubscription" documentId="s1" />
+      </I18nProvider>,
+    );
+    fireEvent.click(await screen.findByText("Redeliver"));
+    expect(await screen.findByRole("alert")).toHaveTextContent(detail);
+    expect(screen.queryByText("Redeliver")).not.toBeInTheDocument();
   });
 
   it("sends a test event from the panel", async () => {

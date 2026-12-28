@@ -483,6 +483,39 @@ async def test_finished_job_keeps_no_values(shop: Shop) -> None:
     assert await shop.admin_connection.fetchval(pinned, job_id) == "{}"
 
 
+async def test_an_anonymization_ends_the_waiting_prints_of_its_tenant(
+    shop: Shop, other_shop: Shop
+) -> None:
+    """Whoever is anonymized can be on the label of any record, so all of them end."""
+    waiting, elsewhere, finished = [
+        await call(place.worker, "POST", f"{API}/jobs", status=202, json=place.request())
+        for place in (shop, other_shop, shop)
+    ]
+    assert (await run_job(shop.tenant_id, finished["id"]))["status"] == "done"
+    async with engine_transaction_for_job(tenant_id=shop.tenant_id, pool=await get_pool()) as tx:
+        await jobs.end_waiting(tx.connection, tenant_id=shop.tenant_id)
+    rows = await shop.admin_connection.fetch(
+        "SELECT id::text, status, error, pinned::text FROM labels.print_job"
+        " WHERE tenant_id = ANY($1::uuid[])",
+        [shop.tenant_id, other_shop.tenant_id],
+    )
+    jobs_now = {row["id"]: tuple(row)[1:] for row in rows}
+    assert jobs_now[waiting["id"]] == ("failed", "expired", "{}")
+    assert jobs_now[finished["id"]][0] == "done"
+    assert jobs_now[elsewhere["id"]][0] == "queued"
+    assert "CSAV-1" in jobs_now[elsewhere["id"]][2]
+    # Its message comes later and finds nothing to do.
+    assert await run_job(shop.tenant_id, waiting["id"]) == {"skipped": "already_claimed"}
+
+
+async def test_no_print_starts_from_old_values_during_an_anonymization(shop: Shop) -> None:
+    async with engine_transaction_for_job(tenant_id=shop.tenant_id, pool=await get_pool()) as tx:
+        await jobs.end_waiting(tx.connection, tenant_id=shop.tenant_id)
+        refused = await call(shop.worker, "POST", f"{API}/jobs", status=409, json=shop.request())
+        assert refused["details"]["reason"] == "anonymizing"
+    await call(shop.worker, "POST", f"{API}/jobs", status=202, json=shop.request())
+
+
 async def test_job_prints_what_was_there_when_it_was_requested(shop: Shop) -> None:
     job = await call(shop.worker, "POST", f"{API}/jobs", status=202, json=shop.request())
     await shop.admin_connection.execute(

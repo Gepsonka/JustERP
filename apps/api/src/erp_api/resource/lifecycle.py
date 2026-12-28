@@ -555,7 +555,7 @@ async def amend_document(
     }
     validated = validate_write_values(entity_key, spec, source)
     # What is empty on the original stays empty: its default does not come back.
-    validated |= {key: None for key in validated if key in current and current[key] is None}
+    validated |= {key: None for key in validated if current.get(key) is None}
     columns, custom = spec.split_storage(validated)
     base_name = str(current["name"])
     amended_name: str | None = None
@@ -615,6 +615,12 @@ async def amend_document(
         entity_key, spec, stored_columns, column_types=column_types
     )
     check_custom_values(entity_key, spec, stored_custom)
+    # What no write may set goes over as it is: no hook or caller can fill it again.
+    stored_custom |= {
+        key: current[key]
+        for key in spec.custom_fields
+        if key in spec.read_only and current.get(key) is not None
+    }
     row_values: dict[str, Any] = {
         "name": amended_name,
         "workflow_state": initial_state,

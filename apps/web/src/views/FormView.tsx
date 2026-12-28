@@ -108,6 +108,7 @@ import { FormActionBar } from "./FormActionBar.js";
 import { keepMovedFocus } from "./keepMovedFocus.js";
 import { DocStatusBadge, LifecycleButtons } from "./LifecycleActions.js";
 import { useLinkExtras } from "./linkExtras.js";
+import { ModuleWrites } from "./moduleWrites.js";
 import {
   docStatusOf,
   documentValues,
@@ -543,6 +544,8 @@ interface FormFrame {
   /** Counts failed saves: a tab strip opens the tab with the first problem. */
   failures: number;
   onRowOpenChange: (open: boolean) => void;
+  /** What widgets write into other fields, for the next save. */
+  writes: ModuleWrites;
 }
 
 const FormFrameContext = createContext<FormFrame>({
@@ -550,6 +553,7 @@ const FormFrameContext = createContext<FormFrame>({
   totalsTable: undefined,
   failures: 0,
   onRowOpenChange: () => undefined,
+  writes: new ModuleWrites(),
 });
 
 /**
@@ -767,8 +771,8 @@ function FormBody({
     [meta, layout],
   );
   const frame = useMemo<FormFrame>(
-    () => ({ totals, totalsTable, failures, onRowOpenChange: setRowOpen }),
-    [totals, totalsTable, failures],
+    () => ({ totals, totalsTable, failures, onRowOpenChange: setRowOpen, writes: actions.writes }),
+    [totals, totalsTable, failures, actions.writes],
   );
   const fieldLocks = useMemo<FieldLocks>(
     () => ({
@@ -1577,7 +1581,7 @@ function FieldControlInner({
 }: FieldControlProps): JSX.Element | null {
   const { control, watch, setValue } = useFormContext<Record<string, unknown>>();
   const { lockedFields, explained, explanation } = useContext(FieldLockContext);
-  const { totals, totalsTable, onRowOpenChange } = useContext(FormFrameContext);
+  const { totals, totalsTable, onRowOpenChange, writes } = useContext(FormFrameContext);
   const compact = useIsCompact();
   const { language } = useI18n();
   const locked = lockedFields.has(def.name);
@@ -1639,6 +1643,7 @@ function FieldControlInner({
               def={def}
               value={field.value ?? null}
               onChange={(next) => {
+                writes.edited(def.name);
                 // Only stored-file removal confirms: every other field type
                 // writes straight through (jsdom has no `confirm`, and a
                 // text keystroke must never open a dialog).
@@ -1653,7 +1658,10 @@ function FieldControlInner({
               disabled={saving}
               error={fieldState.error?.message}
               formValues={values}
-              setFormValue={(name, next) => setValue(name, next, { shouldDirty: true })}
+              setFormValue={(name, next, options) => {
+                writes.written(name, next, options?.unknown);
+                setValue(name, next, { shouldDirty: true });
+              }}
               locale={language}
               {...linkExtras(def)}
               {...attachmentExtras(def, entity, documentId)}

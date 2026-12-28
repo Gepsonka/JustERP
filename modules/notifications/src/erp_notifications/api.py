@@ -35,7 +35,7 @@ _LIST_LIMIT_MAX: Final[int] = 100
 
 _NOTIFICATION_COLUMNS: Final[str] = (
     "id, template, subject, body_text, body_html, link_entity, link_id, link_page,"
-    " read_at, created_at"
+    " read_at, created_at, emptied_at"
 )
 
 
@@ -54,6 +54,8 @@ class NotificationItem(BaseModel):
     link_page: str | None = None
     read_at: str | None = None
     created_at: str
+    #: Since when the texts are gone, because a record they quoted was anonymized.
+    emptied_at: str | None = None
 
 
 class NotificationList(BaseModel):
@@ -122,6 +124,7 @@ def _item(row: Any) -> NotificationItem:
         link_page=str(row["link_page"]) if row["link_page"] is not None else None,
         read_at=row["read_at"].isoformat() if row["read_at"] is not None else None,
         created_at=row["created_at"].isoformat(),
+        emptied_at=row["emptied_at"].isoformat() if row["emptied_at"] is not None else None,
     )
 
 

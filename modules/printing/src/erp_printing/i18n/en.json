@@ -82,6 +82,7 @@
   "printing.document.gross_amount": "Amount with tax",
   "printing.document.item": "Item",
   "printing.document.line_amount": "Net amount",
+  "printing.document.net_total": "Net total",
   "printing.document.notes": "Notes",
   "printing.document.page_of": "Page {page} of {pages}",
   "printing.document.printed_at": "Printed",

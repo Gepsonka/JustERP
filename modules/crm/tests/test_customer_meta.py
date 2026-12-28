@@ -174,3 +174,14 @@ def test_crm_manifest_declares_feature_and_navigation() -> None:
         "crm.Lead",
         "crm.Opportunity",
     ]
+
+
+def test_every_name_of_a_person_is_personal() -> None:
+    """A converted lead gives its opportunity the name of the person as title."""
+    for entity, field in (
+        ("crm.Lead", "lead_name"),
+        ("crm.Customer", "customer_name"),
+        ("crm.Contact", "contact_name"),
+        ("crm.Opportunity", "opportunity_name"),
+    ):
+        assert _fields_for(entity)[field].personal_data, entity

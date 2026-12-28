@@ -37,6 +37,27 @@ describe("buildZodSchema", () => {
     expect(schema.safeParse({ lines: [{ kind: "Sale", item: " " }] }).success).toBe(false);
   });
 
+  it("refuses an emptied required cell that has a default, as the server does", () => {
+    const fields = [
+      { name: "batch", label: "Batch", type: "data", required: true, default: "B-1" },
+      { name: "count", type: "int", required: true, default: 3 },
+      { name: "rate", type: "currency", required: true, default: "1.5" },
+      // The server knows what belongs here: a new row leaves it empty.
+      { name: "account", type: "data", required: true, default: "x", server_default: true },
+    ];
+    const schema = buildZodSchema(
+      metaWith([{ name: "lines", type: "table", options: { fields } }]),
+    );
+    expect(schema.safeParse({ lines: [{ account: null }] }).success).toBe(true);
+    for (const row of [{ batch: null }, { batch: " " }, { count: null }, { rate: "" }]) {
+      expect(schema.safeParse({ lines: [row] }).success, JSON.stringify(row)).toBe(false);
+    }
+    const emptied = schema.safeParse({ lines: [{ batch: null }] });
+    expect(emptied.error?.issues).toMatchObject([
+      { path: ["lines", 0, "batch"], message: "Batch is required" },
+    ]);
+  });
+
   it("accepts the deprecated entity alias", () => {
     const schema = buildZodSchema({
       key: "crm.Customer",

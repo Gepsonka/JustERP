@@ -15,16 +15,21 @@ from datetime import date
 from typing import Any, Final, Protocol
 from uuid import UUID
 
+from erp_core.sdk import documents_of
 from erp_core.time_zones import earliest_today
+
+from erp_compliance import rows
 
 __all__ = [
     "Kept",
     "PersonalCopies",
     "copy_links",
+    "identifying_fields",
     "issued_records",
     "kept_records",
     "modules_off",
     "named",
+    "with_rows",
 ]
 
 COPIES_PREFIX: Final = "personal_copies."
@@ -57,6 +62,9 @@ class PersonalCopies(Protocol):
     #: By record type of the person: the types with copies, and the field that
     #: holds the id of the person's record there.
     links: Mapping[str, Collection[tuple[str, str]]]
+    #: By record type with copies: the text fields that tell whose copy it is, such
+    #: as the name. Not the city: many people share it.
+    identifying: Mapping[str, Collection[str]]
     #: Message key that says why issued records are kept.
     reason: str
 
@@ -100,18 +108,60 @@ async def copy_links(engine: Any, entity_key: str) -> list[tuple[str, str]]:
     ]
 
 
+async def identifying_fields(engine: Any, entity_key: str) -> set[str]:
+    """The fields of a copy that tell whose it is."""
+    return {
+        field
+        for provider in await _providers(engine)
+        for field in provider.identifying.get(entity_key, ())
+    }
+
+
 async def issued_records(
     engine: Any, resolved: Mapping[str, Collection[UUID]]
 ) -> dict[str, dict[UUID, Kept]]:
-    """The issued records among ``resolved``, also those whose time is over."""
+    """The issued records among ``resolved``, also those whose time is over.
+
+    A row without its document counts as issued with the document. Those of the
+    documents among ``resolved`` belong to them, see :func:`with_rows`.
+    """
+    found = await _issued(engine, resolved)
+    documents = await documents_of(
+        engine.tx.connection, tenant_id=engine.tenant_id, records=resolved
+    )
+    others = {entity: ids - set(resolved.get(entity, ())) for entity, ids in documents.items()}
+    for entity, records in (await _issued(engine, others)).items():
+        for child, row_ids in (await rows.rows_of(engine, entity, records)).items():
+            for row_id in row_ids.keys() & set(resolved.get(child, ())):
+                found.setdefault(child, {})[row_id] = records[row_ids[row_id]]
+    return found
+
+
+async def with_rows(
+    engine: Any, records: Mapping[str, Mapping[UUID, Kept]]
+) -> dict[str, dict[UUID, Kept]]:
+    """``records`` and the rows of the documents among them, which stay with them."""
+    found = {entity: dict(kept) for entity, kept in records.items()}
+    for entity, kept in records.items():
+        for child, row_ids in (await rows.rows_of(engine, entity, kept)).items():
+            found.setdefault(child, {}).update(
+                {row_id: kept[document_id] for row_id, document_id in row_ids.items()}
+            )
+    return found
+
+
+async def _issued(
+    engine: Any, resolved: Mapping[str, Collection[UUID]]
+) -> dict[str, dict[UUID, Kept]]:
+    """What the modules say is issued among ``resolved``."""
     providers = await _providers(engine)
     found: dict[str, dict[UUID, Kept]] = {}
     for entity, ids in resolved.items():
         for provider in providers:
-            rows = await provider.issued(
+            issued = await provider.issued(
                 engine.tx.connection, tenant_id=engine.tenant_id, entity=entity, ids=ids
             )
-            for record_id, (name, until) in rows.items():
+            for record_id, (name, until) in issued.items():
                 found.setdefault(entity, {})[record_id] = Kept(name, until, provider.reason)
     return found
 

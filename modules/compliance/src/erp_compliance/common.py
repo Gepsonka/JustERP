@@ -37,6 +37,7 @@ from erp_compliance import tables as compliance_tables
 
 __all__ = [
     "ANONYMIZE_SETTING",
+    "REDACTED_TEXT",
     "EngineHandle",
     "HashWriter",
     "JsonValue",
@@ -44,6 +45,7 @@ __all__ = [
     "Placeholder",
     "S3Client",
     "cancel_requested",
+    "child_row_ids",
     "close_side_pool",
     "column_types",
     "delete_key",
@@ -63,6 +65,9 @@ __all__ = [
     "write_job",
     "zip_name",
 ]
+
+#: What a run leaves in a required text (never a hash of the original).
+REDACTED_TEXT: Final = "[redacted]"
 
 #: Transaction-local setting the kernel's lifecycle rules honour for the
 #: anonymization service, and only for `personal_data` columns
@@ -429,6 +434,27 @@ async def fetch_child_rows(
     )
     rows = await connection.fetch(query, tenant_id, parent_id, parent_field)
     return [dict(row) for row in rows]
+
+
+async def child_row_ids(
+    connection: EngineConnection,
+    tenant_id: UUID,
+    *,
+    schema: str,
+    table: str,
+    parent_ids: list[UUID],
+    parent_field: str,
+) -> dict[UUID, UUID]:
+    """The rows of one table of several documents, each with its document; deleted ones too."""
+    rows = await connection.fetch(
+        "SELECT id, parent_id FROM " + qi(schema) + "." + qi(table) + " WHERE tenant_id = $1"
+        " AND parent_id = ANY($2::uuid[]) AND parent_field = $3"
+        " ORDER BY parent_id, idx, id",
+        tenant_id,
+        parent_ids,
+        parent_field,
+    )
+    return {row["id"]: row["parent_id"] for row in rows}
 
 
 async def link_targets(engine: EngineHandle, entity_key: str) -> list[LinkTarget]:

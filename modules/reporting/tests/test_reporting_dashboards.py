@@ -471,6 +471,45 @@ async def test_a_dashboard_stays_editable_when_a_report_is_gone(seed: dict[str, 
     assert changed.status_code == 200, changed.text
 
 
+async def test_a_dashboard_with_an_id_that_is_none_can_be_repaired(seed: dict[str, Any]) -> None:
+    """Saved before ids were checked: it takes a new name and a good report."""
+    app = app_for(seed["tenant_a"])
+    mine = await _saved_report(app)
+    dashboard_id = await _create_dashboard(app, [_bound(mine)])
+    await _store_layout(dashboard_id, [_bound("not-a-report")])
+    url = f"{RESOURCE}/reporting.Dashboard/{dashboard_id}"
+
+    async def patch(values: dict[str, Any]) -> httpx.Response:
+        version = (await _request(app, "GET", url)).json()["version"]
+        return await _request(app, "PATCH", url, {"version": version, **values})
+
+    renamed = await patch({"title": "Renamed"})
+    assert renamed.status_code == 200, renamed.text
+    kept = [_bound("not-a-report"), _bound(mine, "w2")]
+    added = await patch({"layout": {"widgets": kept}})
+    assert added.status_code == 200, added.text
+    for other in ("not-one-either", str(uuid.uuid4())):
+        _refused(await patch({"layout": {"widgets": [_bound(other)]}}))
+    repaired = await patch({"layout": {"widgets": [_bound(mine)]}})
+    assert repaired.status_code == 200, repaired.text
+
+
+async def test_a_dead_report_stays_in_any_spelling(seed: dict[str, Any]) -> None:
+    app = app_for(seed["tenant_a"])
+    report = await _saved_report(app)
+    dashboard_id = await _create_dashboard(app, [_bound(report)])
+    await _delete_report(report)
+    url = f"{RESOURCE}/reporting.Dashboard/{dashboard_id}"
+    stored = (await _request(app, "GET", url)).json()
+    changed = await _request(
+        app,
+        "PATCH",
+        url,
+        {"version": stored["version"], "layout": {"widgets": [_bound(report.upper())]}},
+    )
+    assert changed.status_code == 200, changed.text
+
+
 async def test_a_widget_names_a_report_its_author_may_open(seed: dict[str, Any]) -> None:
     closed = await _saved_report(app_for(seed["tenant_a"]), allowed_roles=["Sales Manager"])
     response = await _request(

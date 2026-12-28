@@ -139,3 +139,32 @@ async def test_a_file_field_on_a_row_fails_in_the_dry_run(
 
     report, _stored = await _apply(env, "file-ok", config(ORDER))
     assert report.ok, report.errors
+
+
+@pytest.mark.parametrize("name", ["idx", "parent_id", "parent_field", "parenttype"])
+async def test_a_name_a_row_takes_for_itself_fails_in_the_dry_run(
+    env: SimpleNamespace, name: str
+) -> None:
+    """Applied, no order could be made any more (`idx`, `parent_id`, `parent_field`)."""
+
+    def config(target: str) -> dict[str, Any]:
+        field = {"name": name, "type": "data", "label": "Taken"}
+        item = {"target": target, "kind": "custom_field", "payload": field}
+        return {"format_version": 1, "kinds": {"customizations": [item]}}
+
+    tenant_id = await env.make_tenant("row-name")
+    desired = parse_desired(config("purchasing.PurchaseOrderLine"))
+    plan = await plan_for_apply(env.engine, tenant_id=tenant_id, desired=desired, secrets={})
+    assert "is reserved on a row type" in str(plan.errors)
+    assert not any(action.will_apply for action in plan.actions)
+
+    # Also where the plan was made before the check was there.
+    unchecked = replace(
+        plan, errors=(), actions=tuple(replace(step, will_apply=True) for step in plan.actions)
+    )
+    report = await apply_plan(env.engine, tenant_id=tenant_id, plan=unchecked, secrets={})
+    assert "is reserved on a row type" in str(report.errors)
+
+    # A document has no such column.
+    report, _stored = await _apply(env, "name-ok", config(ORDER))
+    assert report.ok, report.errors

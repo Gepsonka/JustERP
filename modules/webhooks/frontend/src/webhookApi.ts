@@ -10,6 +10,8 @@ export interface DeliveryEntry {
   next_attempt_at: string | null;
   last_status_code: number | null;
   last_error: string | null;
+  /** Since when its content is gone; it cannot be sent again. */
+  emptied_at: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -56,19 +58,17 @@ export async function fetchDeliveries(subscriptionId: string): Promise<{
 }
 
 export async function sendTestEvent(subscriptionId: string): Promise<void> {
-  const response = await sendModuleRequest(
+  await fetchModuleRoute(
     `/api/v1/webhooks/subscriptions/${encodeURIComponent(subscriptionId)}/test`,
     { method: "POST" },
   );
-  if (!response.ok) throw new Error(`test event: HTTP ${response.status}`);
 }
 
 export async function redeliver(deliveryId: string): Promise<void> {
-  const response = await sendModuleRequest(
+  await fetchModuleRoute(
     `/api/v1/webhooks/deliveries/${encodeURIComponent(deliveryId)}/redeliver`,
     { method: "POST" },
   );
-  if (!response.ok) throw new Error(`redeliver: HTTP ${response.status}`);
 }
 
 export async function rotateSecret(subscriptionId: string): Promise<string> {

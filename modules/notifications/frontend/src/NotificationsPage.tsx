@@ -5,6 +5,7 @@ import { Link } from "react-router-dom";
 import {
   NOTIFICATION_PAGE_SIZE,
   notificationTarget,
+  notificationTexts,
   useDeleteNotification,
   useEmailPreference,
   useMarkAllNotificationsRead,
@@ -15,9 +16,10 @@ import {
 import type { NotificationItem } from "./notificationsApi.js";
 
 function NotificationRow({ item }: { item: NotificationItem }): JSX.Element {
+  const { language, t } = useI18n();
+  const texts = notificationTexts(item, t);
   const markRead = useMarkNotificationRead();
   const remove = useDeleteNotification();
-  const { language } = useI18n();
   const unread = item.read_at === null;
   return (
     <li className={`rounded-md border border-border p-3 ${unread ? "bg-accent/40" : "bg-card"}`}>
@@ -26,7 +28,7 @@ function NotificationRow({ item }: { item: NotificationItem }): JSX.Element {
           to={notificationTarget(item)}
           className="min-w-0 flex-1 font-medium hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
-          {item.subject}
+          {texts.subject}
           {unread && (
             <span className="ml-2 rounded-full bg-primary px-2 py-0.5 text-xs text-primary-foreground">
               Unread
@@ -37,7 +39,7 @@ function NotificationRow({ item }: { item: NotificationItem }): JSX.Element {
           {formatDateTime(item.created_at, language)}
         </span>
       </div>
-      <p className="mt-1 line-clamp-3 text-sm text-muted-foreground">{item.body_text}</p>
+      <p className="mt-1 line-clamp-3 text-sm text-muted-foreground">{texts.body}</p>
       <div className="mt-2 flex gap-2">
         {unread && (
           <button

@@ -36,6 +36,12 @@ import {
 } from "./complianceApi.js";
 import { TenantAdminOnly } from "./TenantAdminOnly.js";
 
+/** Says how many saved list filters went, because whoever saved them will miss them. */
+function FiltersDeleted({ count = 0 }: { count?: number }): JSX.Element | null {
+  const { t } = useI18n();
+  return count > 0 ? <p>{t("compliance.anonymization.filters_deleted", { count })}</p> : null;
+}
+
 /** The files of switched-off modules, which a run does not reach. */
 function FilesLeft({ modules }: { modules: string[] | undefined }): JSX.Element {
   const { t } = useI18n();
@@ -60,13 +66,13 @@ function ModulesOff({ modules }: { modules: string[] | undefined }): JSX.Element
   return (
     <>
       {(modules ?? []).map((module) => (
-        <p key={module} className="mt-2 text-sm">
+        <span key={module} className="mt-2 block text-sm">
           {t("compliance.anonymization.module_off", {
             module: t(
               `compliance.anonymization.module.${module}` as "compliance.anonymization.module.invoicing",
             ),
           })}
-        </p>
+        </span>
       ))}
     </>
   );
@@ -400,6 +406,7 @@ function TenantAnonymizationWizard(): JSX.Element {
                           })}
                         </span>
                       ) : null}
+                      <ModulesOff modules={run.modules_off} />
                       {run.record ? (
                         <span className="mt-2 block font-medium text-foreground">
                           {t("compliance.anonymization.record", {
@@ -445,6 +452,9 @@ function TenantAnonymizationWizard(): JSX.Element {
             </ul>
             <Kept entities={resultEntities(result)} />
             <ModulesOff modules={(result.result as { modules_off?: string[] }).modules_off} />
+            <FiltersDeleted
+              count={(result.result as { saved_filters_deleted?: number }).saved_filters_deleted}
+            />
             <p>
               <FilesLeft modules={(result.result as { files_left?: string[] }).files_left} />
             </p>
