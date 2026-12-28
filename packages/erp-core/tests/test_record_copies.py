@@ -149,6 +149,7 @@ async def test_what_counts_as_a_value(db: asyncpg.Connection, text: str, has_val
     assert await db.fetchval("SELECT $1::text ~ $2", text, value_of("shoe_size")) == has_value
 
 
+@pytest.mark.db
 @pytest.mark.parametrize("analyzed", [False, True])
 async def test_a_run_of_many_records_finds_its_copies_quickly(
     db: asyncpg.Connection, analyzed: bool
