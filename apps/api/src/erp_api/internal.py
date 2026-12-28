@@ -145,11 +145,26 @@ class InternalListener:
     _server: _EmbeddedServer
     _task: asyncio.Task[None]
 
+    @property
+    def is_running(self) -> bool:
+        """Whether it still serves: without it no access token can be made."""
+        return not self._task.done()
+
     async def stop(self) -> None:
         """Stop accepting, finish open requests, close the socket."""
         self._server.should_exit = True
         with suppress(asyncio.CancelledError):
             await self._task
+
+
+def _report_early_end(task: asyncio.Task[None], server: _EmbeddedServer) -> None:
+    """Say so when the listener ends although nobody stopped it; ``/health`` fails from then on."""
+    if server.should_exit:
+        return
+    logger.critical(
+        "the engine-internal listener has stopped: nobody can sign in until the API is restarted",
+        exc_info=None if task.cancelled() else task.exception(),
+    )
 
 
 def _refuse_multiple_workers() -> None:
@@ -207,5 +222,6 @@ async def start_internal_listener(host: str, port: int) -> InternalListener:
                 f"the engine-internal listener on {host}:{bound_port} did not start"
             ) from error
         await asyncio.sleep(STARTUP_POLL_SECONDS)
+    task.add_done_callback(lambda ended: _report_early_end(ended, server))
     logger.info("engine-internal API listening on %s:%s", host, bound_port)
     return InternalListener(host=host, port=bound_port, _server=server, _task=task)

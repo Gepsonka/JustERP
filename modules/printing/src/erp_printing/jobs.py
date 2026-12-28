@@ -23,8 +23,9 @@ twice never renders twice.
 - an attempt that could not write that down, because it was cut off or its
   worker died, leaves the print ``queued``; :func:`end_overdue_prints` ends it.
 
-A failed print leaves no file: an upload can outlive its attempt, so the same
-clean-up deletes what a failed print may have stored.
+A failed print leaves no file: an upload can outlive its attempt, so
+:func:`delete_leftovers` deletes what a failed print may have stored, also while
+the tenant is suspended.
 
 A failure is stored as a reason, never as the text of the exception, and the
 log names the type of an error in a template or a PDF only: both texts can
@@ -105,7 +106,7 @@ from erp_printing.service import (
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["end_overdue_prints", "render_batch", "render_pdf"]
+__all__ = ["delete_leftovers", "end_overdue_prints", "render_batch", "render_pdf"]
 
 # Of this module: the worker takes them over when the module registers.
 _jobs = JobRegistry()
@@ -545,10 +546,27 @@ async def _notify_batch_done(ctx: Any, claimed: _Claimed, *, error: str | None) 
     schedule_registry=_schedules,
 )
 async def end_overdue_prints(ctx: Any) -> None:
-    """End the tenant's prints that waited too long, and leave nothing of failed ones."""
-    tenant_id = UUID(str(ctx.tenant_id))
+    """End the tenant's prints that waited too long."""
     for table in (PRINT_JOB, PRINT_BATCH):
-        await end_overdue(ctx.connection, table, tenant_id=tenant_id)
+        await end_overdue(ctx.connection, table, tenant_id=UUID(str(ctx.tenant_id)))
+
+
+@scheduled(
+    "5-59/10 * * * *",
+    name="printing.delete_leftovers",
+    queue="default",
+    timeout=300.0,
+    retries=1,
+    base_delay_seconds=60.0,
+    backoff="constant",
+    # What an anonymization ended may not wait until the tenant is reopened.
+    while_suspended=True,
+    registry=_jobs,
+    schedule_registry=_schedules,
+)
+async def delete_leftovers(ctx: Any) -> None:
+    """Leave nothing of failed prints, nor what a print that is gone would have shown."""
+    tenant_id = UUID(str(ctx.tenant_id))
     await forget_orphaned_input(ctx.connection, tenant_id=tenant_id)
     await _delete_failed_files(ctx.connection, tenant_id)
 

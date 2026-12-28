@@ -429,7 +429,7 @@ test.describe("form layout editor end to end (#41)", () => {
     // …but module-required fields render locked with the reason (`.first()`:
     // the string matches both the <p> and its wrapping row).
     await expect(
-      dialog.getByText("Already required by the module — a tenant cannot loosen it.").first(),
+      dialog.getByText("Already required by the module — a company cannot loosen it.").first(),
     ).toBeVisible();
 
     // Orphans: nothing is orphaned in this build.

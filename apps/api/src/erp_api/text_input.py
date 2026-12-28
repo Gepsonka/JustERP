@@ -7,7 +7,8 @@ whichever route it was sent to. Routes and modules need no check of their own.
 
 The check runs before sign-in and before the rate limit, so anybody can make it
 work: it decides by searching the bytes, whose cost grows with their number and
-nothing else. Only a small body is parsed as well, to name the field.
+nothing else. Only a small body of few values is parsed as well, to name the
+field.
 
 Bytes that are not text, such as an uploaded file, are none of its business.
 Text packed inside another text (the ``filters`` of a list, a page cursor) is
@@ -45,6 +46,10 @@ _BAD_BYTES: Final = re.compile(rb"\xed[\xa0-\xbf]")
 
 #: Up to this size a refused body is parsed to find the field.
 _NAMED_UP_TO: Final = 64 * 1024
+
+#: And up to this many ``,``, ``[`` and ``{``, of which every further value needs one:
+#: 64 KB of small lists take five times as long to parse (issue #397).
+_NAMED_UP_TO_MARKS: Final = 1000
 
 #: A longer name is no help to anybody, and the caller chooses it.
 _LONGEST_FIELD: Final = 200
@@ -120,12 +125,10 @@ def _refuse_json(body: bytes) -> None:
     text = _as_utf8(body)
     if text is None or not _has_unstorable_text(text):
         return
-    if len(text) > _NAMED_UP_TO:
+    if len(text) > _NAMED_UP_TO or sum(map(text.count, b",[{")) > _NAMED_UP_TO_MARKS:
         raise _refused("body")
     try:
         document = json.loads(text)
-    except RecursionError:
-        raise _refused("body") from None
     except ValueError:
         return
     _refuse_first(_value_texts(document))

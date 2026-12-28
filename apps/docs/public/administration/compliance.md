@@ -14,7 +14,7 @@ role. Exports and anonymization runs are additionally requester-only: a
 Tenant Admin sees, downloads and deletes only their own jobs, never a
 colleague's (another tenant's jobs read as missing entirely).
 
-## Full tenant export
+## Full company export
 
 A full export is the GDPR access path and the hosted offboarding path:
 one ZIP per export with one NDJSON file per entity table (parents and
@@ -143,7 +143,7 @@ draft you make by amending a kept invoice has the old name again, so issue it or
 delete it. What a deleted draft leaves behind, its history and the copies elsewhere, goes in the
 next night. If the run was asked to delete attachments, those of the invoice go now
 too. The run's result lists what was done (`erased_later`), and
-`anonymization_log` has a row for it. Like every run, it also deletes the
+`anonymization_log` has a row for it. In a [suspended company](../deployment/suspending-a-company.md) the job waits until it is reopened. Like every run, it also deletes the
 export and report files of the tenant.
 
 **What a kept invoice shows, and where.** The invoice keeps its copy, so its own page,
