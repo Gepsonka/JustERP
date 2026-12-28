@@ -173,6 +173,45 @@ async def test_builder_group_by_counts_with_record_rules(seed: dict[str, Any]) -
         await admin.close()
 
 
+async def test_more_shared_records_than_a_filter_may_name_are_in_a_report(
+    seed: dict[str, Any],
+) -> None:
+    """The access rule names them all (issue #602)."""
+    tenant_id, seller = seed["tenant_a"]["tenant_id"], seed["seller"]["user_id"]
+    count = 501
+    admin = await _admin()
+    try:
+        await make_widget(admin, tenant_id, "Hidden")
+        await add_record_rule(
+            admin,
+            roles=["Sales User"],
+            filter={"field": "owner_id", "op": "=", "value": "$user.id"},
+        )
+        await admin.execute(
+            "WITH made AS (INSERT INTO t99.widget (tenant_id, name, widget_name)"
+            " SELECT $1, 'W-' || n, 'W-' || n FROM generate_series(1, $3::int) AS n RETURNING id)"
+            " INSERT INTO core.doc_share (tenant_id, entity_key, document_id, shared_with_user_id)"
+            " SELECT $1, $4, id, $2 FROM made",
+            tenant_id,
+            seller,
+            count,
+            WIDGET,
+        )
+        app = app_for(seed["seller"], ("Sales User",))
+        rows = await _post(app, BUILDER, {"entity": WIDGET, "definition": _definition(limit=50)})
+        assert len(rows.json()["rows"]) == 50, rows.text
+        grouping = _definition(
+            fields=["widget_name"], group_by="status", measures=[{"measure": "count"}]
+        )
+        groups = await _post(app, BUILDER, {"entity": WIDGET, "definition": grouping})
+        assert groups.json()["total_rows"] == count, groups.text
+    finally:
+        await admin.execute("DELETE FROM core.doc_share WHERE tenant_id = $1", tenant_id)
+        await admin.execute("DELETE FROM meta.record_rule WHERE module = 't99'")
+        invalidate_all_cached()
+        await admin.close()
+
+
 async def test_builder_groups_custom_numbers_and_dates_beside_another_tenants_text(
     seed: dict[str, Any],
 ) -> None:

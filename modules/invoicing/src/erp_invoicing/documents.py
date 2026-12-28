@@ -19,7 +19,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
-from datetime import date
+from datetime import UTC, date, datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any, Final
 from uuid import UUID
@@ -58,6 +58,7 @@ from erp_invoicing.shares import SourceShares
 from erp_invoicing.tax import optional_rate, store_tax_lines
 
 __all__ = [
+    "check_posting_date",
     "load_invoice",
     "load_lines",
     "recalculate",
@@ -180,6 +181,32 @@ def to_date(value: object, *, field: str = "posting_date") -> date:
             f"Invalid {field}",
             field_errors=[{"field": field, "message": "is not a valid date"}],
         ) from exc
+
+
+#: A posting date outside these years is a mistyped one.
+FIRST_POSTING_YEAR: Final = 1990
+POSTING_YEARS_AHEAD: Final = 10
+
+
+def check_posting_date(value: object) -> None:
+    """Refuse a posting date that nobody can mean, such as one in the year 0026 or 9995."""
+    last = datetime.now(UTC).year + POSTING_YEARS_AHEAD
+    if value is None or FIRST_POSTING_YEAR <= to_date(value).year <= last:
+        return
+    years = {"first": str(FIRST_POSTING_YEAR), "last": str(last)}
+    raise errors.ValidationError(
+        "Invalid posting_date: the year is out of range",
+        field_errors=[
+            {
+                "field": "posting_date",
+                "code": "invoicing.error.posting_year",
+                "message": f"the year must be from {FIRST_POSTING_YEAR} to {last}",
+                **years,
+            }
+        ],
+        code="invoicing.error.posting_year",
+        params=years,
+    )
 
 
 def _line_error(where: str, field: str, message: str) -> errors.ValidationError:

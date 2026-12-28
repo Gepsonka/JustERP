@@ -65,10 +65,16 @@ function form(): Record<string, unknown> {
   return JSON.parse(screen.getByTestId("values").textContent) as Record<string, unknown>;
 }
 
+/** Fields whose value is still to come, as the form was told. */
+const unknown = new Set<string>();
+
 function Form({ initial }: { initial: Record<string, unknown> }): JSX.Element {
   const [values, setValues] = useState(initial);
-  const write = (field: string, value: unknown): void =>
+  const write = (field: string, value: unknown, options?: { unknown?: boolean }): void => {
+    if (options?.unknown === true) unknown.add(field);
+    else unknown.delete(field);
     setValues((current) => ({ ...current, [field]: value }));
+  };
   return (
     <I18nProvider initialLanguage="en">
       <CustomerField
@@ -81,7 +87,7 @@ function Form({ initial }: { initial: Record<string, unknown> }): JSX.Element {
       <button type="button" onClick={() => setValues(initial)}>
         Discard
       </button>
-      {["party_city", "party_country"].map((field) => (
+      {["party_city", "party_country", "tax_number"].map((field) => (
         <input
           key={field}
           aria-label={field}
@@ -102,6 +108,7 @@ async function pick(name: string): Promise<void> {
 }
 
 afterEach(() => {
+  unknown.clear();
   vi.unstubAllGlobals();
 });
 
@@ -128,8 +135,13 @@ describe("CustomerField", () => {
     const cleared = { customer: "Beta", tax_number: null, party_city: null };
     await waitFor(() => expect(form()).toMatchObject({ customer_id: "b1", ...cleared }));
     expect(form().party_postal_code).toBeNull();
+    // Whoever saves now leaves them out, and the server fills them in.
+    expect([...unknown].sort()).toEqual(
+      ["tax_number", "party_city", ...Object.keys(ADDRESS)].sort(),
+    );
     answer({ ...ADDRESS, ...DETAILS.b1 });
     await waitFor(() => expect(form().tax_number).toBe("TAX-B"));
+    expect([...unknown]).toEqual([]);
   });
 
   it("ignores the answer for a customer who is not the chosen one any more", async () => {
@@ -172,6 +184,19 @@ describe("CustomerField", () => {
     await answer();
 
     expect(form()).toMatchObject({ party_city: "Typed", tax_number: "TAX-B", customer: "Beta" });
+  });
+
+  it("leaves a field empty that was typed in and cleared while the answer was on its way", async () => {
+    const answer = slowBeta();
+    render(<Form initial={{ customer_id: "a1", ...DETAILS.a1 }} />);
+
+    await pick("Beta");
+    const number = screen.getByRole("textbox", { name: "tax_number" });
+    await userEvent.type(number, "1");
+    await userEvent.clear(number);
+    await answer();
+
+    expect(form()).toMatchObject({ party_city: "Beta city", tax_number: "" });
   });
 
   it("leaves the tax number out if a party country was typed in meanwhile", async () => {
