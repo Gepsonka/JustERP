@@ -10,6 +10,7 @@ layout:
       - field: { id: f_country, field: country }
       - field: { id: f_language, field: language }
       - field: { id: f_currency, field: currency }
+      - field: { id: f_time_zone, field: time_zone }
   - section: { id: sec_address, label: Address, columns: 2 }
     children:
       - field: { id: f_address_line1, field: address_line1 }

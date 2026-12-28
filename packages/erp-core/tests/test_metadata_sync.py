@@ -62,6 +62,7 @@ def test_load_kernel_company() -> None:
         "country",
         "language",
         "currency",
+        "time_zone",
         "address_line1",
         "address_line2",
         "postal_code",
@@ -84,6 +85,18 @@ def test_load_kernel_company() -> None:
         "settings",
     }
     assert [view.key for view in metadata.views] == ["core.Company.form", "core.TaxSettings.form"]
+
+
+def test_every_field_of_the_company_is_on_its_form() -> None:
+    from erp_core.kernel.sync import load_kernel_metadata
+
+    metadata = load_kernel_metadata()
+    (form,) = [view for view in metadata.views if view.key == "core.Company.form"]
+    on_form = {
+        child["field"]["field"] for node in json.loads(form.layout) for child in node["children"]
+    }
+    company = {field.fieldname for field in metadata.fields if field.entity_key == "core.Company"}
+    assert on_form == company
 
 
 def _make_module(tmp_path: Path, name: str) -> Path:
@@ -161,7 +174,7 @@ async def test_sync_kernel_populates_company() -> None:
     try:
         result = await sync_kernel_metadata(conn=conn, repo_root=REPO_ROOT)
         assert result.entities == 4
-        assert result.fields == 24
+        assert result.fields == 25
         row = await conn.fetchrow(
             "select key, table_name, label, is_active from meta.entity where key = $1",
             "core.Company",
@@ -179,7 +192,7 @@ async def test_sync_kernel_populates_company() -> None:
             )
         }
         assert names == {
-            *("company_name", "country", "language", "currency"),
+            *("company_name", "country", "language", "currency", "time_zone"),
             *("address_line1", "address_line2", "postal_code", "city"),
             *("tax_id", "vat_id", "registration_number", "email", "phone", "website"),
         }
