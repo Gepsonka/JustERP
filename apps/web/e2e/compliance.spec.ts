@@ -15,7 +15,7 @@ function json(route: Route, body: unknown, status = 200): Promise<void> {
 }
 
 function job(id: string, kind: "full" | "subject") {
-  return { id, kind, status: "done", done_entities: 1, total_entities: 1 };
+  return { id, kind, status: "done", done_entities: 1, total_entities: 1, manifest: {} };
 }
 
 async function installBackend(page: Page): Promise<{ refused: string[]; storage: string[] }> {
