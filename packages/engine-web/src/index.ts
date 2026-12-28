@@ -51,6 +51,7 @@ export type {
   WorkflowTransition,
 } from "./types.js";
 export { shouldShowField } from "./depends.js";
+export { isDevBuild } from "./dev-build.js";
 export {
   availableTransitions,
   cancelsByTransition,
