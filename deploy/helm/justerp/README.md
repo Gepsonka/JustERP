@@ -117,7 +117,9 @@ prepared-statement caching.
 
 `extraEnv` adds environment variables to the api, worker and migrate pods, as
 entries of a container's `env`. Use it for the settings of modules, such as
-`JUSTERP_WEBHOOK_ALLOW_HOSTS`. Don't repeat a name the chart sets itself.
+`JUSTERP_WEBHOOK_ALLOW_HOSTS`. A Secret named in `valueFrom` must exist before
+the install, because the `migrate` Job runs first. Don't repeat a name the chart
+sets itself: the cluster then takes the last one or refuses the change.
 
 ```yaml
 extraEnv:

@@ -69,14 +69,18 @@ _METADATA: Final = tuple(
     ipaddress.ip_network(text)
     for text in (
         "169.254.169.254",  # most clouds: AWS, Google, Azure, Oracle, OpenStack, ...
+        "169.254.169.252",  # Google Kubernetes Engine
         "169.254.170.2",  # AWS, a task's
         "169.254.170.23",  # AWS, a pod's
         "169.254.42.42",  # Scaleway
         "169.254.0.23",  # Tencent
         "100.100.100.200",  # Alibaba
+        "100.96.0.96",  # Volcengine
+        "100.80.80.80",  # UCloud
         "192.0.0.192",  # Oracle
         "168.63.129.16",  # Azure
         "fd00:ec2::/32",  # AWS, which has several services there
+        "fd00:100::100:200",  # Alibaba
         "fd20:ce::254",  # Google
         "fd00:c1::a9fe:a9fe",  # Oracle
         "fd00:42::42",  # Scaleway
@@ -89,6 +93,8 @@ _METADATA: Final = tuple(
 _IPV4_AT_THE_END: Final = tuple(
     ipaddress.ip_network(text) for text in ("::ffff:0:0:0/96", "64:ff9b::/96", "64:ff9b:1::/48")
 )
+#: A network's own prefix for NAT64, under which it chooses where the address sits.
+_LOCAL_NAT64: Final = ipaddress.ip_network("64:ff9b:1::/48")
 #: What :func:`check_ip_allowed` refuses but an allowed name may resolve to.
 _OPENED_BY_NAME: Final = frozenset({"loopback", "private"})
 
@@ -208,10 +214,7 @@ def check_ip_allowed(ip_text: str, allowed: frozenset[str]) -> str | None:
         return None
     # An allowed name may open some reasons: one it may not open counts first.
     reasons = [reason for each in every if (reason := _refusal(each)) is not None]
-    return next(
-        (reason for reason in reasons if reason not in _OPENED_BY_NAME),
-        reasons[0] if reasons else None,
-    )
+    return min(reasons, key=lambda reason: reason in _OPENED_BY_NAME, default=None)
 
 
 def _networks(allowed: frozenset[str]) -> Iterator[ipaddress.IPv4Network | ipaddress.IPv6Network]:
@@ -229,9 +232,20 @@ def _addresses_inside(address: _Address) -> tuple[ipaddress.IPv4Address, ...]:
         return (address.sixtofour,)
     if address.teredo is not None:  # (server, client): packets go to both
         return address.teredo
-    if any(address in network for network in _IPV4_AT_THE_END):
-        return (ipaddress.IPv4Address(int(address) & 0xFFFFFFFF),)
-    return ()
+    if not any(address in network for network in _IPV4_AT_THE_END):
+        return ()
+    number = int(address)
+    at_the_end = ipaddress.IPv4Address(number & 0xFFFFFFFF)
+    if address not in _LOCAL_NAT64:
+        return (at_the_end,)
+    # The other layouts of RFC 6052, for a /48, /56 and /64 prefix. Which one
+    # the network uses is unknown, so each is read.
+    others = (
+        (number >> 64 & 0xFFFF) << 16 | (number >> 40 & 0xFFFF),
+        (number >> 64 & 0xFF) << 24 | (number >> 32 & 0xFFFFFF),
+        number >> 24 & 0xFFFFFFFF,
+    )
+    return (at_the_end, *(ipaddress.IPv4Address(other) for other in others))
 
 
 def _refusal(address: _Address) -> str | None:

@@ -17,17 +17,21 @@ from erp_webhooks.ssrf import (
 #: Where clouds answer with credentials or with the data a server was set up with.
 METADATA_V4 = (
     "169.254.169.254",  # AWS, Google, Azure, Oracle, DigitalOcean, Hetzner, OpenStack, ...
+    "169.254.169.252",  # Google Kubernetes Engine
     "169.254.170.2",  # AWS ECS tasks
     "169.254.170.23",  # AWS EKS pods
     "169.254.42.42",  # Scaleway
     "169.254.0.23",  # Tencent
     "100.100.100.200",  # Alibaba
+    "100.96.0.96",  # Volcengine
+    "100.80.80.80",  # UCloud
     "192.0.0.192",  # Oracle
     "168.63.129.16",  # Azure
 )
 METADATA_V6 = (
     "fd00:ec2::254",  # AWS
     "fd00:ec2::23",
+    "fd00:100::100:200",  # Alibaba
     "fd20:ce::254",  # Google
     "fd00:c1::a9fe:a9fe",  # Oracle
     "fd00:42::42",  # Scaleway
@@ -37,6 +41,20 @@ METADATA_V6 = (
 
 #: Every range there is.
 EVERYTHING = normalize_allowed_hosts("0.0.0.0/0, ::/0")
+
+
+def _local_nat64(number: int) -> list[int]:
+    """The four places of the IPv4 address under ``64:ff9b:1::/48`` (RFC 6052).
+
+    Bits 64 to 71 stay zero in the first three.
+    """
+    prefix = 0x0064FF9B0001 << 80
+    return [
+        prefix | number,  # /96
+        prefix | (number >> 16) << 64 | (number & 0xFFFF) << 40,  # /48
+        prefix | (number >> 24) << 64 | (number & 0xFFFFFF) << 32,  # /56
+        prefix | number << 24,  # /64
+    ]
 
 
 def _forms(ipv4: str) -> list[str]:
@@ -52,7 +70,7 @@ def _forms(ipv4: str) -> list[str]:
         (0x20010000 << 96) | (public << 64) | hidden,  # Teredo, as the client
         (0x20010000 << 96) | (number << 64) | (public ^ 0xFFFFFFFF),  # Teredo, as the server
         (0x0064FF9B << 96) | number,  # NAT64
-        (0x0064FF9B0001 << 80) | number,  # NAT64, a network's own
+        *_local_nat64(number),
     ]
     return [ipv4, *(str(ipaddress.IPv6Address(form)) for form in forms[1:])]
 
@@ -149,3 +167,21 @@ def test_an_allowed_name_opens_internal_addresses_of_both_new_kinds(
     assert resolve_and_check("receiver.internal", 443, allowed) == [ip]
     with pytest.raises(SSRFError, match="private"):
         resolve_and_check("other.internal", 443, allowed)
+
+
+@pytest.mark.parametrize(
+    "ip",
+    [
+        "64:ff9b:1:a9fe:a9:fe00::",  # /48
+        "64:ff9b:1:a9:fe:a9fe::",  # /56
+        "64:ff9b:1:0:a9:fea9:fe00:0",  # /64
+        "64:ff9b:1:a9fe:a9:fe08:808:808",  # /48, with a public address at the end
+    ],
+)
+def test_the_layouts_of_a_local_nat64_prefix(ip: str) -> None:
+    assert check_ip_allowed(ip, normalize_allowed_hosts("64:ff9b:1::/48")) == "metadata"
+
+
+def test_a_listed_local_nat64_prefix_still_leads_to_a_public_address() -> None:
+    allowed = normalize_allowed_hosts("64:ff9b:1::/48")
+    assert check_ip_allowed("64:ff9b:1::808:808", allowed) is None

@@ -126,7 +126,11 @@ extraEnv:
     value: "20000" # quoted: a value is always a text
 ```
 
-Don't repeat a name the chart sets itself, such as `DATABASE_URL`. The settings
+A Secret named in `valueFrom` must exist before you install, because the
+`migrate` Job runs first and needs it.
+
+Don't repeat a name the chart sets itself, such as `DATABASE_URL`: the cluster
+then takes the last one, which is yours, or refuses the change. The settings
 are listed under [Configuration](self-hosting.md#configuration).
 
 ## Worker health

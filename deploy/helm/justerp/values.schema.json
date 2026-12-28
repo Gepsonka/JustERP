@@ -161,9 +161,16 @@
           "name": {
             "type": "string",
             "minLength": 1
+          },
+          "value": {
+            "type": "string"
+          },
+          "valueFrom": {
+            "type": "object"
           }
         },
-        "required": ["name"]
+        "required": ["name"],
+        "additionalProperties": false
       }
     },
     "childProcesses": {
