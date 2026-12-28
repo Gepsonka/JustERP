@@ -23,7 +23,7 @@ from erp_core.definitions import options
 from erp_core.definitions.errors import DefinitionError
 from erp_core.definitions.plain import implausible, readable
 
-__all__ = ["STRICT", "Definition", "Problem", "closed", "suggestion"]
+__all__ = ["STRICT", "Definition", "Path", "Problem", "closed", "suggestion"]
 
 #: Unknown keys are mistakes, and nothing is converted: ``"yes"`` is no boolean.
 STRICT: Final = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
@@ -148,7 +148,9 @@ _FIXED_MESSAGES: Final = {"missing": "is missing", "union_tag_not_found": "'type
 def _message(error: ErrorDetails, known: Collection[str]) -> str:
     kind, value, context = error["type"], error["input"], error.get("ctx", {})
     if kind in _FIXED_MESSAGES:
-        return _FIXED_MESSAGES[kind]
+        # Elements of a layout have no `type`: their only key says what they are.
+        by_type = context.get("discriminator", "'type'") == "'type'"
+        return _FIXED_MESSAGES[kind] if by_type else "is no element of a layout"
     if kind == "extra_forbidden":
         return _refused_option(error, known)
     if kind == "union_tag_invalid":

@@ -1,4 +1,22 @@
-from erp_core.definitions import Currency, Data, Date, Entity, Link, Naming, Rows, Text
+from erp_core.definitions import (
+    Columns,
+    Currency,
+    Data,
+    Date,
+    Entity,
+    FormView,
+    Grid,
+    Link,
+    ListView,
+    Naming,
+    Rows,
+    Section,
+    Tab,
+    Text,
+    descending,
+)
+
+from .delivery_note_line import DeliveryNoteLine
 
 
 class DeliveryNote(Entity):
@@ -33,3 +51,51 @@ class DeliveryNote(Entity):
     tax_total = Currency(currency_field="currency_code")
     grand_total = Currency(in_list_view=True, currency_field="currency_code")
     notes = Text()
+
+
+class DeliveryNoteForm(FormView):
+    entity = DeliveryNote
+
+    tab_details = Tab("Details")
+    sec_main = Section(
+        DeliveryNote.customer,
+        DeliveryNote.sales_order,
+        DeliveryNote.posting_date,
+        DeliveryNote.warehouse,
+        DeliveryNote.currency_code,
+        DeliveryNote.stock_entry,
+        columns=2,
+    )
+    sec_lines = Section(
+        Grid(
+            DeliveryNote.lines,
+            DeliveryNoteLine.item,
+            DeliveryNoteLine.qty,
+            DeliveryNoteLine.rate,
+            DeliveryNoteLine.discount_percent,
+            DeliveryNoteLine.tax_rate,
+            DeliveryNoteLine.amount,
+            prefix="line",
+        ),
+        label="Lines",
+    )
+    sec_totals = Section(
+        DeliveryNote.subtotal,
+        DeliveryNote.discount_total,
+        DeliveryNote.tax_total,
+        DeliveryNote.grand_total,
+        label="Totals",
+    )
+    sec_notes = Section(DeliveryNote.notes, label="Notes")
+
+
+class DeliveryNoteList(ListView):
+    entity = DeliveryNote
+
+    tbl_delivery_notes = Columns(
+        DeliveryNote.customer,
+        DeliveryNote.sales_order,
+        DeliveryNote.posting_date,
+        DeliveryNote.grand_total,
+        sort=descending("modified_at"),
+    )

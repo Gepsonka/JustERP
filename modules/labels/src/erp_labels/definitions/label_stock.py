@@ -1,4 +1,16 @@
-from erp_core.definitions import Check, Data, Decimal, Entity, Int, Naming, Select
+from erp_core.definitions import (
+    Check,
+    Columns,
+    Data,
+    Decimal,
+    Entity,
+    FormView,
+    Int,
+    ListView,
+    Naming,
+    Section,
+    Select,
+)
 
 
 class LabelStock(Entity):
@@ -56,3 +68,45 @@ class LabelStock(Entity):
         "ck_label_stock_size": "width_mm > 0 AND height_mm > 0",
         "ck_label_stock_grid": "columns >= 1 AND rows >= 1",
     }
+
+
+class LabelStockForm(FormView):
+    """The module's widget for this field draws the roll or sheet below it."""
+
+    entity = LabelStock
+
+    s_label = Section(
+        LabelStock.title,
+        LabelStock.kind,
+        LabelStock.width_mm,
+        LabelStock.height_mm,
+        LabelStock.disabled,
+        label="Label",
+        columns=2,
+    )
+    s_layout = Section(
+        LabelStock.columns,
+        LabelStock.gap_mm,
+        LabelStock.rows,
+        LabelStock.page_size,
+        LabelStock.margin_left_mm,
+        LabelStock.margin_top_mm,
+        LabelStock.pitch_x_mm,
+        LabelStock.pitch_y_mm,
+        label="Roll or sheet",
+        columns=2,
+    )
+    s_direction = Section(LabelStock.orientation, label="Print direction and layout", columns=1)
+
+
+class LabelStockList(ListView):
+    entity = LabelStock
+
+    tbl_label_stock = Columns(
+        LabelStock.title,
+        LabelStock.kind,
+        LabelStock.width_mm,
+        LabelStock.height_mm,
+        LabelStock.columns,
+        sort=LabelStock.title,
+    )

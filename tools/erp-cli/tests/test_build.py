@@ -439,7 +439,10 @@ def run_demo_build(tmp_path: Path, *, extra_args: list[str] | None = None) -> di
         depends=("beta >=0.1",),
         frontend_package="@example/module-gamma",
         entities={"thing.yaml": _entity("gamma", "Thing")},
-        views={"thing.list.yaml": "view: Thing.list\nmodule: gamma\n"},
+        views={
+            "thing.list.yaml": "view: Thing.list\nentity: gamma.Thing\ntype: list\n"
+            "layout: [{ table: { id: tbl_things } }]\n"
+        },
         patches={
             "tweak.yaml": "target: gamma.Thing\nmodify_fields:\n  - name: mood\n    label: M\n"
         },

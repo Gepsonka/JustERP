@@ -1,18 +1,26 @@
 from erp_core.definitions import (
+    Columns,
     Currency,
     Data,
     Date,
     Decimal,
     Entity,
+    FormView,
+    Grid,
     Index,
     Link,
+    ListView,
     Naming,
     Rows,
+    Section,
     Select,
     Stored,
+    Tab,
     Text,
     descending,
 )
+
+from .payment_allocation import PaymentAllocation
 
 
 class PaymentEntry(Entity):
@@ -108,3 +116,49 @@ class PaymentEntry(Entity):
     }
 
     indexes = [Index("ix_payment_entry_posting_date", descending("posting_date"))]
+
+
+class PaymentEntryForm(FormView):
+    entity = PaymentEntry
+
+    tab_details = Tab("Details")
+    sec_main = Section(
+        PaymentEntry.payment_type,
+        PaymentEntry.party,
+        PaymentEntry.posting_date,
+        PaymentEntry.reference,
+        PaymentEntry.payment_account,
+        PaymentEntry.bank_account,
+        PaymentEntry.currency_code,
+        PaymentEntry.exchange_rate,
+        PaymentEntry.base_currency,
+        PaymentEntry.status,
+        PaymentEntry.statement_line,
+        columns=2,
+    )
+    sec_amount = Section(PaymentEntry.amount, PaymentEntry.unallocated_amount, label="Amount")
+    sec_allocations = Section(
+        Grid(
+            PaymentEntry.allocations,
+            PaymentAllocation.invoice_type,
+            PaymentAllocation.invoice_name,
+            PaymentAllocation.allocated_amount,
+            prefix="allocation",
+        ),
+        label="Allocations",
+    )
+    sec_notes = Section(PaymentEntry.remarks, label="Notes")
+
+
+class PaymentEntryList(ListView):
+    entity = PaymentEntry
+
+    tbl_payment_entries = Columns(
+        PaymentEntry.party,
+        PaymentEntry.posting_date,
+        PaymentEntry.payment_type,
+        PaymentEntry.status,
+        PaymentEntry.amount,
+        PaymentEntry.unallocated_amount,
+        sort=descending("modified_at"),
+    )

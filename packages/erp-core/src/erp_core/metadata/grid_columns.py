@@ -37,21 +37,9 @@ def grid_column_problems(
         child_key = str(table.get("target"))
         child = definitions.get(child_key)
         for column in columns:
-            yield from _column_problems(column, str(name), child_key, child)
-
-
-def _column_problems(
-    column: Mapping[str, Any], table: str, child_key: str, child: Mapping[str, Any] | None
-) -> Iterator[str]:
-    name = column.get("field")
-    where = f"column {name!r} below {table!r}"
-    if child is not None and name not in _fields(child):
-        yield f"{where}: {child_key!r} has no such field"
-    width = column.get("width")
-    if width is not None and (
-        isinstance(width, bool) or not isinstance(width, int | float) or width <= 0
-    ):
-        yield f"{where}: 'width' must be a number of pixels above 0, not {width!r}"
+            if child is not None and column.get("field") not in _fields(child):
+                where = f"column {column.get('field')!r} below {name!r}"
+                yield f"{where}: {child_key!r} has no such field"
 
 
 def _fields(definition: Mapping[str, Any] | None) -> dict[str, Mapping[str, Any]]:

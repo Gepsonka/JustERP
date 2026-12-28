@@ -1,14 +1,20 @@
 from erp_core.definitions import (
     Check,
+    Columns,
     Data,
     Date,
     DateTime,
     Entity,
+    FormView,
     Link,
+    ListView,
     LongText,
     Naming,
+    Section,
     Select,
     Stored,
+    Tab,
+    descending,
 )
 
 PROVIDERS = ["ECB", "MNB"]
@@ -96,3 +102,44 @@ class RateSettings(Entity):
         help="The provider does not publish these; enter their rates by hand",
     )
     checked_at = DateTime(label="Last checked", read_only=True)
+
+
+class RateSettingsForm(FormView):
+    entity = RateSettings
+
+    tab_details = Tab("Details")
+    sec_main = Section(
+        RateSettings.company,
+        RateSettings.enabled,
+        RateSettings.provider,
+        RateSettings.rate_type,
+        RateSettings.base_currency,
+        columns=2,
+    )
+    sec_state = Section(
+        RateSettings.status,
+        RateSettings.problem,
+        RateSettings.affected_currencies,
+        RateSettings.latest_rate_date,
+        RateSettings.expected_rate_date,
+        RateSettings.stored_currency,
+        RateSettings.checked_at,
+        RateSettings.unquoted_currencies,
+        label="Current state",
+        columns=2,
+    )
+
+
+class RateSettingsList(ListView):
+    entity = RateSettings
+
+    tbl_rate_settings = Columns(
+        RateSettings.company,
+        RateSettings.enabled,
+        RateSettings.provider,
+        RateSettings.rate_type,
+        RateSettings.status,
+        RateSettings.problem,
+        RateSettings.latest_rate_date,
+        sort=descending("modified_at"),
+    )

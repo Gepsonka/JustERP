@@ -220,7 +220,7 @@ python3 tools/ci/scopes.py --base origin/master
 
 ## Building a module
 
-A module is a folder in `modules/` with a `module.yaml` manifest, entity and view YAML in `metadata/`, SQL `migrations/`, optional Python (controllers, hooks, routes, jobs) and an optional frontend package. `ARCHITECTURE.md` §9 covers the module system, §10 the extension mechanisms, and §25 walks through building a module end to end.
+A module is a folder in `modules/` with a `module.yaml` manifest, entities and their views as Python classes in `definitions/`, permissions and workflows in `metadata/`, SQL `migrations/`, optional Python (controllers, hooks, routes, jobs) and an optional frontend package. `ARCHITECTURE.md` §9 covers the module system, §10 the extension mechanisms, and §25 walks through building a module end to end.
 
 ## Deployment
 

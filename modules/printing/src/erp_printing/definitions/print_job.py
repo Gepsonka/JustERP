@@ -1,8 +1,10 @@
 from erp_core.definitions import (
+    Columns,
     Data,
     Entity,
     Index,
     Int,
+    ListView,
     Naming,
     Select,
     Stored,
@@ -105,3 +107,15 @@ class PrintJob(Entity):
             where="status IN ('queued', 'rendering', 'done') AND deleted_at IS NULL",
         ),
     ]
+
+
+class PrintJobList(ListView):
+    """Read-only status rows, one per render request. Jobs are created through the render
+    endpoint, never by hand.
+    """
+
+    entity = PrintJob
+
+    tbl_print_jobs = Columns(
+        "name", PrintJob.entity_key, PrintJob.status, sort=descending("modified_at")
+    )

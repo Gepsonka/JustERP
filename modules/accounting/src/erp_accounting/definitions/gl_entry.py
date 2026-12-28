@@ -1,4 +1,15 @@
-from erp_core.definitions import Data, Date, Decimal, Entity, Ledger, Link, Text
+from erp_core.definitions import (
+    Columns,
+    Data,
+    Date,
+    Decimal,
+    Entity,
+    Ledger,
+    Link,
+    ListView,
+    Text,
+    descending,
+)
 
 # The largest amounts and at most four decimals; the submit path holds the currency's own scale.
 AMOUNTS_IN_BOUNDS = (
@@ -66,3 +77,23 @@ class GLEntry(Entity):
         ),
         "ck_gl_entry_reversal_link": "NOT is_reversal OR reversal_of IS NOT NULL",
     }
+
+
+class GLEntryList(ListView):
+    """The append-only general ledger for auditors. No form view — entries are posted by
+    submitting a Journal Entry (later invoices and payments) and reversed by cancelling it,
+    never edited.
+    """
+
+    entity = GLEntry
+
+    tbl_gl_entries = Columns(
+        GLEntry.posting_date,
+        GLEntry.account,
+        GLEntry.fiscal_year,
+        GLEntry.debit,
+        GLEntry.credit,
+        GLEntry.party_type,
+        GLEntry.party,
+        sort=descending(GLEntry.posting_date),
+    )

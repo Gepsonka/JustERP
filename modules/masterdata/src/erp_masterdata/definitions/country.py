@@ -1,4 +1,16 @@
-from erp_core.definitions import Check, Data, Entity, Link, Naming
+from erp_core.definitions import (
+    Check,
+    Columns,
+    Data,
+    Entity,
+    FormView,
+    Link,
+    ListView,
+    Naming,
+    Section,
+    Tab,
+    descending,
+)
 
 
 class Country(Entity):
@@ -34,3 +46,33 @@ class Country(Entity):
         "ck_country_alpha3_format": "alpha3 ~ '^[A-Z]{3}$'",
         "ck_country_numeric_format": "numeric_code IS NULL OR numeric_code ~ '^[0-9]{3}$'",
     }
+
+
+class CountryForm(FormView):
+    entity = Country
+
+    tab_details = Tab("Details")
+    sec_main = Section(
+        Country.alpha2,
+        Country.alpha3,
+        Country.country_name,
+        Country.numeric_code,
+        Country.calling_code,
+        Country.currency,
+        Country.active,
+        columns=2,
+    )
+
+
+class CountryList(ListView):
+    entity = Country
+
+    tbl_countries = Columns(
+        Country.alpha2,
+        Country.alpha3,
+        Country.country_name,
+        Country.calling_code,
+        Country.currency,
+        Country.active,
+        sort=descending("modified_at"),
+    )

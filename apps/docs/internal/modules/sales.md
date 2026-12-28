@@ -27,7 +27,7 @@ masterdata.currency` and `printing.formats` (both `skip`), the stable `api_prefi
   sorts), and these money fields must stay visible in reads, so the
   module keeps them writable and recomputes them after every create
   and update instead, overwriting anything the client supplied.
-- `metadata/views/` — list plus form for every entity; kanban for
+- Views, below their entity in `definitions/` — list plus form for every entity; kanban for
   Sales Order by `status`. Element ids are stable: new fields only
   append new ids.
 - `metadata/permissions.yaml` — Tenant Admin holds everything; Sales

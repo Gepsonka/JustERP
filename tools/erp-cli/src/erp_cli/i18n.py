@@ -199,8 +199,6 @@ def metadata_label_keys(folders: DefinitionFolders) -> set[str]:
     ``erp i18n check`` so a new field cannot ship without its English source
     key and, for a complete language, its translation.
     """
-    import yaml
-
     keys: set[str] = set()
 
     def walk(node: Any, entity: str, view_type: str) -> None:
@@ -213,8 +211,9 @@ def metadata_label_keys(folders: DefinitionFolders) -> set[str]:
             for child in node:
                 walk(child, entity, view_type)
 
-    for shipped in load_definitions(folders).entities:
-        entity, document = shipped.definition.key, shipped.definition.to_json()
+    shipped = load_definitions(folders)
+    for item in shipped.entities:
+        entity, document = item.definition.key, item.definition.to_json()
         keys.add(f"{entity}.label")
         for field_def in document["fields"]:
             name = field_def["name"]
@@ -224,13 +223,9 @@ def metadata_label_keys(folders: DefinitionFolders) -> set[str]:
                 keys.add(f"{entity}.fields.{name}.help")
             for choice in options.get("choices", []):
                 keys.add(f"{entity}.fields.{name}.options.{choice}")
-    views_dir = folders.metadata / "views"
-    for path in sorted(views_dir.glob("*.yaml")) if views_dir.is_dir() else ():
-        document = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-        view_entity = document.get("entity")
-        view_type = document.get("type")
-        if isinstance(view_entity, str) and isinstance(view_type, str):
-            walk(document.get("layout"), view_entity, view_type)
+    for view in shipped.views:
+        document = view.definition.to_json()
+        walk(document["layout"], document["entity"], document["type"])
     for document in _workflows(folders):
         prefix = f"{document.get('entity')}.workflow"
         keys.update(f"{prefix}.states.{state['name']}" for state in document.get("states") or ())

@@ -44,25 +44,23 @@ A module is a directory with a fixed shape. The CRM module
 quality/
   module.yaml                  # manifest: name, version, dependencies
   metadata/
-    views/quality_check.form.yaml
-    views/quality_check.list.yaml
     permissions.yaml
   migrations/0001_init.sql      # forward-only; never edit after release
   demo/quality_checks.yaml      # optional sample rows (loaded with --with-sample-data)
   backend/                     # installable Python package (entry point)
     pyproject.toml
     src/erp_quality/__init__.py
-    src/erp_quality/definitions/quality_check.py   # entities and tables
+    src/erp_quality/definitions/quality_check.py   # entities with their views, tables
     src/erp_quality/api.py
   frontend/                    # optional UI package
     package.json
     src/index.ts
 ```
 
-The definitions in `src/<package>/definitions/`, `metadata/views` and
+The definitions in `src/<package>/definitions/` and
 `metadata/permissions.yaml` (and the optional `metadata/record_rules.yaml`) are
 what the metadata compiler reads (`packages/erp-core/src/erp_core/metadata/sync.py`).
-Entities check themselves, views are structurally checked, permissions and record
+Entities and views check themselves, permissions and record
 rules validate against
 `schemas/permissions.schema.json` and `schemas/record_rules.schema.json`.
 
@@ -184,90 +182,34 @@ module.
 
 ## 4. Views
 
-One form and one list view, in `metadata/views/`. View types are `form`,
-`list`, `kanban`, `calendar` and `report`. View keys read `Entity.type`
-(`QualityCheck.form`); the sync prefixes the module. Layouts are lists
-of container elements (`tab` → `section` → `field` on forms;
-`table` → `column` on lists) with stable ids — never rename an element
-id in place, because patches and customizations target it:
+One form and one list, below the entity in the same file:
 
-`metadata/views/quality_check.form.yaml`:
+```python
+class QualityCheckForm(FormView):
+    entity = QualityCheck
 
-```yaml
-view: QualityCheck.form
-entity: quality.QualityCheck
-type: form
-layout:
-  - tab: { id: tab_details, label: Details }
-    children:
-      - section: { id: sec_main, columns: 2 }
-        children:
-          - field: { id: f_title, field: title }
-          - field: { id: f_inspection_date, field: inspection_date }
-          - field: { id: f_result, field: result }
-      - section: { id: sec_notes, label: Notes }
-        children:
-          - field: { id: f_notes, field: notes }
+    tab_details = Tab("Details")
+    sec_main = Section(
+        QualityCheck.title, QualityCheck.inspection_date, QualityCheck.result, columns=2
+    )
+    sec_notes = Section(QualityCheck.notes, label="Notes")
+
+
+class QualityCheckList(ListView):
+    entity = QualityCheck
+
+    tbl_quality_checks = Columns(
+        QualityCheck.title,
+        QualityCheck.inspection_date,
+        QualityCheck.result,
+        sort=descending("modified_at"),
+    )
 ```
 
-`metadata/views/quality_check.list.yaml`:
-
-```yaml
-view: QualityCheck.list
-entity: quality.QualityCheck
-type: list
-layout:
-  - table:
-      id: tbl_quality_checks
-      default_sort_field: modified_at
-      default_sort_direction: desc
-    children:
-      - column: { id: c_title, field: title }
-      - column: { id: c_inspection_date, field: inspection_date }
-      - column: { id: c_result, field: result }
-```
-
-Below a `table` field, `column` elements choose the columns of its grid; see
-[Child tables](../frontend/child-tables.md).
-
-A `kanban` view boards records by a select or workflow-state field
-(`group_by`), with `title_field`, a few `card_fields`, `badge_fields`, an
-optional `column_order`, `show_empty` (columns with no cards stay visible
-so they accept drops), and `card_limit` per column (each column pages
-independently with `Load more`):
-
-```yaml
-view: Customer.kanban
-entity: crm.Customer
-type: kanban
-layout:
-  - kanban:
-      id: kb_customers
-      group_by: status
-      title_field: customer_name
-      card_fields: [email, phone]
-      badge_fields: [status]
-      column_order: [Lead, Active, Inactive]
-      show_empty: true
-      card_limit: 20
-```
-
-A `calendar` view places records with a `date` or `datetime` field on
-month, week, and day views. `end_field` marks multi-day spans,
-`title_field` labels events, and `color_by` tints the event dot from a
-select field. Entities without a date field get no calendar:
-
-```yaml
-view: Task.calendar
-entity: test.Task
-type: calendar
-layout:
-  - calendar:
-      id: cal_tasks
-      date_field: due_date
-      title_field: title
-      color_by: priority
-```
+`Columns`, `FormView`, `ListView`, `Section`, `Tab` and `descending` join the import from
+`erp_core.definitions`. The names of the attributes are the ids of the elements. Never
+rename one that was released: patches and the layouts of companies refer to it.
+[Views in Python](views.md) explains the rest, also boards and calendars.
 
 The web app renders these views from metadata — no frontend code is needed
 for standard CRUD. Write a frontend package only when you need custom

@@ -1,4 +1,16 @@
-from erp_core.definitions import Check, Data, Entity, Naming, Select
+from erp_core.definitions import (
+    Check,
+    Columns,
+    Data,
+    Entity,
+    FormView,
+    ListView,
+    Naming,
+    Section,
+    Select,
+    Tab,
+    descending,
+)
 
 
 class Uom(Entity):
@@ -23,3 +35,18 @@ class Uom(Entity):
         in_filter=True,
     )
     active = Check(default=True, in_list_view=True, in_filter=True)
+
+
+class UomForm(FormView):
+    entity = Uom
+
+    tab_details = Tab("Details")
+    sec_main = Section(Uom.uom_name, Uom.symbol, Uom.category, Uom.active, columns=2)
+
+
+class UomList(ListView):
+    entity = Uom
+
+    tbl_uoms = Columns(
+        Uom.uom_name, Uom.symbol, Uom.category, Uom.active, sort=descending("modified_at")
+    )

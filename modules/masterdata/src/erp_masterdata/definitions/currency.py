@@ -1,4 +1,17 @@
-from erp_core.definitions import Check, Data, Entity, Int, Naming, Select
+from erp_core.definitions import (
+    Check,
+    Columns,
+    Data,
+    Entity,
+    FormView,
+    Int,
+    ListView,
+    Naming,
+    Section,
+    Select,
+    Tab,
+    descending,
+)
 
 
 class Currency(Entity):
@@ -28,3 +41,32 @@ class Currency(Entity):
         "ck_currency_decimal_places": "decimal_places BETWEEN 0 AND 6",
         "ck_currency_code_format": "code ~ '^[A-Z]{3}$'",  # ISO 4217
     }
+
+
+class CurrencyForm(FormView):
+    entity = Currency
+
+    tab_details = Tab("Details")
+    sec_main = Section(
+        Currency.code,
+        Currency.currency_name,
+        Currency.symbol,
+        Currency.decimal_places,
+        Currency.rounding,
+        Currency.active,
+        columns=2,
+    )
+
+
+class CurrencyList(ListView):
+    entity = Currency
+
+    tbl_currencies = Columns(
+        Currency.code,
+        Currency.currency_name,
+        Currency.symbol,
+        Currency.decimal_places,
+        Currency.rounding,
+        Currency.active,
+        sort=descending("modified_at"),
+    )

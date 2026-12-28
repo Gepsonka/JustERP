@@ -24,7 +24,7 @@ false`), `Bin` (the read-only cache over
   `data` code, never a link: masterdata is an optional feature, and a
   link would need a hard dependency (§9.12, [optional
   modules](/modules/optional-modules)).
-- `metadata/views/` — list plus form for the three writable entities;
+- Views, below their entity in `definitions/` — list plus form for the three writable entities;
   list only for the read-only `Bin` and `StockLedgerEntry`.
 - `metadata/permissions.yaml` — Tenant Admin holds everything on the
   writable entities; Stock Manager holds the full stock set; Stock User

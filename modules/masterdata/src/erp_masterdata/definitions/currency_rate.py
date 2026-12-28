@@ -1,4 +1,18 @@
-from erp_core.definitions import Data, Date, Decimal, Entity, Index, Link, Naming, descending
+from erp_core.definitions import (
+    Columns,
+    Data,
+    Date,
+    Decimal,
+    Entity,
+    FormView,
+    Index,
+    Link,
+    ListView,
+    Naming,
+    Section,
+    Tab,
+    descending,
+)
 
 
 class CurrencyRate(Entity):
@@ -31,3 +45,32 @@ class CurrencyRate(Entity):
         # The rate lookup: the latest quote of a pair on or before a day.
         Index("ix_currency_rate_lookup", "from_currency", "to_currency", descending("rate_date")),
     ]
+
+
+class CurrencyRateForm(FormView):
+    entity = CurrencyRate
+
+    tab_details = Tab("Details")
+    sec_main = Section(
+        CurrencyRate.from_currency,
+        CurrencyRate.to_currency,
+        CurrencyRate.rate_date,
+        CurrencyRate.rate,
+        CurrencyRate.source,
+        columns=2,
+    )
+
+
+class CurrencyRateList(ListView):
+    """Rates are append-only history; the default sort shows the newest quote first."""
+
+    entity = CurrencyRate
+
+    tbl_currency_rates = Columns(
+        CurrencyRate.from_currency,
+        CurrencyRate.to_currency,
+        CurrencyRate.rate_date,
+        CurrencyRate.rate,
+        CurrencyRate.source,
+        sort=descending("modified_at"),
+    )

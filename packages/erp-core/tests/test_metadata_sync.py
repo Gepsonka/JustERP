@@ -148,7 +148,8 @@ def test_load_rejects_view_for_unknown_entity(tmp_path: Path) -> None:
         "entity: Thing\nmodule: testmod\ntable: testmod.thing\nlabel: Thing\nfields: []\n"
     )
     (module_dir / "metadata" / "views" / "thing.form.yaml").write_text(
-        "view: Thing.form\nentity: testmod.Missing\ntype: form\nlayout: []\n"
+        "view: Missing.form\nentity: testmod.Missing\ntype: form\n"
+        "layout: [{ section: { id: sec_main } }]\n"
     )
     with pytest.raises(MetadataValidationError, match="unknown entity"):
         load_module_metadata("testmod", tmp_path)
@@ -405,10 +406,18 @@ def test_load_accepts_table_field_with_target(tmp_path: Path) -> None:
     [
         ("lines", "{ id: c, field: item_code, width: 220 }", None),
         ("lines", "{ id: c, field: item_cod }", "'item_cod' below 'lines': 'testmod.Line' has no"),
-        ("lines", "{ id: c }", "None below 'lines': 'testmod.Line' has no such field"),
-        ("lines", "{ id: c, field: item_code, width: '220' }", "'width' must be .* not '220'"),
-        ("lines", "{ id: c, field: item_code, width: 0 }", "'width' must be .* not 0"),
-        ("lines", "{ id: c, field: item_code, width: true }", "'width' must be .* not True"),
+        ("lines", "{ id: c }", "column/field: is missing"),
+        (
+            "lines",
+            "{ id: c, field: item_code, width: '220' }",
+            "width: must be a valid number, got '220'",
+        ),
+        ("lines", "{ id: c, field: item_code, width: 0 }", "width: must be greater than 0, got 0"),
+        (
+            "lines",
+            "{ id: c, field: item_code, width: true }",
+            "width: must be a valid number, got True",
+        ),
         ("title", "{ id: c, field: item_code }", "'title' is no table field of 'testmod.Order'"),
         ("line", "{ id: c, field: item_code }", "'line' is no table field of 'testmod.Order'"),
     ],
@@ -429,7 +438,7 @@ def test_load_checks_the_columns_a_form_chooses(
         "{ name: lines, type: table, target: testmod.Line, storage: virtual }",
     )
     (module_dir / "metadata" / "views" / "order.form.yaml").write_text(
-        "view: Order.form\nentity: Order\ntype: form\nlayout:\n"
+        "view: Order.form\nentity: testmod.Order\ntype: form\nlayout:\n"
         "  - section: { id: s }\n    children:\n"
         f"      - field: {{ id: f, field: {table} }}\n"
         f"        children: [{{ column: {column} }}]\n"

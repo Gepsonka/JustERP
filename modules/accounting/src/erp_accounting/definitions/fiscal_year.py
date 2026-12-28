@@ -1,4 +1,17 @@
-from erp_core.definitions import Check, Data, Date, DateTime, Entity, Naming
+from erp_core.definitions import (
+    Check,
+    Columns,
+    Data,
+    Date,
+    DateTime,
+    Entity,
+    FormView,
+    ListView,
+    Naming,
+    Section,
+    Tab,
+    descending,
+)
 
 
 class FiscalYear(Entity):
@@ -38,3 +51,29 @@ class FiscalYear(Entity):
     closed_at = DateTime(read_only=True)
 
     checks = {"ck_fiscal_year_range": "end_date >= start_date"}
+
+
+class FiscalYearForm(FormView):
+    entity = FiscalYear
+
+    tab_details = Tab("Details")
+    sec_main = Section(
+        FiscalYear.year_name,
+        FiscalYear.start_date,
+        FiscalYear.end_date,
+        FiscalYear.is_closed,
+        columns=2,
+    )
+    sec_close = Section(FiscalYear.closed_by, FiscalYear.closed_at, label="Closing")
+
+
+class FiscalYearList(ListView):
+    entity = FiscalYear
+
+    tbl_fiscal_years = Columns(
+        FiscalYear.year_name,
+        FiscalYear.start_date,
+        FiscalYear.end_date,
+        FiscalYear.is_closed,
+        sort=descending(FiscalYear.start_date),
+    )

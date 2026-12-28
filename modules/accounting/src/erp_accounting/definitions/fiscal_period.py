@@ -1,4 +1,16 @@
-from erp_core.definitions import Check, Data, Date, Entity, Index, Link
+from erp_core.definitions import (
+    Check,
+    Columns,
+    Data,
+    Date,
+    Entity,
+    FormView,
+    Index,
+    Link,
+    ListView,
+    Section,
+    Tab,
+)
 
 
 class FiscalPeriod(Entity):
@@ -41,3 +53,30 @@ class FiscalPeriod(Entity):
         ),
         Index("ix_fiscal_period_dates", "start_date", "end_date"),
     ]
+
+
+class FiscalPeriodForm(FormView):
+    entity = FiscalPeriod
+
+    tab_details = Tab("Details")
+    sec_main = Section(
+        FiscalPeriod.fiscal_year,
+        FiscalPeriod.period_name,
+        FiscalPeriod.start_date,
+        FiscalPeriod.end_date,
+        FiscalPeriod.is_closed,
+        columns=2,
+    )
+
+
+class FiscalPeriodList(ListView):
+    entity = FiscalPeriod
+
+    tbl_fiscal_periods = Columns(
+        FiscalPeriod.period_name,
+        FiscalPeriod.fiscal_year,
+        FiscalPeriod.start_date,
+        FiscalPeriod.end_date,
+        FiscalPeriod.is_closed,
+        sort=FiscalPeriod.start_date,
+    )

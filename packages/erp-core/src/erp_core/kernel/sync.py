@@ -1,7 +1,7 @@
 """Kernel metadata sync (``ARCHITECTURE.md`` §9.11).
 
 The kernel's own entities (Company, Comment, UserViewSettings, ...) live
-in ``erp_core.kernel.definitions`` and their views and permissions in
+and their views in ``erp_core.kernel.definitions`` and their permissions in
 ``erp_core.kernel.metadata``, not in ``modules/``. This module loads and
 syncs them into ``meta.*`` exactly like module metadata, except it never
 touches ``meta.installed_module``: the kernel has no manifest and is never
@@ -28,13 +28,14 @@ from erp_core.metadata.sync import (
     ModuleMetadata,
     SyncResult,
     _load_permission_rows,
-    _normalize_view,
     _normalize_workflow,
     _read_yaml,
     _sync_in_transaction,
     _validate_views,
     check_open_to_accounts,
     load_entity_rows,
+    load_shipped,
+    load_view_rows,
 )
 
 __all__ = [
@@ -49,7 +50,7 @@ KERNEL_VERSION = "0.1.0"
 
 
 def kernel_metadata_dir() -> Path:
-    """Directory of the kernel's views and permissions (package data)."""
+    """Directory of the kernel's permissions (package data)."""
     return Path(__file__).resolve().parent / "metadata"
 
 
@@ -74,12 +75,9 @@ def load_kernel_metadata(
     if not kernel_dir.is_dir():
         raise MetadataError(f"no such kernel metadata dir: {kernel_dir}")
     root = _repo_root_for_schemas(repo_root)
-    entities, fields = load_entity_rows(kernel_folders(kernel_dir))
-    views: list = []  # type: ignore[type-arg]
-    views_dir = kernel_dir / "views"
-    if views_dir.is_dir():
-        for path in sorted(views_dir.glob("*.yaml")):
-            views.append(_normalize_view(KERNEL_NAME, _read_yaml(path), str(path)))
+    shipped = load_shipped(kernel_folders(kernel_dir))
+    entities, fields = load_entity_rows(shipped)
+    views = load_view_rows(shipped)
     entity_keys = {entity.key for entity in entities}
     _validate_views(views, entities)
     workflows: list = []  # type: ignore[type-arg]

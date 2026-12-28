@@ -1,13 +1,13 @@
 """Sync the metadata of modules into the meta.* catalog (ARCHITECTURE.md §9.5).
 
-Entities are definitions in Python (ADR 0015, :mod:`erp_core.definitions`);
-views, ``permissions.yaml`` and the optional ``record_rules.yaml`` are YAML
-under ``modules/<name>/metadata/``. The ``meta`` tables are the database copy
-the engine reads.
+Entities and views are definitions in Python (ADR 0015,
+:mod:`erp_core.definitions`); ``permissions.yaml`` and the optional
+``record_rules.yaml`` are YAML under ``modules/<name>/metadata/``. The ``meta``
+tables are the database copy the engine reads.
 :func:`sync_module_metadata` loads and checks both (permissions and record
 rules against ``schemas/permissions.schema.json`` /
-``schemas/record_rules.schema.json``; views get structural checks — no view
-schema exists yet), and upserts everything in one transaction. Rows the module
+``schemas/record_rules.schema.json``), and upserts everything in one
+transaction. Rows the module
 no longer declares are flagged inactive, never deleted, so tenant
 customizations that target them can be reported as orphaned instead of
 silently lost (§8). The metadata version is bumped — and ``meta_changed``
@@ -44,7 +44,12 @@ from erp_core.data.writes import (
     upsert,
 )
 from erp_core.definitions.errors import DefinitionError
-from erp_core.definitions.loader import DefinitionFolders, load_definitions, module_folders
+from erp_core.definitions.loader import (
+    DefinitionFolders,
+    Definitions,
+    load_definitions,
+    module_folders,
+)
 from erp_core.errors import ValidationError
 from erp_core.kernel.audit import audit_table
 from erp_core.kernel.catalog_hooks import reload_catalog_hooks
@@ -67,7 +72,6 @@ from erp_core.naming import is_fixed_series, validate_naming_rule
 from erp_core.permissions import ADMIN_ROLES, RIGHTS, ROW_RIGHTS
 
 _VALID_MODULE = re.compile(r"^[a-z][a-z0-9_]*$")
-_VIEW_TYPES = frozenset({"form", "list", "kanban", "calendar", "report"})
 
 #: ``meta.permission`` right flags, in :data:`RIGHTS` order.
 _PERMISSION_FLAGS: Final = tuple(f"can_{right}" for right in RIGHTS)
@@ -491,28 +495,23 @@ def _normalize_field(entity_key: str, module: str, item: dict[str, Any]) -> Fiel
     )
 
 
-def _normalize_view(module: str, data: dict[str, Any], source: str) -> ViewRow:
-    name = _require_text(data, "view", source)
-    entity_ref = _require_text(data, "entity", source)
-    if "." not in entity_ref:
-        entity_ref = f"{module}.{entity_ref}"
-    view_type = _require_text(data, "type", source)
-    if view_type not in _VIEW_TYPES:
-        raise MetadataValidationError(
-            f"{source}: type {view_type!r} must be one of {sorted(_VIEW_TYPES)}"
+def load_view_rows(shipped: Definitions) -> list[ViewRow]:
+    """The views of a module or of the kernel, checked against its entities."""
+    views = []
+    for item in shipped.views:
+        data = item.definition.to_json()
+        layout = _normalize_json(data["layout"])
+        assert layout is not None
+        views.append(
+            ViewRow(
+                key=item.definition.key,
+                entity_key=data["entity"],
+                view_type=data["type"],
+                module=data["entity"].partition(".")[0],
+                layout=layout,
+            )
         )
-    layout = data.get("layout", [])
-    if not isinstance(layout, list):
-        raise MetadataValidationError(f"{source}: 'layout' must be a list")
-    normalized_layout = _normalize_json(layout)
-    assert normalized_layout is not None
-    return ViewRow(
-        key=f"{module}.{name}",
-        entity_key=entity_ref,
-        view_type=view_type,
-        module=module,
-        layout=normalized_layout,
-    )
+    return views
 
 
 def _validate_views(views: Iterable[ViewRow], entities: Iterable[EntityRow]) -> None:
@@ -706,21 +705,25 @@ def check_open_to_accounts(
             )
 
 
-def load_entity_rows(folders: DefinitionFolders) -> tuple[list[EntityRow], list[FieldRow]]:
-    """The entities of a module or of the kernel, with their fields."""
+def load_shipped(folders: DefinitionFolders) -> Definitions:
+    """What a module or the kernel describes; a mistake is a :class:`MetadataValidationError`."""
     try:
-        shipped = load_definitions(folders).entities
+        return load_definitions(folders)
     except DefinitionError as exc:
         raise MetadataValidationError(str(exc)) from exc
+
+
+def load_entity_rows(shipped: Definitions) -> tuple[list[EntityRow], list[FieldRow]]:
+    """The entities of a module or of the kernel, with their fields."""
     entities: list[EntityRow] = []
     fields: list[FieldRow] = []
-    for item in shipped:
+    for item in shipped.entities:
         data = item.definition.to_json()
         _validate_entity(data, item.source)
-        entity = _normalize_entity(folders.module, data)
+        entity = _normalize_entity(data["module"], data)
         entities.append(entity)
         fields += [
-            _normalize_field(entity.key, folders.module, field) for field in data.get("fields", [])
+            _normalize_field(entity.key, entity.module, field) for field in data.get("fields", [])
         ]
     return entities, fields
 
@@ -738,13 +741,9 @@ def load_module_metadata(module: str, repo_root: Path | None = None) -> ModuleMe
     if not isinstance(version, str) or not version.strip():
         raise MetadataValidationError(f"{module_dir}/module.yaml: 'version' must be a string")
 
-    entities, fields = load_entity_rows(module_folders(module, module_dir))
-    views: list[ViewRow] = []
-    views_dir = module_dir / "metadata" / "views"
-    if views_dir.is_dir():
-        for path in sorted(views_dir.glob("*.yaml")):
-            views.append(_normalize_view(module, _read_yaml(path), str(path)))
-
+    shipped = load_shipped(module_folders(module, module_dir))
+    entities, fields = load_entity_rows(shipped)
+    views = load_view_rows(shipped)
     entity_keys = {entity.key for entity in entities}
     _validate_views(views, entities)
     definitions = {entity.key: json.loads(entity.definition) for entity in entities}

@@ -436,35 +436,36 @@ class SalesOrder(Entity):
 - **The class is only the way to write it.** It becomes an `EntityDefinition` that holds the JSON of `meta.entity`, without loss in either direction; definitions made in the app use the same model. Its options are declared once, in `erp_core.definitions.options`: for mypy, for the check when it is loaded, and as JSON Schema.
 - **It only describes.** A definition file may import nothing but `erp_core.definitions` and its neighbours, and holds no condition and no function. The loader refuses anything else (`erp_core.definitions.purity`), and so does `tools/ci/check_definitions.py`.
 - **One loader** (`erp_core.definitions.loader`) serves the sync, the schema compiler, the drift check, the build, the translations and the MCP server. It never imports the module's own package.
-- **YAML entities** (`metadata/entities`, `metadata/tables`) still work until the last four modules are converted (crm, invoicing, notifications, purchasing; epic #567). They have the same keys as the JSON, and a module uses one of the two.
+- **YAML entities and views** (`metadata/entities`, `metadata/tables`, `metadata/views`) still work until the last four modules are converted (crm, invoicing, notifications, purchasing; epic #567). They have the same keys as the JSON, and a module uses one of the two for its entities and one for its views.
 
-### 7.4 View definition (YAML, stable element IDs)
+### 7.4 View definition (Python, stable element IDs)
 
-Every layout element has an `id` so other modules and tenants can target it with patches.
+Views are classes below their entity, in the same file, so a new field and its place on the form are one change. An attribute of a view is an element of its layout, and its name is the `id` of the element: other modules and tenants target it with patches. Fields are named through the entity, so a misspelled or removed one fails in the editor, in mypy and when the module is loaded.
 
-```yaml
-# modules/sales/metadata/views/sales_order.form.yaml
-view: SalesOrder.form
-entity: sales.SalesOrder
-type: form
-layout:
-  - tab: { id: tab_details, label: Details }
-    children:
-      - section: { id: sec_header, columns: 2 }
-        children:
-          - field: { id: f_customer, field: customer }
-          - field: { id: f_order_date, field: order_date }
-          - field: { id: f_currency, field: currency_code }
-      - section: { id: sec_items, label: Items }
-        children:
-          - field: { id: f_items, field: items }
-      - section: { id: sec_totals, columns: 2 }
-        children:
-          - field: { id: f_grand_total, field: grand_total }
-  - tab: { id: tab_more, label: More Info }
-    children:
-      - field: { id: f_status, field: status }
+```python
+# modules/sales/src/erp_sales/definitions/sales_order.py
+class SalesOrderForm(FormView):
+    entity = SalesOrder
+
+    tab_details = Tab("Details")
+    sec_main = Section(
+        SalesOrder.customer, SalesOrder.order_date, SalesOrder.currency_code, columns=2
+    )
+    sec_items = Section(SalesOrder.items, label="Items")
+    sec_totals = Section(SalesOrder.grand_total)
+    tab_more = Tab("More Info")
+    sec_more = Section(SalesOrder.status)
+
+
+class SalesOrderList(ListView):
+    entity = SalesOrder
+
+    tbl_sales_orders = Columns(
+        SalesOrder.customer, SalesOrder.status, sort=descending("modified_at")
+    )
 ```
+
+As data (`ViewDefinition`, `meta.view`) a layout is a tree of elements, each with its `id`: `{"section": {"id": "sec_main", "columns": 2}, "children": [{"field": {"id": "f_customer", "field": "customer"}}, ...]}`. A tab holds the sections that follow it, a field has the id `f_<field>` and a column `c_<field>`, unless `Place(..., id=...)` says otherwise. `KanbanView` and `CalendarView` have one `Board` or `Calendar`. The loader and the rules are those of 7.3.
 
 ### 7.5 Metadata compilation
 
@@ -529,7 +530,7 @@ modules/inventory/
   src/
     erp_inventory/
       __init__.py                   # exports `module` (Module subclass)
-      definitions/*.py              # entities, tables, patches of other modules' entities (7.3)
+      definitions/*.py              # entities with their views, tables, patches of other modules' entities (7.3, 7.4)
       controllers/
         stock_entry.py
         item.py
@@ -538,7 +539,6 @@ modules/inventory/
       jobs.py                       # background and scheduled jobs
       services.py                   # public Python API other modules may call
   metadata/
-    views/*.yaml
     workflows/*.yaml
     reports/*.yaml
     print_formats/*.html
@@ -1933,7 +1933,7 @@ All documentation is written in **Docusaurus**: one site in `apps/docs` with an 
 
 1. Add the field to the entity's class in `definitions/`.
 2. Run `erp db revision inventory -m <what>`, review the generated migration and commit it with the definition.
-3. Optionally place it in the view YAML.
+3. Optionally place it in the form or the list below the entity.
 4. Run `erp modules upgrade inventory`. Form, list, API, filters, and reports update automatically.
 
 ### Deployment (Kubernetes / Helm)

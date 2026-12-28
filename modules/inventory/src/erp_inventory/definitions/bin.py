@@ -1,4 +1,4 @@
-from erp_core.definitions import Entity, Link, Quantity
+from erp_core.definitions import Columns, Entity, Link, ListView, Quantity, descending
 
 
 class Bin(Entity):
@@ -17,3 +17,13 @@ class Bin(Entity):
     warehouse = Link("inventory.Warehouse", read_only=True, in_list_view=True, in_filter=True)
     item = Link("inventory.Item", read_only=True, in_list_view=True, in_filter=True)
     qty = Quantity(label="Quantity", read_only=True, in_list_view=True)
+
+
+class BinList(ListView):
+    """The read-only stock balance cache. No form view — balances are rebuilt from the ledger,
+    never edited.
+    """
+
+    entity = Bin
+
+    tbl_bins = Columns(Bin.warehouse, Bin.item, Bin.qty, sort=descending("modified_at"))

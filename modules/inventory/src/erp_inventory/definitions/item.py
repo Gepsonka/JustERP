@@ -1,4 +1,17 @@
-from erp_core.definitions import Check, Data, Entity, Naming, Quantity, Text
+from erp_core.definitions import (
+    Check,
+    Columns,
+    Data,
+    Entity,
+    FormView,
+    ListView,
+    Naming,
+    Quantity,
+    Section,
+    Tab,
+    Text,
+    descending,
+)
 
 
 class Item(Entity):
@@ -24,3 +37,34 @@ class Item(Entity):
     reorder_level = Quantity(in_list_view=True)
     reorder_qty = Quantity(label="Reorder quantity")
     disabled = Check(default=False, in_list_view=True, in_filter=True)
+
+
+class ItemForm(FormView):
+    entity = Item
+
+    tab_details = Tab("Details")
+    sec_main = Section(
+        Item.item_code,
+        Item.item_name,
+        Item.uom,
+        Item.is_stock_item,
+        Item.reorder_level,
+        Item.reorder_qty,
+        Item.disabled,
+        columns=2,
+    )
+    sec_notes = Section(Item.description_, label="Notes")
+
+
+class ItemList(ListView):
+    entity = Item
+
+    tbl_items = Columns(
+        Item.item_code,
+        Item.item_name,
+        Item.uom,
+        Item.is_stock_item,
+        Item.reorder_level,
+        Item.disabled,
+        sort=descending("modified_at"),
+    )

@@ -1,4 +1,15 @@
-from erp_core.definitions import Check, Data, Entity, Index, Link, Naming
+from erp_core.definitions import (
+    Check,
+    Columns,
+    Data,
+    Entity,
+    FormView,
+    Index,
+    Link,
+    ListView,
+    Naming,
+    Section,
+)
 
 
 class BankAccount(Entity):
@@ -47,3 +58,31 @@ class BankAccount(Entity):
             where="invoice_default AND active AND deleted_at IS NULL",
         ),
     ]
+
+
+class BankAccountForm(FormView):
+    entity = BankAccount
+
+    sec_main = Section(
+        BankAccount.bank_name,
+        BankAccount.account_number,
+        BankAccount.iban,
+        BankAccount.bic,
+        BankAccount.account,
+        BankAccount.currency_code,
+        BankAccount.active,
+        BankAccount.invoice_default,
+        columns=2,
+    )
+
+
+class BankAccountList(ListView):
+    entity = BankAccount
+
+    tbl_bank_accounts = Columns(
+        BankAccount.bank_name,
+        BankAccount.account_number,
+        BankAccount.currency_code,
+        BankAccount.active,
+        sort=BankAccount.bank_name,
+    )

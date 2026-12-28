@@ -23,7 +23,10 @@ _COLUMN_MODULE: Final = f"{DEFINITIONS_PACKAGE}.column"
 #: The message for a file that nothing would read.
 NO_FOLDERS: Final = "the loader does not read folders inside 'definitions'"
 #: What a class of a definition file is.
-_BASES: Final = ("Entity", "Table", "EntityPatch")
+_BASES: Final = (
+    *("Entity", "Table", "EntityPatch"),
+    *("FormView", "ListView", "KanbanView", "CalendarView"),
+)
 
 #: Expressions that only combine what the file holds. A set is not among them:
 #: its order differs from process to process. Nor is a generator, which says
@@ -122,6 +125,8 @@ class _File:
     bases: set[str] = field(default_factory=set)
     #: Imported modules whose attributes may be called (``column``).
     modules: set[str] = field(default_factory=set)
+    #: Classes of this file, and what it takes from its neighbours: ``SalesOrder.customer``.
+    owners: set[str] = field(default_factory=set)
     #: Everything else that has a name.
     values: set[str] = field(default_factory=set)
 
@@ -147,6 +152,7 @@ class _File:
                 if alias.name.startswith("_"):
                     yield statement.lineno, f"{alias.name!r} is private"
             self.values.update(names)
+            self.owners.update(names)
         elif statement.level == 0 and statement.module == "__future__":
             pass
         elif statement.level == 0 and statement.module in {DEFINITIONS_PACKAGE, _COLUMN_MODULE}:
@@ -179,7 +185,7 @@ class _File:
         if len(bases) != 1 or bases[0] not in self.bases:
             yield (
                 statement.lineno,
-                "a definition class has one base class, Entity, Table or EntityPatch",
+                f"a definition class has one base class: {', '.join(_BASES)}",
             )
         yield from _repeated_names(statement.body)
         own: set[str] = set()
@@ -189,6 +195,7 @@ class _File:
                     yield part.lineno, f"{name!r}: a name in a class cannot start with '_'"
             yield from self._assignment(part, own)
         self.values.add(statement.name)
+        self.owners.add(statement.name)
 
     def _assignment(self, statement: ast.stmt, names: set[str]) -> Iterator[tuple[int, str]]:
         """A statement that gives plain values a name; the names go to ``names``."""
@@ -238,11 +245,15 @@ class _File:
         yield node.lineno, f"{node.id!r} is {origin}; use what the file imports or writes itself"
 
     def _attribute(self, node: ast.Attribute) -> Iterator[tuple[int, str]]:
-        """Only modules have attributes: those of a field know the path of the file."""
+        """Only modules and entities have attributes: those of a field know the path of the file.
+
+        What comes from a neighbour may be no entity; the loader sees that.
+        """
         if node.attr.startswith("_"):
             yield node.lineno, f"{node.attr!r} is private"
-        if not isinstance(node.value, ast.Name) or node.value.id not in self.modules:
-            yield node.lineno, f"only 'column' has attributes, not {ast.unparse(node.value)}"
+        if not isinstance(node.value, ast.Name) or node.value.id not in self.modules | self.owners:
+            what = ast.unparse(node.value)
+            yield node.lineno, f"only 'column' and entities have attributes, not {what}"
 
     def _call(self, node: ast.Call, names: set[str]) -> Iterator[tuple[int, str]]:
         called = node.func

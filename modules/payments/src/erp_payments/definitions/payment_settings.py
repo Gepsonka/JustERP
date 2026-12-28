@@ -1,4 +1,4 @@
-from erp_core.definitions import Entity, Link
+from erp_core.definitions import Entity, FormView, Link, Section
 
 
 class PaymentSettings(Entity):
@@ -23,4 +23,12 @@ class PaymentSettings(Entity):
         description=(
             "Holds the base-currency difference when a foreign invoice is paid at another rate"
         ),
+    )
+
+
+class PaymentSettingsForm(FormView):
+    entity = PaymentSettings
+
+    sec_accounts = Section(
+        PaymentSettings.advance_account, PaymentSettings.exchange_gain_loss_account, columns=2
     )
