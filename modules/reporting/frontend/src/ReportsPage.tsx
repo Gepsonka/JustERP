@@ -39,8 +39,8 @@ export function ReportsPage(): JSX.Element {
           setQueries(queryReports);
         }
       } catch (err) {
-        // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- `cancelled` is flipped by the effect cleanup; TypeScript narrows it to its initial value
         // Empty: no reason of its own, and the text is chosen where it is shown.
+        // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- `cancelled` is flipped by the effect cleanup; TypeScript narrows it to its initial value
         if (!cancelled) setError(err instanceof Error ? err.message : "");
       }
     })();

@@ -1,8 +1,8 @@
 /** Texts hold times, so what a screen makes with `t` is made anew in another zone (#642). */
+import { I18nProvider, setTimeZone, useI18n } from "@justerp/engine";
 import { act, render, screen } from "@testing-library/react";
 import { useMemo, type JSX } from "react";
 import { afterEach, expect, it } from "vitest";
-import { I18nProvider, setTimeZone, useI18n } from "@justerp/engine";
 
 afterEach(() => setTimeZone(null));
 
