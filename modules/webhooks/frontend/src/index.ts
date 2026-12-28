@@ -1,6 +1,11 @@
-import { defineFrontendModule } from "@justerp/engine";
+import { defineFrontendModule, registerModuleCatalogs, type CatalogLoader } from "@justerp/engine";
 import { EventTypesWidget } from "./EventTypesWidget.js";
 import { WebhookDeliveriesPanel } from "./WebhookDeliveriesPanel.js";
+
+registerModuleCatalogs(
+  "webhooks",
+  import.meta.glob("../../src/erp_webhooks/i18n/*.json") as Record<string, CatalogLoader>,
+);
 
 export default defineFrontendModule({
   name: "webhooks",

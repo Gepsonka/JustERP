@@ -102,6 +102,19 @@ class AvailableWhen:
 
 
 @dataclass(frozen=True, slots=True)
+class DeploymentSetting:
+    """An environment variable of the module that a deployment passes on.
+
+    ``erp build`` writes the settings of the selected modules into the
+    Compose file; ``description`` stands at its top, for what an operator
+    has to know before the first start.
+    """
+
+    name: str
+    description: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class NavigationEntry:
     """One menu entry from a module's ``navigation:`` list (§12).
 
@@ -163,6 +176,9 @@ class ModuleManifest:
     #: ``erp build`` for selected modules only, validated (not installed)
     #: by runtime installs. Empty when the module needs no system library.
     system_dependencies: tuple[str, ...] = ()
+    #: Environment variables of the module that ``erp build`` passes on to the
+    #: containers, for selected modules only.
+    settings: tuple[DeploymentSetting, ...] = ()
     trust: Trust | None = None
     navigation: tuple[NavigationEntry, ...] = ()
     #: Languages with complete module catalogs beyond English (issue 254).
@@ -329,6 +345,7 @@ def _manifest_from_dict(data: dict[str, object], source: Path) -> ModuleManifest
         uses=_feature_uses(data.get("uses"), source),
         available_when=_available_when(data.get("available_when"), source),
         system_dependencies=_system_dependencies(data.get("system_dependencies"), source),
+        settings=_settings(data.get("settings"), source),
         trust=_trust(data.get("trust"), source),
         navigation=_navigation(data.get("navigation"), source),
         api_prefix=_api_prefix(data.get("api_prefix"), source),
@@ -444,6 +461,29 @@ def _system_dependencies(value: object, source: Path) -> tuple[str, ...]:
         assert isinstance(item, str)
         seen.setdefault(item)
     return tuple(seen)
+
+
+def _settings(value: object, source: Path) -> tuple[DeploymentSetting, ...]:
+    """Parse ``settings:``: a list of ``{name, description?}``."""
+    if value is None:
+        return ()
+    if not isinstance(value, list):
+        raise ManifestError(f"Manifest {source}: 'settings' must be a list of entries.")
+    settings: dict[str, DeploymentSetting] = {}
+    for index, raw in enumerate(value):
+        where = f"Manifest {source}: 'settings[{index}]'"
+        if not isinstance(raw, dict) or not {"name"} <= set(raw) <= {"name", "description"}:
+            raise ManifestError(f"{where} must be '{{name: VARIABLE, description?: text}}'.")
+        name = raw["name"]
+        if not isinstance(name, str) or re.fullmatch(r"[A-Z][A-Z0-9_]*", name) is None:
+            raise ManifestError(
+                f"{where} 'name' must be an environment variable in capitals, got {name!r}."
+            )
+        if name in settings:
+            raise ManifestError(f"Manifest {source}: 'settings' lists {name!r} twice.")
+        description = _optional_string(raw, "description", source)
+        settings[name] = DeploymentSetting(name=name, description=description)
+    return tuple(settings.values())
 
 
 def _i18n_languages(value: object, source: Path) -> tuple[str, ...]:

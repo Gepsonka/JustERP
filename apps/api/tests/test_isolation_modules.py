@@ -34,6 +34,8 @@ import pytest
 import pytest_asyncio
 import yaml
 from erp_core.db import close_pool
+from erp_core.definitions.entity import EntityDefinition
+from erp_core.definitions.loader import load_definitions, module_folders
 from erp_core.deps import RequestContext, service_accounts_allowed
 from erp_core.events import HANDLER_SPEC_ATTRIBUTE
 from erp_core.metadata.compiler import invalidate_all_cached
@@ -205,12 +207,15 @@ def _takes_free_json(route: Route) -> bool:
     )
 
 
+def _shipped_entities() -> Iterator[EntityDefinition]:
+    for manifest in MODULES.glob("*/module.yaml"):
+        folders = module_folders(manifest.parent.name, manifest.parent)
+        yield from (shipped.definition for shipped in load_definitions(folders).entities)
+
+
 def _shipped_names() -> set[str]:
     """Record types and module reports: the names every company shares."""
-    names = set()
-    for path in MODULES.glob("*/metadata/entities/*.yaml"):
-        document = yaml.safe_load(path.read_text())
-        names.add(f"{document['module']}.{document['entity']}")
+    names = {entity.key for entity in _shipped_entities()}
     for path in MODULES.glob("*/metadata/reports/*.yaml"):
         names.add(f"{path.parts[-4]}.{yaml.safe_load(path.read_text())['name']}")
     return names
@@ -274,12 +279,7 @@ def test_every_module_route_is_attacked() -> None:
 
 
 def _submittable() -> set[str]:
-    entities = set()
-    for path in MODULES.glob("*/metadata/entities/*.yaml"):
-        document = yaml.safe_load(path.read_text())
-        if document.get("submittable"):
-            entities.add(f"{document['module']}.{document['entity']}")
-    return entities
+    return {entity.key for entity in _shipped_entities() if entity.to_json().get("submittable")}
 
 
 def _documents() -> dict[str, Submittable]:

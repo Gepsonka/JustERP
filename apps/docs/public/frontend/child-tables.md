@@ -17,20 +17,20 @@ fields of the row.
 
 Mark them on the child entity, and every form uses your choice:
 
-```yaml
-fields:
-  - name: account
-    type: link
-    target: accounting.Account
-    options: { in_grid: true, width: 220 }
-  - name: debit
-    type: currency
-    options: { in_grid: true }
-  - name: remarks # only in the opened row
-    type: data
+```python
+from erp_core.definitions import Currency, Data, Entity, Link
+
+
+class JournalEntryLine(Entity):
+    table = "accounting.journal_entry_line"
+    is_child = True
+
+    account = Link("accounting.Account", in_grid=True, width=220)
+    debit = Currency(in_grid=True)
+    remarks = Data()  # only in the opened row
 ```
 
-Or choose per form, with `column` elements below the table field. This wins
+Or choose per form, with `column` elements below the table field in the view's YAML. This wins
 over `in_grid`, and it can also change the order and the label:
 
 ```yaml
@@ -41,8 +41,8 @@ over `in_grid`, and it can also change the order and the label:
     - column: { id: c_line_rate, field: rate, label: Unit price }
 ```
 
-Both are checked when the metadata is loaded: `in_grid` must be `true` or
-`false`, `width` a number above 0, and a `column` below a table field has to
+Both are checked when the metadata is loaded: `in_grid` must be `True` or
+`False`, `width` a number above 0, and a `column` below a table field has to
 name a field of the child entity. The last check needs the child entity in
 the same module. For one of another module the grid ignores a column it does
 not know, and shows all of them if none is left.

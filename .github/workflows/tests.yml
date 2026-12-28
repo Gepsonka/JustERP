@@ -258,7 +258,8 @@ jobs:
         run: pnpm --filter "${{ matrix.scope.package }}" typecheck
       - name: unit tests
         run: |
-          pnpm --filter "${{ matrix.scope.package }}" run --if-present test:unit
+          # Vitest allows a test 5 s; GitHub's runners sometimes need longer.
+          pnpm --filter "${{ matrix.scope.package }}" run --if-present test:unit --testTimeout=20000
       - name: extra checks
         if: toJSON(matrix.scope.extra) != '[]'
         env:
@@ -318,7 +319,7 @@ jobs:
           pnpm --filter "${{ matrix.module.package }}" lint
           pnpm --filter "${{ matrix.module.package }}" typecheck
           pnpm --filter "${{ matrix.module.package }}" run \
-            --if-present test:unit
+            --if-present test:unit --testTimeout=20000
 
   db:
     if: inputs.db

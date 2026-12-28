@@ -8,13 +8,11 @@ otherwise. The kind degrades when this module's own tables are absent
 (export is empty, apply fails with an install hint) and it never does
 network IO: validation here is syntactic (shape, not DNS), the full SSRF
 check runs on the module's API write path and again at delivery time,
-and secrets are encrypted with the engine-held key read straight from
-the environment.
+and secrets are encrypted with the key that the environment holds now.
 """
 
 from __future__ import annotations
 
-import os
 import re
 from collections.abc import Mapping
 from typing import Any, Final
@@ -27,6 +25,8 @@ from erp_core.config_kinds.safety import SECRET_REF_PREFIX, resolve_secret
 from erp_core.db import EngineConnection
 from erp_core.sdk import NOW, Increment, delete_where, insert, update
 
+from erp_webhooks.config import WebhookSettings
+from erp_webhooks.secrets import encrypt_secret
 from erp_webhooks.tables import WEBHOOK_SUBSCRIPTION, store_secret
 
 __all__ = ["WEBHOOKS_KIND"]
@@ -162,33 +162,6 @@ def _validate_webhook_event_types(event_types: object) -> list[str]:
     return normalized
 
 
-def _encrypt_webhook_secret(plaintext: str) -> str:
-    """Encrypt a subscription secret with the engine-held key (config apply).
-
-    Same wire format as the module's canonical ``erp_webhooks.secrets``
-    (Fernet over ``JUSTERP_WEBHOOK_SECRET_KEY``): the module decrypts
-    these rows at delivery time. Kept here so config-as-code never
-    imports the optional module.
-    """
-    from cryptography.fernet import Fernet
-
-    raw = os.environ.get("JUSTERP_WEBHOOK_SECRET_KEY")
-    if not raw:
-        raise RuntimeError(
-            "JUSTERP_WEBHOOK_SECRET_KEY is not set: refusing to handle "
-            "subscription secrets without the engine-held key."
-        )
-    try:
-        token: bytes = Fernet(raw.encode("ascii")).encrypt(plaintext.encode("utf-8"))
-    except (ValueError, TypeError) as exc:
-        raise RuntimeError(
-            "JUSTERP_WEBHOOK_SECRET_KEY is not a valid Fernet key "
-            "(generate one with `python -c 'from cryptography.fernet import "
-            "Fernet; print(Fernet.generate_key().decode())'`)."
-        ) from exc
-    return token.decode("ascii")
-
-
 def _validate_webhook_data(data: Mapping[str, Any]) -> dict[str, Any]:
     """Shape checks mirroring the subscription endpoints (no network, no secrets)."""
     name = data.get("name")
@@ -283,7 +256,7 @@ async def _apply_webhook(ctx: ApplyContext, data: Mapping[str, Any], action: str
             ctx.connection,
             tenant_id=ctx.tenant_id,
             subscription_id=created["id"],
-            cipher=_encrypt_webhook_secret(plaintext),
+            cipher=encrypt_secret(plaintext, WebhookSettings()),
         )
         return "created"
     await update(
@@ -319,7 +292,7 @@ async def _apply_webhook(ctx: ApplyContext, data: Mapping[str, Any], action: str
             ctx.connection,
             tenant_id=ctx.tenant_id,
             subscription_id=row["id"],
-            cipher=_encrypt_webhook_secret(plaintext),
+            cipher=encrypt_secret(plaintext, WebhookSettings()),
         )
         return "updated (secret adopted)"
     return "updated (secret kept)"
