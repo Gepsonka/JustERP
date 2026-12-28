@@ -545,9 +545,7 @@ async def test_the_error_of_a_job_that_overlaps_an_anonymization_is_not_kept(
         await stored.anonymize()
         raise RuntimeError("somebody@example.com is not reachable")
 
-    await enqueue_job(
-        worker, queue="default", handler="t568.overlaps", tenant_id=stored.tenant_id, payload={}
-    )
+    await enqueue_job(worker, queue="default", handler="t568.overlaps", tenant_id=stored.tenant_id)
     msg_id, body = await _only_msg(stored.seed, "default")
     await _process_msg(worker, engine_pool, "default", msg_id, body, stored.handlers, stored.jobs)
     [letter] = await stored.seed.dead_letters(stored.tenant_id)
@@ -563,9 +561,7 @@ async def test_the_error_of_a_job_goes_with_every_anonymization(
     async def quotes(ctx: HandlerContext) -> None:
         raise RuntimeError("somebody@example.com is not reachable")
 
-    await enqueue_job(
-        worker, queue="default", handler="t568.quotes", tenant_id=stored.tenant_id, payload={}
-    )
+    await enqueue_job(worker, queue="default", handler="t568.quotes", tenant_id=stored.tenant_id)
     msg_id, body = await _only_msg(stored.seed, "default")
     await _process_msg(worker, engine_pool, "default", msg_id, body, stored.handlers, stored.jobs)
     await stored.anonymize()
