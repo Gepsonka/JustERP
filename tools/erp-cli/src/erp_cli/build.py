@@ -1852,7 +1852,7 @@ services:
       ENGINE_INTERNAL_HOST: 0.0.0.0
       ENGINE_INTERNAL_PORT: "8003"
       LOG_LEVEL: ${{LOG_LEVEL:-INFO}}
-      CHILD_PROCESSES: ${{CHILD_PROCESSES:-3}}
+      CHILD_PROCESSES: ${{CHILD_PROCESSES:-2}}
       JUSTERP_MODULE_STORE: {store_default}
     ports:
       - "8000:8000"
@@ -1875,8 +1875,21 @@ services:
       JUSTERP_MODULE_STORE: {store_default}
       WORKER_SHUTDOWN_GRACE_SECONDS: ${{WORKER_SHUTDOWN_GRACE_SECONDS:-5}}
       LOG_LEVEL: ${{LOG_LEVEL:-INFO}}
-      CHILD_PROCESSES: ${{CHILD_PROCESSES:-3}}
+      CHILD_PROCESSES: ${{CHILD_PROCESSES:-2}}
       PRINTING_PDF_MEMORY_MB: ${{PRINTING_PDF_MEMORY_MB:-2048}}
+      WORKER_HEALTH_PORT: "8004"
+    # Restarts it also when it ends itself: a job blocked it for five minutes.
+    restart: on-failure
+    # Unhealthy while the database is away; nothing restarts it for that.
+    healthcheck:
+      # CMD-SHELL, not a list: podman 4 splits the arguments of a list at their spaces.
+      test:
+        - CMD-SHELL
+        - python -c "import urllib.request as r; r.urlopen('http://127.0.0.1:8004/ready', None, 4)"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
     # Longer than the grace period above plus 3 s of cleanup: raise the two together.
     stop_grace_period: ${{WORKER_STOP_GRACE_PERIOD:-30s}}
     depends_on:

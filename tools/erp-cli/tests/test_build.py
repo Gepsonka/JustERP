@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import shutil
 import stat
 import sys
@@ -644,6 +645,7 @@ def _known_env_vars() -> set[str]:
         root / "packages/erp-core/src/erp_core/auth.py",
         root / "apps/api/src/erp_api/settings.py",
         root / "apps/worker/src/erp_worker/dispatcher.py",
+        root / "apps/worker/src/erp_worker/health.py",
         root / "apps/worker/src/erp_worker/shutdown.py",
     ]
     for settings_file in settings_files:
@@ -772,13 +774,39 @@ def test_compose_lets_the_worker_drain_before_the_kill() -> None:
     assert dev["services"]["worker"]["stop_grace_period"] == "${WORKER_STOP_GRACE_PERIOD:-30s}"
 
 
+def test_compose_checks_and_restarts_the_worker() -> None:
+    """Issue #487: a worker that ends itself comes back; one without a database shows."""
+    services = yaml.safe_load(
+        build_module.render_compose(_demo_distribution(), [], {}, "build", "..")
+    )["services"]
+    dev = yaml.safe_load((repo_root() / "docker-compose.yml").read_text(encoding="utf-8"))
+    for worker in (services["worker"], dev["services"]["worker"]):
+        port = worker["environment"]["WORKER_HEALTH_PORT"]
+        kind, command = worker["healthcheck"]["test"]
+        assert kind == "CMD-SHELL"
+        python, option, program = shlex.split(command)
+        assert (python, option) == ("python", "-c")
+        assert f"http://127.0.0.1:{port}/ready" in program
+        compile(program, "healthcheck", "exec")
+        assert worker["restart"] == "on-failure"
+        assert "ports" not in worker
+
+
+def test_no_generated_health_check_is_a_list_that_podman_would_split() -> None:
+    """Podman 4 splits the arguments of a list at their spaces."""
+    text = build_module.render_compose(_demo_distribution(), [], {}, "build", "..")
+    for name, service in yaml.safe_load(text)["services"].items():
+        kind, *arguments = service.get("healthcheck", {}).get("test", ["NONE"])
+        assert kind != "CMD" or not any(" " in argument for argument in arguments), name
+
+
 def test_compose_passes_the_limits_of_heavy_work_on() -> None:
     """Issue #522: what an operator sets in ``.env`` reaches the containers."""
     services = yaml.safe_load(
         build_module.render_compose(_demo_distribution(), [], {}, "build", "..")
     )["services"]
     for name in ("api", "worker"):
-        assert services[name]["environment"]["CHILD_PROCESSES"] == "${CHILD_PROCESSES:-3}"
+        assert services[name]["environment"]["CHILD_PROCESSES"] == "${CHILD_PROCESSES:-2}"
     memory = services["worker"]["environment"]["PRINTING_PDF_MEMORY_MB"]
     assert memory == "${PRINTING_PDF_MEMORY_MB:-2048}"
 

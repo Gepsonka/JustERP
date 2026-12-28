@@ -82,8 +82,9 @@ ENGINE_FILES = frozenset(
 
 #: Helpers that name the table of whichever entity a request asks for.
 ENTITY_TABLE_CALLS = frozenset({"_qualified", "qualified"})
-#: The access rule for an entity's rows, child types included.
-ACCESS_CALLS = frozenset({"_record_clause", "record_clause"})
+#: The access rule for an entity's rows, child types included. ``list_parts`` returns
+#: it as one value with the parts that hold it, and ``page_sql`` asks for that value.
+ACCESS_CALLS = frozenset({"_record_clause", "record_clause", "list_parts"})
 #: Building blocks that judge one entity alone.
 PARTIAL_CALLS = frozenset({"record_filter", "user_permission_filter"})
 

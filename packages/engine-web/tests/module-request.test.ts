@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiError, createApiClient } from "../src/api-client.js";
+import { ApiError, createApiClient, moduleRouteError } from "../src/api-client.js";
 import {
   callModuleRoute,
   connectModuleRequests,
@@ -120,6 +120,21 @@ describe("module requests on their own", () => {
     const error = await refusal(callModuleRoute("/api/v1/a"));
     expect(error.status).toBe(409);
     expect(error.message).toBe("This link was already used");
+  });
+
+  it("tells the shell and the caller that the company is suspended", async () => {
+    signIn("token-1");
+    const onTenantSuspended = vi.fn();
+    const api = createApiClient({
+      baseUrl: "",
+      getToken: () => useSessionStore.getState().accessToken,
+      onTenantSuspended,
+    });
+    serve(json(403, { type: "tenant_suspended", title: "Suspended", detail: "Ask them." }));
+    const error = await moduleRouteError(await api.sendModuleRequest("/api/v1/a"));
+    expect(error.message).toBe("Ask them.");
+    expect(error.isTenantSuspended()).toBe(true);
+    expect(onTenantSuspended).toHaveBeenCalledExactlyOnceWith("token-1");
   });
 
   it("shows the server's sentence first and adds the refused fields", async () => {

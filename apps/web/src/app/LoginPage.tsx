@@ -4,7 +4,7 @@ import { Navigate, useLocation, useNavigate, useSearchParams } from "react-route
 import { LanguageSwitcher } from "../i18n/LanguageSwitcher.js";
 import { DEFAULT_AFTER_LOGIN, safeNextPath } from "./api.js";
 import { useAuth } from "./auth.js";
-import { isUnanswered, NoTenantError } from "./session.js";
+import { isUnanswered, useSessionProblem } from "./session.js";
 import { SignOutNotice } from "./SignOutNotice.js";
 
 interface LocationState {
@@ -19,6 +19,7 @@ export function afterLoginPath(state: LocationState | null, next: string | null)
 /** Email + password sign-in. */
 export function LoginPage(): JSX.Element {
   const { status, signIn } = useAuth();
+  const problem = useSessionProblem();
   const { t } = useI18n();
   const navigate = useNavigate();
   const location = useLocation();
@@ -29,7 +30,8 @@ export function LoginPage(): JSX.Element {
   const [pending, setPending] = useState(false);
   const from = afterLoginPath(location.state as LocationState | null, searchParams.get("next"));
 
-  if (status === "signed-in") {
+  // Also without a company that lets them in: the app says what to do about it.
+  if (status === "signed-in" || problem === "no_tenant" || problem === "suspended") {
     return <Navigate to={from} replace />;
   }
 
@@ -42,13 +44,11 @@ export function LoginPage(): JSX.Element {
       void navigate(from, { replace: true });
     } catch (caught) {
       setError(
-        caught instanceof NoTenantError
-          ? t("auth.sign_in.no_tenant")
-          : isUnanswered(caught)
-            ? t("auth.session.unavailable_request")
-            : caught instanceof Error
-              ? caught.message
-              : t("auth.sign_in.failed"),
+        isUnanswered(caught)
+          ? t("auth.session.unavailable_request")
+          : caught instanceof Error
+            ? caught.message
+            : t("auth.sign_in.failed"),
       );
     } finally {
       setPending(false);

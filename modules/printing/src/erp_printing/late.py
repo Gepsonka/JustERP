@@ -24,8 +24,8 @@ class LateResponse(Response):
     becomes an error answer as usual, but can no longer undo the transaction.
     """
 
-    def __init__(self, make: Callable[[], Awaitable[BaseModel]]) -> None:
-        super().__init__()
+    def __init__(self, make: Callable[[], Awaitable[BaseModel]], *, status_code: int = 200) -> None:
+        super().__init__(status_code=status_code)
         self._make = make
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
@@ -35,8 +35,10 @@ class LateResponse(Response):
         try:
             await asyncio.wait((making, leaving), return_when=asyncio.FIRST_COMPLETED)
             if making.done():
-                body = making.result().model_dump_json()
-                response = Response(body, media_type="application/json")
+                body = making.result().model_dump_json(by_alias=True)
+                response = Response(
+                    body, status_code=self.status_code, media_type="application/json"
+                )
             else:
                 response = Response(status_code=_HUNG_UP)
         finally:

@@ -32,6 +32,24 @@ uv run erp tenant show demo                # modules, users, roles for one tenan
 `show` is the first thing to run when a tenant reports a problem: it tells
 you which modules are enabled and which roles exist before you touch anything.
 
+`show` asks the sign-in service for the users' addresses. When the command runs
+where `AUTH_INTERNAL_URL` is not set, name it with `--auth-internal-url`, as for
+`create`.
+
+## Suspend and reopen
+
+```bash
+uv run erp tenant suspend demo --reason "unpaid since May"
+uv run erp tenant resume demo --reason "paid on 3 June"
+```
+
+What that does is in
+[Suspending a company](/deployment/suspending-a-company). In the code: the
+per-request check (`erp_core.db.require_open_membership`), the token claims, the
+service accounts' claims, `erp_core.queue.read`, the outbox dispatcher and the
+scheduler each leave a suspended tenant out. A job that must run all the same is
+sent with `while_suspended`.
+
 ## Enable and disable modules
 
 ```bash
@@ -93,7 +111,10 @@ for an hour (a forgotten `idle in transaction` connection, a long backup), or th
 table needs more than an hour, the worker logs the error `index ... was not
 built`, writes it to `build_error`, and tries again after 2 nights, then after 4,
 8 and so on. The broken index that is left (`indisvalid` is false) goes in the
-next night. Look for the open transaction in `pg_stat_activity`. To build now,
+next night. If the database goes away during a build, or the worker is killed,
+the same happens, except that nothing is written to `build_error`, and no other
+index is built until `build_claimed_until` has passed. Look for the open
+transaction in `pg_stat_activity`. To build now,
 or with more time than an hour, run this with `DATABASE_URL` set. It does nothing
 while a worker builds, and the worker does nothing while this runs:
 

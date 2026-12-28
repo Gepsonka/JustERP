@@ -233,7 +233,7 @@ the secret is unset, and the web proxies never route it to browsers.
 | `GET`, `PATCH`, `DELETE /users/{id}` | Read, update (email, password) and delete a user                                             |
 | `GET /users/{id}/sessions`           | The user's active sessions, newest first, never the token: `{"sessions": [...]}`             |
 | `POST /users/{id}/recovery`          | Send a password-recovery email                                                               |
-| `POST /users/{id}/revoke-sessions`   | Revoke every session of the user                                                             |
+| `POST /users/{id}/revoke-sessions`   | Revoke every session of the user, only older ones with `{"before": "<time>"}`                |
 | `DELETE /users/{id}/invitation`      | End the user's unused set-password (invitation) link                                         |
 
 `POST /users` takes an optional `id` (a UUID the caller chooses). A caller

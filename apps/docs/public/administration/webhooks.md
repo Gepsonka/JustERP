@@ -98,11 +98,20 @@ posts a `webhooks.test` delivery to prove the receiver works, and
 **Redeliver** resets a failed or dead delivery to pending under the same
 delivery id. Terminal rows are retained for 90 days.
 
+A delivery that could not be made within 24 hours of its time, for example
+because the worker was not running, is not sent any more. It is `dead`, and its
+error begins with `expired:`. Use **Redeliver** to send it after all.
+
+A worker makes three deliveries at a time, and one per company. Each receiver
+that does not answer holds one of these places for 10 seconds, so many of them
+delay everybody's deliveries, though no other work.
+
 ## Receiver requirements
 
 - Serve **HTTPS** with a valid certificate. Plain HTTP is refused
   everywhere except explicit development setups.
-- Respond within 10 seconds; redirects are never followed.
+- Respond within 10 seconds, with the whole answer: a receiver that is still
+  sending then counts as a timeout. Redirects are never followed.
 - Answer 2xx on success, 429 or 5xx to ask for a retry, anything else
   to stop retries for that delivery.
 - Keep secrets in a secret manager, never in code or logs.

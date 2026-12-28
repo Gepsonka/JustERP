@@ -31,8 +31,8 @@ closes a file is described for [exports](modules/import-export.md) and
 [reports](modules/reporting.md). A record that was deleted since doesn't close a
 finished export or report that shows it. It does close a print of that record.
 
-When personal data is anonymized, all list exports and report files of the tenant
+When personal data is anonymized, all list exports and report files of the company
 expire at once, because any of them can show the person.
 
-What appears here depends on the modules your tenant uses. Label prints have
+What appears here depends on the modules your company uses. Label prints have
 their own print log.

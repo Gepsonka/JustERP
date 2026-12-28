@@ -388,8 +388,8 @@ describe("ThemeEditorPage", () => {
     server.use(http.get("/api/v1/meta/theme", () => new HttpResponse(null, { status: 500 })));
     renderEditor();
 
-    expect(await screen.findByText("Could not load the tenant theme.")).toBeInTheDocument();
-    expect(screen.queryByText(/Loading the tenant theme/)).not.toBeInTheDocument();
+    expect(await screen.findByText("Could not load the theme.")).toBeInTheDocument();
+    expect(screen.queryByText(/Loading the theme/)).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
   });
 
@@ -457,7 +457,7 @@ describe("ThemeEditorPage", () => {
 
     // ...and try to write during the load window: the toolbar is disabled,
     // so the stale tenant draft can never land in the Berlin layer.
-    expect(await screen.findByText(/Loading the tenant theme/)).toBeInTheDocument();
+    expect(await screen.findByText(/Loading the theme/)).toBeInTheDocument();
     const save = screen.getByRole("button", { name: "Save theme" });
     expect(save).toBeDisabled();
     expect(screen.getByRole("button", { name: "Import theme JSON" })).toBeDisabled();
@@ -468,9 +468,7 @@ describe("ThemeEditorPage", () => {
 
     // Once Berlin's document lands the switch completes and a save goes to
     // the company scope with the company draft (no tenant colors).
-    await waitFor(() =>
-      expect(screen.queryByText(/Loading the tenant theme/)).not.toBeInTheDocument(),
-    );
+    await waitFor(() => expect(screen.queryByText(/Loading the theme/)).not.toBeInTheDocument());
     expect(screen.getByRole("button", { name: "Save theme" })).toBeEnabled();
     await user.click(screen.getByRole("button", { name: "Save theme" }));
     await waitFor(() => expect(writes.length).toBe(1));
@@ -513,9 +511,7 @@ describe("ThemeEditorPage", () => {
     expect(await screen.findByText(/Editing the Berlin layer/)).toBeInTheDocument();
     // Wait for the document to land (the loading status clears) before
     // editing: while it loads the grid is inert in a real browser.
-    await waitFor(() =>
-      expect(screen.queryByText(/Loading the tenant theme/)).not.toBeInTheDocument(),
-    );
+    await waitFor(() => expect(screen.queryByText(/Loading the theme/)).not.toBeInTheDocument());
     // Focus returns to the scope control once the document lands.
     await waitFor(() => expect(screen.getByRole("combobox", { name: "Scope" })).toHaveFocus());
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
@@ -526,7 +522,7 @@ describe("ThemeEditorPage", () => {
     await user.clear(sidebar);
     await user.type(sidebar, "#101010");
     await user.click(screen.getByRole("combobox", { name: "Scope" }));
-    await user.click(await screen.findByRole("option", { name: "Tenant \u2014 every company" }));
+    await user.click(await screen.findByRole("option", { name: "Shared \u2014 every company" }));
     expect(await screen.findByRole("alertdialog")).toBeInTheDocument();
     // The modal dialog hides the background editor from assistive tech
     // while open; the scope control is still mounted underneath (focus
@@ -542,7 +538,7 @@ describe("ThemeEditorPage", () => {
     expect(screen.getByRole("combobox", { name: "Scope" })).toHaveFocus();
 
     await user.click(screen.getByRole("combobox", { name: "Scope" }));
-    await user.click(await screen.findByRole("option", { name: "Tenant \u2014 every company" }));
+    await user.click(await screen.findByRole("option", { name: "Shared \u2014 every company" }));
     await user.click(screen.getByRole("button", { name: "Discard and switch" }));
     await waitFor(() =>
       expect(screen.queryByText(/Editing the Berlin layer/)).not.toBeInTheDocument(),

@@ -52,13 +52,14 @@ interface StubResponse {
 function stubFetch(handler: (url: string) => StubResponse): ReturnType<typeof vi.fn> {
   const mock = vi.fn(async (url: string) => {
     const result = handler(url);
-    return {
+    const response = {
       status: result.status ?? 200,
       ok: result.ok ?? true,
       headers: new Headers(),
       json: async () => result.body,
       blob: async () => new Blob(["Code,Account\n"]),
     };
+    return { ...response, clone: () => response };
   });
   vi.stubGlobal("fetch", mock);
   return mock;

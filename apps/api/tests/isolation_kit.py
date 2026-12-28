@@ -28,7 +28,8 @@ hide a missing check of the company.
 An attack builds the same documents in both companies. Company A then sends the
 route's own request with company B's ids in it, one id at a time and all at
 once. Each answer has to be the one a made-up id gets, B's rows have to be as
-they were, and nothing of A's may point at B. Afterwards the same request with
+they were, and nothing of A's may point at B. The last of them is sent once more
+while B is suspended, which is nobody else's business. Afterwards the same request with
 A's own ids has to succeed: a request that is refused whoever owns the
 documents would prove nothing. Files an answer hands out are opened.
 """
@@ -44,7 +45,8 @@ import re
 import uuid
 import zipfile
 from collections import Counter
-from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping, Sequence
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, cast
@@ -57,6 +59,7 @@ from erp_core.db import engine_transaction_for_job, get_pool
 from erp_core.deps import RequestContext, get_request_context
 from erp_core.events import HANDLER_SPEC_ATTRIBUTE, WorkerEvent
 from erp_core.jobs import RetryPolicy
+from erp_core.kernel.tenant_status import TENANT_ACTIVE, TENANT_SUSPENDED
 from erp_core.modules.activation import plan_enable
 from erp_core.modules.discovery import discover_modules, load_repo_manifests
 from erp_core.modules.lifecycle import apply_enable_plan
@@ -800,6 +803,17 @@ async def _control(
     return problems
 
 
+@asynccontextmanager
+async def suspended(world: World, company: Company) -> AsyncIterator[None]:
+    """``company`` while the operator has it suspended (issue #397)."""
+    status = "UPDATE core.tenant SET status = $2 WHERE id = $1"
+    await world.admin.execute(status, company.tenant_id, TENANT_SUSPENDED)
+    try:
+        yield
+    finally:
+        await world.admin.execute(status, company.tenant_id, TENANT_ACTIVE)
+
+
 async def run_attack(
     world: World,
     route: str,
@@ -839,6 +853,24 @@ async def run_attack(
             if changed:
                 problems.append(f"{path} with B's {', '.join(swap)}: B's rows changed:\n{changed}")
                 before = after
+
+    if mine.ids:
+        async with suspended(world, world.b):
+            found = await _send_foreign(
+                world,
+                route,
+                mine=mine,
+                theirs=theirs,
+                swap=tuple(mine.ids),
+                b_only=b_only,
+                keeps=keeps,
+            )
+        after = await world.rows.read(world.b)
+        changed = _difference(before, after)
+        if changed:
+            found.append(f"{route}: B's rows changed:\n{changed}")
+            before = after
+        problems += [f"while B is suspended: {problem}" for problem in found]
 
     problems += await _control(world, route, mine=mine, status=status, done=done, b_only=b_only)
     changed = _difference(before, await world.rows.read(world.b))
@@ -997,6 +1029,9 @@ def _work(rows: Counter[tuple[str, str]]) -> Counter[tuple[str, str]]:
     return Counter({key: count for key, count in rows.items() if key[0] != _DELIVERIES})
 
 
+SUSPENDED_B = "B's id while B is suspended"
+
+
 def _files_of(company: Company) -> set[str]:
     """The stored objects whose key names the company."""
     settings = s3_settings_from_env()
@@ -1043,10 +1078,18 @@ async def run_job_attack(world: World, job: Job) -> list[str]:
     before_a = _work(await world.rows.read(world.a))
     before_b = await world.rows.read(world.b)
     outcomes = []
-    for label, value in (("a made-up id", _made_up(mine)), ("B's id", theirs)):
+    for label, value in (
+        ("a made-up id", _made_up(mine)),
+        ("B's id", theirs),
+        (SUSPENDED_B, theirs),
+    ):
         world.sent.add(value)
         sent = len(outbox)
-        outcomes.append(await _run_job(job, world.a, value))
+        if label == SUSPENDED_B:
+            async with suspended(world, world.b):
+                outcomes.append(await _run_job(job, world.a, value))
+        else:
+            outcomes.append(await _run_job(job, world.a, value))
         changed = _difference(before_b, await world.rows.read(world.b))
         if changed:
             problems.append(f"{name} with {label}: B's rows changed:\n{changed}")
@@ -1055,8 +1098,11 @@ async def run_job_attack(world: World, job: Job) -> list[str]:
             problems.append(f"{name} with {label}: it did something for A:\n{changed}")
         if len(outbox) != sent:
             problems.append(f"{name} with {label}: it sent {outbox[sent:]!r:.300}")
-    if outcomes[0] != outcomes[1]:
-        problems.append(f"{name}: a made-up id ends {outcomes[0]}, B's {outcomes[1]}")
+    if len(set(outcomes)) > 1:
+        problems.append(
+            f"{name}: a made-up id ends {outcomes[0]}, B's {outcomes[1]},"
+            f" and {outcomes[2]} while B is suspended"
+        )
 
     # The control: the same message with A's own record does the work.
     before_b = await world.rows.read(world.b)
