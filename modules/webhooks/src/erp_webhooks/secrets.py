@@ -81,10 +81,14 @@ def key_state(settings: WebhookSettings) -> KeyState:
 
 
 def log_unusable_key(settings: WebhookSettings) -> None:
-    """Say at the start of a process that no webhook can be created or sent."""
+    """Say at the start of the API or the worker that no webhook can be created or sent.
+
+    ``INFO``, because it is no fault where nobody uses webhooks. The `erp`
+    commands, which log warnings only, stay silent.
+    """
     state = key_state(settings)
     if state != "set":
-        logger.warning("no webhook can be created or sent: %s is %s", KEY_VARIABLE, _FAULTS[state])
+        logger.info("no webhook can be created or sent: %s is %s", KEY_VARIABLE, _FAULTS[state])
 
 
 def _fernet(settings: WebhookSettings) -> Fernet:

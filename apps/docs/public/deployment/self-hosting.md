@@ -33,12 +33,13 @@ apiVersion: justerp/v1
 kind: Distribution
 name: acme
 version: 0.1.0
-platform: "0.1"
+platform: ">=0.1,<0.2"
 modules:
-  - name: core
-    source: builtin
   - name: crm
     source: builtin
+image:
+  registry: ghcr.io/acme
+  name: justerp
 ```
 
 Every module except the kernel is optional; anything not selected is absent from

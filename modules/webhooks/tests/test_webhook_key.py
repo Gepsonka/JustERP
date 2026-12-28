@@ -51,7 +51,7 @@ def test_an_unusable_key_is_named_but_never_shown(
         secrets.encrypt_secret("whsec", held)
     assert refused.value.code == f"webhooks.error.key_{state}"
     assert refused.value.details["reason"] == reason
-    with caplog.at_level(logging.WARNING):
+    with caplog.at_level(logging.INFO):
         secrets.log_unusable_key(held)
     assert reason in caplog.text
     if key:
@@ -62,6 +62,7 @@ async def test_a_process_says_so_when_it_starts(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     monkeypatch.delenv(secrets.KEY_VARIABLE, raising=False)
+    caplog.set_level(logging.INFO)
     get_webhook_settings.cache_clear()
     try:
         await register_modules(module_entries(discover_modules()))
@@ -74,11 +75,12 @@ def test_a_key_made_with_openssl_works(
     settings: Settings, caplog: pytest.LogCaptureFixture
 ) -> None:
     """The documented command: base64 with ``-`` and ``_``."""
+    caplog.set_level(logging.INFO)
     held = settings(base64.b64encode(b"\xff\xef" * 16).decode().translate({43: "-", 47: "_"}))
     assert secrets.key_state(held) == "set"
     assert secrets.decrypt_secret(secrets.encrypt_secret("whsec", held), held) == "whsec"
     secrets.log_unusable_key(held)
-    assert not caplog.records
+    assert "JUSTERP_WEBHOOK_SECRET_KEY" not in caplog.text
 
 
 def test_a_secret_of_another_key_asks_for_a_new_one(settings: Settings) -> None:
