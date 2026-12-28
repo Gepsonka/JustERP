@@ -21,6 +21,8 @@ provides:
 # WeasyPrint even for `PRINTING_PDF_BACKEND=test-double`.
 system_dependencies:
   debian: [libpango-1.0-0, libpangoft2-1.0-0, libharfbuzz-subset0]
+settings:
+  - name: PRINTING_PDF_MEMORY_MB
 uses:
   - feature: notifications.send
     fallback: skip

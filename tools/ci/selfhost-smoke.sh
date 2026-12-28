@@ -28,6 +28,7 @@ if [[ ! -f .env ]]; then
   cp .env.example .env
   set_env AUTH_SECRET "$(openssl rand -hex 32)"
   set_env AUTH_INTERNAL_SECRET "$(openssl rand -hex 32)"
+  set_env JUSTERP_WEBHOOK_SECRET_KEY "$(openssl rand -base64 32 | tr '+/' '-_')"
 fi
 env_value() { sed -n "s/^$1=//p" .env | tail -n 1; }
 # The shell environment wins over .env, as it does for compose's own interpolation.

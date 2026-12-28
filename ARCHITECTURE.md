@@ -436,7 +436,7 @@ class SalesOrder(Entity):
 - **The class is only the way to write it.** It becomes an `EntityDefinition` that holds the JSON of `meta.entity`, without loss in either direction; definitions made in the app use the same model. Its options are declared once, in `erp_core.definitions.options`: for mypy, for the check when it is loaded, and as JSON Schema.
 - **It only describes.** A definition file may import nothing but `erp_core.definitions` and its neighbours, and holds no condition and no function. The loader refuses anything else (`erp_core.definitions.purity`), and so does `tools/ci/check_definitions.py`.
 - **One loader** (`erp_core.definitions.loader`) serves the sync, the schema compiler, the drift check, the build, the translations and the MCP server. It never imports the module's own package.
-- **YAML entities** (`metadata/entities`, `metadata/tables`) still work until every module is converted (epic #567). They have the same keys as the JSON, and a module uses one of the two.
+- **YAML entities** (`metadata/entities`, `metadata/tables`) still work until the last four modules are converted (crm, invoicing, notifications, purchasing; epic #567). They have the same keys as the JSON, and a module uses one of the two.
 
 ### 7.4 View definition (YAML, stable element IDs)
 
@@ -857,7 +857,7 @@ What `erp dev` does:
 3. Generates `.justerp/` from the published artifacts: a compose file, env, plain Postgres 17, RustFS, and the API, worker, auth sidecar and web containers. In `--local` mode it creates a venv with the pinned wheels and a pnpm workspace that links the module's `frontend/`.
 4. Starts the stack, applies the platform migrations, installs the dependencies and the module (migrate and metadata sync), creates a demo tenant with one demo user per role the module defines and the module's demo data, and enables the module for it.
 5. Prints the URLs and a test login.
-6. Watches the module directory: Python changes reload the API and worker, metadata YAML changes resync and recompile the metadata, new migrations are applied (`erp modules upgrade`), and frontend changes hot-reload through Vite with the module linked in.
+6. Watches the module directory: Python changes reload the API and worker, changes to definitions and metadata YAML resync and recompile the metadata, new migrations are applied (`erp modules upgrade`), and frontend changes hot-reload through Vite with the module linked in.
 
 ```yaml
 # justerp.dev.yaml (optional)
