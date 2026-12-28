@@ -25,7 +25,18 @@ from typing import Any, Final
 from uuid import UUID
 
 from erp_core import errors
-from erp_core.sdk import NOW, Excluded, Table, insert, insert_many, member_emails, upsert
+from erp_core.sdk import (
+    ANY_RECORD,
+    NOW,
+    Excluded,
+    Table,
+    insert,
+    insert_many,
+    keeps_copies,
+    member_emails,
+    record_name,
+    upsert,
+)
 from erp_core.tables import USER_VIEW_SETTINGS
 
 from erp_notifications import defaults, templates
@@ -98,6 +109,8 @@ NOTIFICATION: Final = Table(
         "link_id",
         "link_page",
         "read_at",
+        "records",
+        "emptied_at",
         "created_at",
     ),
 )
@@ -114,10 +127,15 @@ NOTIFICATION_EMAIL: Final = Table(
         "attempts",
         "last_error",
         "next_attempt_at",
+        "records",
+        "emptied_at",
         "created_at",
         "updated_at",
     ),
 )
+_NO_TEXT: Final = {"subject": "", "body_text": "", "body_html": None}
+keeps_copies(NOTIFICATION, instead=_NO_TEXT)
+keeps_copies(NOTIFICATION_EMAIL, instead={**_NO_TEXT, "last_error": None})
 
 #: ``link_entity`` values become frontend record links
 #: (``/app/{entity}/{id}``), so they must be plain entity keys.
@@ -329,6 +347,7 @@ async def notify(
     link_entity: str | None = None,
     link_id: Any | None = None,
     link_page: str | None = None,
+    records: Sequence[str] | None = None,
 ) -> NotifyResult:
     """Create notifications for tenant members (issue #54).
 
@@ -339,6 +358,11 @@ async def notify(
     queued with a ``notifications.send_email`` job each, sent later by
     the worker. ``link_id`` accepts any UUID-like value. ``link_page`` leads
     to a page of the app (such as ``/app/files``) instead of a record.
+
+    ``records`` names the records that the text may quote
+    (``erp_core.sdk.record_name``): the text goes when one of them is
+    anonymized. Without it that is the linked document, or any record when
+    there is no link. Pass ``()`` when the text quotes none.
     """
     wanted: list[UUID] = []
     if recipients is not None:
@@ -414,6 +438,10 @@ async def notify(
                 field_errors=[{"field": "link_id", "message": f"{link_id!r} is not a document id"}],
             ) from exc
 
+    if records is None:
+        linked = entity is not None and parsed_link_id is not None
+        records = [record_name(str(entity), str(parsed_link_id)) if linked else ANY_RECORD]
+
     mapping: Mapping[str, Any] = context or {}
     if "theme" not in mapping:
         # Letterhead brand tokens (issue #109, §17.7): every notification
@@ -445,6 +473,7 @@ async def notify(
                 "link_entity": entity,
                 "link_id": parsed_link_id,
                 "link_page": link_page,
+                "records": list(records),
                 "created_at": NOW,
             }
             for recipient in members
@@ -475,6 +504,7 @@ async def notify(
                     "body_text": body_text,
                     "body_html": body_html,
                     "status": "queued",
+                    "records": list(records),
                     "created_at": NOW,
                     "updated_at": NOW,
                 },

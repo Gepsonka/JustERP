@@ -272,8 +272,11 @@ async def test_issued_invoices_stay_and_the_run_names_them(world: dict[str, Any]
         }
         for invoice, year in ((issued, THIS_YEAR), (cancelled, THIS_YEAR - 1))
     ]
-    # The customer and the draft: the number to confirm has no kept invoices.
-    assert preview["confirmation"] == "ANONYMIZE 2 ROWS"
+    # The customer, and the draft with its line and its tax: the number to confirm has
+    # no kept invoices, and no rows of theirs.
+    rows = {entity: counts["rows"] for entity, counts in preview["preview"]["entities"].items()}
+    assert sorted(rows.values()) == [1, 1, 1, 1], rows
+    assert preview["confirmation"] == "ANONYMIZE 4 ROWS"
 
     run = await _execute(app, preview)
 
@@ -469,6 +472,133 @@ async def test_the_daily_job_empties_the_answers_given_since(world: dict[str, An
     assert await _stored_answers(tenant_id, "Garden Street 1") == 0
 
 
+async def _places_of(tenant_id: UUID, *values: str) -> set[str]:
+    """Every table with a row of the tenant that has one of the values.
+
+    Without the ledger and its history: no run reaches the name there, as the guide says.
+    """
+    admin = await connect_admin()
+    try:
+        tables = await admin.fetch(
+            "SELECT c.oid::regclass::text AS name FROM pg_class AS c JOIN pg_attribute AS a"
+            " ON a.attrelid = c.oid AND a.attname = 'tenant_id'"
+            " WHERE c.relkind IN ('r', 'p') AND NOT c.relispartition"
+            " AND c.oid <> 'accounting.gl_entry'::regclass"
+        )
+        return {
+            table["name"]
+            for table in tables
+            if await admin.fetchval(
+                f"SELECT EXISTS (SELECT 1 FROM {table['name']} AS t"  # noqa: S608 catalog names
+                " CROSS JOIN unnest($2::text[]) AS wanted"
+                " WHERE t.tenant_id = $1 AND strpos(t::text, wanted) > 0"
+                " AND strpos(t::text, 'accounting.gl_entry') = 0)",
+                tenant_id,
+                list(values),
+            )
+        }
+    finally:
+        await admin.close()
+
+
+async def _copies_of_events(tenant_id: UUID) -> None:
+    """A delivery of every event, and the error of a handler that quotes it."""
+    admin = await connect_admin()
+    try:
+        await admin.execute(
+            "WITH hook AS (INSERT INTO webhooks.webhook_subscription"
+            " (tenant_id, name, title, target_url) VALUES ($1, $2, 'All', 'https://x.test')"
+            " RETURNING id) INSERT INTO webhooks.delivery_log (tenant_id, subscription_id,"
+            " event_id, delivery_id, event_type, payload, records, created_at, updated_at)"
+            " SELECT $1, hook.id, e.id, gen_random_uuid(), e.event_type, e.payload, e.records,"
+            " now(), now() FROM events.outbox AS e, hook WHERE e.tenant_id = $1",
+            tenant_id,
+            uuid4().hex,
+        )
+        await admin.execute(
+            "INSERT INTO events.dead_letters"
+            " (tenant_id, queue, handler, message, attempts, last_error, records)"
+            " SELECT $1, 'events', 't', '{}', 1, payload::text, ARRAY['*']"
+            " FROM events.outbox WHERE tenant_id = $1",
+            tenant_id,
+        )
+    finally:
+        await admin.close()
+
+
+async def _save_filter(app: Any) -> None:
+    response = await api_request(
+        app,
+        "PUT",
+        f"/api/v1/meta/{SALES}/views/list/preferences",
+        json={
+            "saved_filters": [
+                {"name": "E", "filter": {"field": "customer", "op": "=", "value": "Eva Example"}},
+                {"name": "Otto", "filter": {"field": "customer", "op": "=", "value": "Otto"}},
+            ]
+        },
+    )
+    assert response.status_code == 200, response.text
+
+
+async def _remove_copies(tenant_id: UUID) -> None:
+    admin = await connect_admin()
+    try:
+        for table in (
+            "webhooks.delivery_log",
+            "webhooks.webhook_subscription",
+            "events.dead_letters",
+            "core.user_view_settings",
+        ):
+            await admin.execute(f"DELETE FROM {table} WHERE tenant_id = $1", tenant_id)  # noqa: S608
+    finally:
+        await admin.close()
+
+
+async def test_every_copy_of_a_kept_invoice_goes_at_once_or_with_it(world: dict[str, Any]) -> None:
+    """The whole way: issued, anonymized, worked on again, and the years over."""
+    app, customer, tenant_id = world["app"], world["customer"], world["tenant_id"]
+    values = ("Eva Example", "Garden Street 1", "TAX-1")
+    copies = {
+        "core.idempotency_key",
+        "core.user_view_settings",
+        "events.dead_letters",
+        "events.outbox",
+        "webhooks.delivery_log",
+    }
+    itself = {"invoicing.sales_invoice", "audit.change_log"}
+    try:
+        issued, _ = await _issued_with_answers(world, f"{THIS_YEAR - 2}-05-05")
+        await _copies_of_events(tenant_id)
+        await _save_filter(app)
+        assert await _places_of(tenant_id, *values) == copies | itself | {"crm.customer"}
+
+        run = await _anonymize(app, CUSTOMER, customer["id"])
+        assert await _places_of(tenant_id, *values) == itself
+        assert run["result"]["saved_filters_deleted"] == 1
+
+        # The kept invoice still shows its copy, so work on it makes new ones.
+        await _remove_copies(tenant_id)
+        assert (await cancel_doc(app, SALES, issued)).status_code == 200
+        cancelled = await _get(app, SALES, issued["id"])
+        *_, amended = await _repeatable(
+            app, f"/{issued['id']}/actions/amend", {"version": cancelled["version"]}
+        )
+        assert amended.status_code in (200, 201), amended.text
+        assert (await submit_doc(app, SALES, amended.json())).status_code == 200
+        await _copies_of_events(tenant_id)
+        await _save_filter(app)
+        assert await _places_of(tenant_id, *values) == copies | itself
+
+        await _keep_for(app, 1)
+        assert await _daily_job(tenant_id) == {"records_erased": 2, "runs_failed": 0}
+        assert await _places_of(tenant_id, *values) == set()
+        after = await api_request(app, "GET", f"/api/v1/compliance/anonymizations/{run['id']}")
+        assert after.json()["result"]["saved_filters_deleted"] == 2
+    finally:
+        await _remove_copies(tenant_id)
+
+
 async def test_an_invoice_amended_after_the_run_is_erased_too(world: dict[str, Any]) -> None:
     app, customer, tenant_id = world["app"], world["customer"], world["tenant_id"]
     issued = await _issued(app, customer, posting_date=f"{THIS_YEAR - 2}-05-05")
@@ -490,6 +620,37 @@ async def test_an_invoice_amended_after_the_run_is_erased_too(world: dict[str, A
     assert await _daily_job(tenant_id) == {"records_erased": 2, "runs_failed": 0}
 
     assert _copy(await _get(app, SALES, submitted.json()["id"])) == EMPTY
+
+
+async def test_a_deleted_draft_of_a_kept_invoice_leaves_nothing(world: dict[str, Any]) -> None:
+    """The draft had the name again, and its history, event and answer still have it."""
+    app, customer, tenant_id = world["app"], world["customer"], world["tenant_id"]
+    values = ("Eva Example", "Garden Street 1", "TAX-1")
+    issued = await _issued(app, customer, posting_date=f"{THIS_YEAR - 2}-05-05")
+    await _anonymize(app, CUSTOMER, customer["id"])
+    assert (await cancel_doc(app, SALES, issued)).status_code == 200
+    cancelled = await _get(app, SALES, issued["id"])
+    *_, amended = await _repeatable(
+        app, f"/{issued['id']}/actions/amend", {"version": cancelled["version"]}
+    )
+    draft = amended.json()
+    assert _copy(draft) == COPY
+    # A draft that somebody works on is left alone.
+    assert await _daily_job(tenant_id) == {"records_erased": 0, "runs_failed": 0}
+    assert _copy(await _get(app, SALES, draft["id"])) == COPY
+    await _deleted(app, draft)
+    assert "Eva Example" in await _history(draft["id"])
+
+    # What is left of the draft goes at once, and only once. The invoice stays.
+    assert await _daily_job(tenant_id) == {"records_erased": 1, "runs_failed": 0}
+    assert not [value for value in values if value in await _history(draft["id"])]
+    assert await _places_of(tenant_id, *values) == {"invoicing.sales_invoice", "audit.change_log"}
+    assert await _daily_job(tenant_id) == {"records_erased": 0, "runs_failed": 0}
+    assert _copy(await _get(app, SALES, issued["id"])) == COPY
+
+    await _keep_for(app, 1)
+    assert await _daily_job(tenant_id) == {"records_erased": 1, "runs_failed": 0}
+    assert await _places_of(tenant_id, *values) == set()
 
 
 async def _amended(app: Any, invoice: dict[str, Any]) -> dict[str, Any]:
@@ -518,10 +679,11 @@ async def test_a_draft_amended_from_a_kept_invoice_goes_with_it(world: dict[str,
     other = await _invoice(app, customer | {"customer_name": "Nora New"}, **EMPTY)
     assert (draft["customer"], _copy(draft)) == ("Eva Example", COPY)
 
-    assert await _daily_job(tenant_id) == {"records_erased": 0, "runs_failed": 0}
+    # Only what is left of the deleted draft goes before the time is over.
+    assert await _daily_job(tenant_id) == {"records_erased": 1, "runs_failed": 0}
     assert (await _get(app, SALES, draft["id"]))["customer"] == "Eva Example"
     await _keep_for(app, 1)
-    assert await _daily_job(tenant_id) == {"records_erased": 4, "runs_failed": 0}
+    assert await _daily_job(tenant_id) == {"records_erased": 3, "runs_failed": 0}
 
     after = await _get(app, SALES, draft["id"])
     assert (after["docstatus"], after["customer"], _copy(after)) == (0, REDACTED, EMPTY)

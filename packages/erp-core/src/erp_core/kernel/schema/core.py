@@ -35,8 +35,6 @@ sa.Table(
     sa.Column("default_language", sa.Text),
     # NULL: every supported language.
     sa.Column("allowed_languages", postgresql.ARRAY(sa.Text)),
-    # Anonymizations so far, for answers that are stored beside one (issue #550).
-    sa.Column("erasures", sa.Integer, nullable=False, server_default=sa.text("0")),
     sa.PrimaryKeyConstraint("id"),
     sa.UniqueConstraint("slug", name="uq_tenant_slug"),
     sa.CheckConstraint("char_length(name) BETWEEN 1 AND 200", name="name_length"),
@@ -46,6 +44,19 @@ sa.Table(
         "allowed_languages IS NULL OR default_language = any(allowed_languages)",
         name="default_language_allowed",
     ),
+    schema="core",
+)
+
+#: How many anonymizations a tenant has had (:mod:`erp_core.kernel.erasures`). Not a
+#: column of ``core.tenant``: only anonymizations may lock it, and other work locks
+#: the row of the tenant.
+sa.Table(
+    "tenant_erasures",
+    KERNEL_METADATA,
+    tenant_column(),
+    sa.Column("erasures", sa.Integer, nullable=False, server_default=sa.text("0")),
+    sa.PrimaryKeyConstraint("tenant_id"),
+    tenant_key(),
     schema="core",
 )
 
@@ -539,7 +550,7 @@ sa.Table(
     sa.Column("status_code", sa.Integer),
     sa.Column("response_body", postgresql.JSONB),
     sa.Column("records", postgresql.ARRAY(sa.Text)),
-    # ``core.tenant.erasures`` when the request started.
+    # ``core.tenant_erasures`` when the request started.
     sa.Column("erasures_before", sa.Integer, nullable=False, server_default=sa.text("0")),
     timestamp("created_at"),
     sa.Column(

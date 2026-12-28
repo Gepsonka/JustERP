@@ -21,6 +21,10 @@ columns:
   - { name: attempts, type: int, default: 0 }
   - { name: last_error, type: text }
   - { name: next_attempt_at, type: datetime }
+  # What the content shows, by the names of the records. Once it was emptied,
+  # `emptied_at` says so (erp_core.kernel.record_copies).
+  - { name: records, type: multi_select, default: [] }
+  - { name: emptied_at, type: datetime }
   - { name: created_at, type: datetime, required: true }
   - { name: updated_at, type: datetime, required: true }
 indexes:
