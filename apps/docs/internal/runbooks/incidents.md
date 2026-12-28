@@ -177,6 +177,11 @@ and the attempt is not counted.
 - `message … is finished or claimed by another worker; its failure here is not
 counted`: the lease was lost and this run then failed. The other worker's
   outcome stands. A run that succeeds is archived even then.
+- `no worker takes the work of these queues: … Add them to WORKER_QUEUES`: work
+  has waited there for a minute and nobody took any. Each worker looks once, a
+  minute after its start (`erp_worker.unserved`). Add the queue to a worker's
+  `WORKER_QUEUES`, or leave the variable out to serve all queues. In the Helm
+  chart, `workerPools` needs a pool for it.
 - `message … was not started: no database connection within 30s`: every
   connection of the worker's pool is in use. The message goes back to the queue
   without counting as an attempt. Look for jobs that hold transactions for long,

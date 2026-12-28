@@ -54,7 +54,7 @@ EVENTS_QUEUE: Final[str] = "events"
 DEFAULT_QUEUE: Final[str] = "default"
 #: Queue for slow work (imports, PDFs, month-end). Filled by job producers.
 LONG_QUEUE: Final[str] = "long"
-#: Reserved for outbound webhook deliveries (a later phase fills it).
+#: Queue for outbound webhook deliveries. The webhooks module fills it.
 WEBHOOKS_QUEUE: Final[str] = "webhooks"
 
 #: Every queue the dispatcher may send to.

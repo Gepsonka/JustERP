@@ -1,13 +1,14 @@
-"""Sharing the places of the ``long`` queue (issue #541).
+"""Sharing the places of the queues ``long`` and ``webhooks`` (issues #541, #597).
 
 The other queues run one message at a time. On ``long`` a job may take many
-minutes, so a worker runs several at once, and nobody's work may hold up
-everybody else's:
+minutes, and on ``webhooks`` it waits for somebody else's server. So a worker
+runs several at once there, and nobody's work may hold up everybody else's:
 
-- A worker has as many places as it runs child processes (``CHILD_PROCESSES``),
-  because the heavy jobs work in one.
-- The bulk jobs (``@job(bulk=True)``, and scheduled ones) together leave one
-  place free for the jobs a person waits for, and those leave one for bulk jobs.
+- For ``long`` a worker has as many places as it runs child processes
+  (``CHILD_PROCESSES``), because the heavy jobs work in one.
+- On a queue with both kinds the bulk jobs (``@job(bulk=True)``, and scheduled
+  ones) together leave one place free for the jobs a person waits for, and those
+  leave one for bulk jobs.
 - A job without a transaction (``@job(transaction=False)``) waits for another
   server and needs no place. One of them runs beside the others.
 
@@ -53,6 +54,9 @@ class Places:
         specs = [jobs.get(name)[0] for name in jobs.names]
         self._loads = {spec.name: _load(spec) for spec in specs if spec.queue == queue}
         self._number = number
+        # One kind leaves a place to the other, where there is another one.
+        both = {"bulk", "quick"} <= set(self._loads.values())
+        self._most_of_a_kind = max(1, number - 1) if both else number
         self._running: Counter[_Load] = Counter()
 
     @property
@@ -81,7 +85,7 @@ class Places:
             return not self._running[load]
         if self._running["bulk"] + self._running["quick"] >= self._number:
             return False
-        return self._running[load] < max(1, self._number - 1)
+        return self._running[load] < self._most_of_a_kind
 
     def _load_of(self, handler: str) -> _Load:
         return self._loads.get(handler, "quick")  # an unknown job is only put away
@@ -154,6 +158,6 @@ def _handler_of(message: QueueMessage) -> str:
 def _report(task: asyncio.Task[None]) -> None:
     """Log how a job's task failed; the message is delivered again when its lease runs out."""
     if task.cancelled():
-        logger.error("a job on the long queue ended with an unrequested CancelledError")
+        logger.error("a job in a place ended with an unrequested CancelledError")
     elif (error := task.exception()) is not None:
-        logger.error("runner bug on the long queue", exc_info=error)
+        logger.error("runner bug in a place", exc_info=error)

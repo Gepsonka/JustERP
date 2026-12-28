@@ -69,6 +69,8 @@ __all__ = [
     "create_queue",
     "delete",
     "extend",
+    "names",
+    "neglected",
     "pop",
     "read",
     "release",
@@ -245,6 +247,30 @@ async def read(connection: Any, queue: str, *, vt: int, qty: int) -> list[QueueM
     return sorted((QueueMessage.from_row(row) for row in rows), key=lambda m: m.msg_id)
 
 
+async def names(connection: Any) -> list[str]:
+    """The registered queues."""
+    _allowed(connection, "read")
+    rows = await connection.fetch("SELECT name FROM queue.queues ORDER BY name")
+    return [str(row["name"]) for row in rows]
+
+
+async def neglected(connection: Any, queue: str, *, seconds: float) -> int:
+    """How many messages of ``queue`` have waited for ``seconds`` while no worker took any."""
+    _allowed(connection, "read")
+    messages, archived = _tables(_checked(queue))
+    with _known(queue):
+        number = await connection.fetchval(
+            f"SELECT count(*) FROM {messages.qualified}"  # noqa: S608 quoted names of a checked queue
+            " WHERE vt <= clock_timestamp() - make_interval(secs => $1::double precision)"
+            f" AND NOT EXISTS (SELECT 1 FROM {messages.qualified}"
+            " WHERE read_ct > 0 AND vt > clock_timestamp())"
+            f" AND NOT EXISTS (SELECT 1 FROM {archived.qualified}"
+            " WHERE archived_at > clock_timestamp() - make_interval(secs => $1::double precision))",
+            float(seconds),
+        )
+    return int(number)
+
+
 async def claim_in_turn(
     connection: Any,
     queue: str,
@@ -277,6 +303,8 @@ async def claim_in_turn(
             await connection.execute(
                 f"SET LOCAL idle_in_transaction_session_timeout = {_CLAIM_IDLE_MILLISECONDS}"
             )
+            # With thousands waiting Postgres would compile the query, for longer than it runs.
+            await connection.execute("SET LOCAL jit = off")
             await connection.execute(
                 "SELECT 1 FROM queue.queues WHERE name = $1 FOR NO KEY UPDATE", queue
             )

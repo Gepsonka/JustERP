@@ -212,6 +212,39 @@ async def test_the_worker_shares_out_the_long_queue(
             await worker
 
 
+async def test_a_slow_receiver_holds_up_only_its_own_company(
+    office: Office, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The worker shares out ``webhooks`` too, with a fixed number of places (issue #597)."""
+    monkeypatch.setattr(runner, "WEBHOOKS_QUEUE", office.queue)
+    monkeypatch.setenv("CHILD_PROCESSES", "1")
+    monkeypatch.setenv("WORKER_POOL_MAX_SIZE", "1")
+    stop = asyncio.Event()
+    await office.ask(A, PRINT, "slow", "behind it")
+    await office.ask(B, PRINT, "other")
+    await office.ask(C, PRINT, "third")
+    with acting_as(Component.WORKER):
+        worker = asyncio.create_task(
+            run_forever_runner(
+                RunnerSettings(queues=(office.queue,)),
+                jobs=office.jobs,
+                stop_event=stop,
+                watch=lambda _consumer: None,
+            )
+        )
+    try:
+        await office.until("start slow", "start other")
+        office.let_go("other", "third")
+        await office.until("end other", "end third")
+        assert "start behind it" not in office.log
+        office.let_go("slow", "behind it")
+        await office.until("end behind it")
+    finally:
+        stop.set()
+        async with asyncio.timeout(PATIENCE):
+            await worker
+
+
 async def test_a_company_has_one_of_each_kind_running(office: Office) -> None:
     await office.ask(A, BATCH, "batch 1", "batch 2")
     await office.ask(A, PRINT, "print 1", "print 2")
@@ -449,6 +482,17 @@ def _running(places: Places, handlers: Iterable[str]) -> Places:
     for handler in handlers:
         places.take(handler)
     return places
+
+
+def test_jobs_of_one_kind_leave_no_place_free() -> None:
+    jobs = JobRegistry()
+
+    async def nothing() -> None: ...
+
+    jobs.register(JobSpec(name=PRINT, queue="webhooks"), nothing)
+    places = _running(Places(jobs, "webhooks", 2), [PRINT])
+    assert places.without_room() == set()
+    assert _running(places, [PRINT]).without_room() == {PRINT}
 
 
 @pytest.mark.parametrize(

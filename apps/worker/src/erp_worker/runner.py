@@ -94,6 +94,7 @@ from erp_core.jobs import (
     retry_delay_seconds,
 )
 from erp_core.kernel.catalog_hooks import ensure_catalog_hooks
+from erp_core.kernel.schema.queue import KERNEL_QUEUES
 from erp_core.kernel.schema.writes import kernel_table
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -111,11 +112,15 @@ from erp_worker.database import (
 )
 from erp_worker.places import Places, run_in_places
 from erp_worker.stall import InHand, running
+from erp_worker.unserved import report_unserved_queues
 
 logger = logging.getLogger(__name__)
 
 #: The queue of slow jobs, several of which run at once.
 LONG_QUEUE: Final = "long"
+WEBHOOKS_QUEUE: Final = "webhooks"
+#: Deliveries a worker makes at once, so that a slow receiver holds up only its own company.
+WEBHOOK_PLACES: Final = 3
 
 #: How long a claimed message stays invisible to other workers. The lease is
 #: renewed while its handlers run, so this is how soon the message of a dead
@@ -150,7 +155,8 @@ class RunnerSettings(BaseSettings):
     database_url: SecretStr = Field(
         default=SecretStr(DEFAULT_DATABASE_URL), validation_alias="DATABASE_URL"
     )
-    queues: tuple[str, ...] = Field(default=("events", "default", "long"))
+    #: By default all that shipped jobs use, or their work would wait for ever (issue #597).
+    queues: tuple[str, ...] = Field(default=KERNEL_QUEUES)
     message_batch_size: int = Field(default=10, ge=1, le=100)
     visibility_timeout_seconds: int = Field(default=VISIBILITY_TIMEOUT_SECONDS, ge=5, le=3600)
     poll_interval_seconds: float = Field(default=1.0, ge=0.05, le=300.0)
@@ -1464,8 +1470,9 @@ async def run_forever_runner(
 
     Separate pools per queue (``ARCHITECTURE.md`` §13.3): a slow ``long``
     job cannot starve ``events``. Handler transactions share one engine
-    pool regardless of queue, with a connection more for each place of the
-    ``long`` queue, the only one that runs several jobs at once. ``watch``
+    pool regardless of queue, with at least one connection for each queue and
+    one more for each place of ``long`` and ``webhooks``, the only ones that run
+    several jobs at once. ``watch``
     sees every consumer task, so a crash is reported even while another
     consumer's handler keeps the group open.
     """
@@ -1477,19 +1484,23 @@ async def run_forever_runner(
     resolved_jobs = jobs if jobs is not None else get_jobs()
     dsn = resolved.database_url.get_secret_value()
     database = database or Database()
-    places = child_places()
-    in_places = places if LONG_QUEUE in resolved.queues else 0
+    places = {
+        queue: number
+        for queue, number in ((LONG_QUEUE, child_places()), (WEBHOOKS_QUEUE, WEBHOOK_PLACES))
+        if queue in resolved.queues
+    }
+    engine_connections = max(resolved.pool_max_size, len(resolved.queues)) + sum(places.values())
 
     def pool_size(queue: str) -> int:
-        # On ``long`` each job holds one, and so does looking for the next.
-        return resolved.pool_max_size + (in_places if queue == LONG_QUEUE else 0)
+        # In places each job holds one, and so does looking for the next.
+        return resolved.pool_max_size + places.get(queue, 0)
 
     try:
         async with contextlib.AsyncExitStack() as pools:
             # Handler transactions get their own pool, so a busy queue's consumers
             # never starve the jobs of a connection (one role, two pools).
             engine_pool = await pools.enter_async_context(
-                open_pool(dsn, max_size=resolved.pool_max_size + in_places)
+                open_pool(dsn, max_size=engine_connections)
             )
             await _load_catalog_hooks(engine_pool, database.link("job runner", stop_event))
             queue_pools = {
@@ -1500,13 +1511,13 @@ async def run_forever_runner(
             async with asyncio.TaskGroup() as group:
                 for queue, pool in queue_pools.items():
                     link = database.link(f"queue {queue}", stop_event)
-                    if queue == LONG_QUEUE:
+                    if queue in places:
                         consume = consume_in_places(
                             pool,
                             engine_pool,
                             queue=queue,
                             jobs=resolved_jobs,
-                            number=places,
+                            number=places[queue],
                             visibility_timeout_seconds=resolved.visibility_timeout_seconds,
                             stop_event=stop_event,
                             link=link,
@@ -1525,6 +1536,12 @@ async def run_forever_runner(
                         )
                     consumer = group.create_task(consume, name=f"consumer-{queue}")
                     watch(consumer)
+                group.create_task(
+                    report_unserved_queues(
+                        engine_pool, served=resolved.queues, stop_event=stop_event
+                    ),
+                    name="unserved-queues",
+                )
     finally:
         logger.info("job runner stopped")
 
