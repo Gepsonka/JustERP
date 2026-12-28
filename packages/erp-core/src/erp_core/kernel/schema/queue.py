@@ -33,6 +33,19 @@ sa.Table(
     schema="queue",
 )
 
+#: When a tenant last got a place on a queue that shares its places out
+#: (:func:`erp_core.queue.claim_in_turn`). Without a foreign key: a message of a
+#: deleted tenant must not stop the queue.
+sa.Table(
+    "turns",
+    KERNEL_METADATA,
+    sa.Column("queue", sa.Text, nullable=False),
+    sa.Column("tenant_id", postgresql.UUID(as_uuid=True), nullable=False),
+    timestamp("started_at"),
+    sa.PrimaryKeyConstraint("queue", "tenant_id"),
+    schema="queue",
+)
+
 
 def queue_tables(name: str, metadata: sa.MetaData | None = None) -> tuple[sa.Table, sa.Table]:
     """The message and archive tables of the queue ``name`` (on their own metadata by default)."""

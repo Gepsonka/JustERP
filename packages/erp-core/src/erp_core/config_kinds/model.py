@@ -21,6 +21,7 @@ from typing import Any
 from uuid import UUID
 
 from erp_core.db import EngineConnection
+from erp_core.engine import EngineHandle
 
 __all__ = [
     "ApplyContext",
@@ -37,6 +38,12 @@ class ApplyContext:
     secrets: Mapping[str, str] = field(default_factory=dict)
     actor: UUID | None = None
     modules: Mapping[str, Any] | None = None
+    #: Who applies, in the request: what the file sets is held to their rights.
+    #: ``None`` on the operator's command line.
+    caller: EngineHandle | None = None
+    #: The items of the file, by kind: what an earlier layer of the same apply
+    #: brings (a dry run can't see it in the database yet).
+    file: Mapping[str, tuple[Mapping[str, Any], ...]] = field(default_factory=dict)
 
 
 #: One pluggable configuration layer (issue #106 §"registry", issue #224).

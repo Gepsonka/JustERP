@@ -11,6 +11,7 @@ other widgets.
 from __future__ import annotations
 
 import json
+import uuid
 from typing import Any
 from uuid import UUID
 
@@ -208,41 +209,32 @@ async def test_dashboard_widget_bound_to_query_name(
         await admin.close()
 
 
-async def test_dashboard_widget_with_bad_id_fails_cleanly(seed: dict[str, Any]) -> None:
-    """A widget with a malformed report_id is a 400, never a 500."""
+async def _store_layout(dashboard_id: UUID, widgets: list[dict[str, Any]]) -> None:
+    """Past the save's check: what an older row or a report deleted since leaves."""
     admin = await _admin()
     try:
-        app = app_for(seed["tenant_a"])
-        created = await _request(
-            app,
-            "POST",
-            f"{RESOURCE}/reporting.Dashboard",
-            {
-                "title": "Bad widget",
-                "layout": {
-                    "widgets": [
-                        {
-                            "id": "w1",
-                            "title": "W",
-                            "kind": "number",
-                            "report_id": "not-a-uuid",
-                            "params": {},
-                        }
-                    ]
-                },
-                "allowed_roles": [],
-            },
+        await admin.execute(
+            "UPDATE reporting.dashboard SET layout = $2::jsonb WHERE id = $1",
+            dashboard_id,
+            json.dumps({"widgets": widgets}),
         )
-        assert created.status_code == 201, created.text
-        rendered = await _request(
-            app, "POST", f"/api/v1/reporting/dashboards/{created.json()['id']}/run"
-        )
-        assert rendered.status_code == 200, rendered.text
-        widget = rendered.json()["widgets"][0]
-        assert widget["result"] is None
-        assert "UUID" in widget["error"]
     finally:
         await admin.close()
+
+
+async def test_dashboard_widget_with_bad_id_fails_cleanly(seed: dict[str, Any]) -> None:
+    """A widget with a malformed report_id is a 400, never a 500, saved or run."""
+    app = app_for(seed["tenant_a"])
+    bad = {"id": "w1", "title": "W", "kind": "number", "report_id": "not-a-uuid", "params": {}}
+    refused = await _request(app, "POST", f"{RESOURCE}/reporting.Dashboard", _new_dashboard([bad]))
+    assert "UUID" in _refused(refused)
+    dashboard_id = await _create_dashboard(app, [_widget()])
+    await _store_layout(dashboard_id, [bad])
+    rendered = await _request(app, "POST", f"/api/v1/reporting/dashboards/{dashboard_id}/run")
+    assert rendered.status_code == 200, rendered.text
+    widget = rendered.json()["widgets"][0]
+    assert widget["result"] is None
+    assert "UUID" in widget["error"]
 
 
 async def test_dashboard_shows_viewer_only_visible_rows(seed: dict[str, Any]) -> None:
@@ -393,3 +385,111 @@ async def test_a_dashboard_and_a_report_without_roles_are_open_to_nobody_in_part
         created = await _request(app, "POST", f"{RESOURCE}/{entity}", values)
         assert created.status_code == 201, created.text
         assert json.loads(created.json()["allowed_roles"]) == []
+
+
+# -- the report of a widget is checked when the dashboard is saved (#571) -----
+
+
+async def _saved_report(app: Any, **extra: Any) -> str:
+    body = {
+        "title": f"Report {uuid.uuid4().hex[:8]}",
+        "kind": "builder",
+        "entity_key": WIDGET,
+        "definition": {"fields": ["widget_name"], "limit": 50},
+        "allowed_roles": [],
+        **extra,
+    }
+    response = await _request(app, "POST", f"{RESOURCE}/reporting.Report", body)
+    assert response.status_code == 201, response.text
+    return str(response.json()["id"])
+
+
+def _bound(report_id: str, wid: str = "w1") -> dict[str, Any]:
+    return {"id": wid, "title": "Saved", "kind": "number", "report_id": report_id}
+
+
+def _new_dashboard(widgets: list[dict[str, Any]]) -> dict[str, Any]:
+    return {"title": f"Ops {uuid.uuid4().hex[:8]}", "layout": {"widgets": widgets}}
+
+
+async def _delete_report(report_id: str) -> None:
+    admin = await _admin()
+    try:
+        await admin.execute(
+            "UPDATE reporting.report SET deleted_at = now() WHERE id = $1", UUID(report_id)
+        )
+    finally:
+        await admin.close()
+
+
+def _refused(response: httpx.Response) -> str:
+    assert response.status_code == 400, response.text
+    assert [error["field"] for error in response.json()["errors"]] == ["layout"]
+    return str(response.json()["errors"][0]["message"])
+
+
+async def test_a_widget_names_a_report_of_this_company(seed: dict[str, Any]) -> None:
+    app = app_for(seed["tenant_a"])
+    theirs = await _saved_report(app_for(seed["tenant_b"]))
+    deleted = await _saved_report(app)
+    await _delete_report(deleted)
+    for report_id in (str(uuid.uuid4()), theirs, deleted, "not-a-report"):
+        _refused(
+            await _request(
+                app, "POST", f"{RESOURCE}/reporting.Dashboard", _new_dashboard([_bound(report_id)])
+            )
+        )
+    mine = await _saved_report(app)
+    dashboard_id = await _create_dashboard(app, [_bound(mine)])
+    url = f"{RESOURCE}/reporting.Dashboard/{dashboard_id}"
+    stored = (await _request(app, "GET", url)).json()
+    _refused(
+        await _request(
+            app,
+            "PATCH",
+            url,
+            {
+                "version": stored["version"],
+                "layout": {"widgets": [_bound(mine), _bound(theirs, "w2")]},
+            },
+        )
+    )
+    assert (await _request(app, "GET", url)).json()["layout"] == stored["layout"]
+
+
+async def test_a_dashboard_stays_editable_when_a_report_is_gone(seed: dict[str, Any]) -> None:
+    app = app_for(seed["tenant_a"])
+    first, second = await _saved_report(app), await _saved_report(app)
+    dashboard_id = await _create_dashboard(app, [_bound(first)])
+    await _delete_report(first)
+    url = f"{RESOURCE}/reporting.Dashboard/{dashboard_id}"
+    stored = (await _request(app, "GET", url)).json()
+    widgets = [_bound(first), _bound(second, "w2")]
+    changed = await _request(
+        app, "PATCH", url, {"version": stored["version"], "layout": {"widgets": widgets}}
+    )
+    assert changed.status_code == 200, changed.text
+
+
+async def test_a_widget_names_a_report_its_author_may_open(seed: dict[str, Any]) -> None:
+    closed = await _saved_report(app_for(seed["tenant_a"]), allowed_roles=["Sales Manager"])
+    response = await _request(
+        app_for(seed["tenant_a"]),
+        "POST",
+        f"{RESOURCE}/reporting.Dashboard",
+        _new_dashboard([_bound(closed)]),
+    )
+    assert "cannot open" in _refused(response)
+
+
+async def test_a_stored_report_id_opens_nothing_of_another_company(seed: dict[str, Any]) -> None:
+    """No save stores one, but a run does not rely on that."""
+    app = app_for(seed["tenant_a"])
+    theirs = await _saved_report(app_for(seed["tenant_b"]))
+    dashboard_id = await _create_dashboard(app, [_bound(await _saved_report(app))])
+    await _store_layout(dashboard_id, [_bound(theirs)])
+    rendered = await _request(app, "POST", f"/api/v1/reporting/dashboards/{dashboard_id}/run")
+    assert rendered.status_code == 200, rendered.text
+    [widget] = rendered.json()["widgets"]
+    assert widget["result"] is None
+    assert widget["error"].startswith("Unknown ")

@@ -74,6 +74,7 @@ from erp_api.resource.filters import (
     _resolve_link_column,
     _resolve_sort,
 )
+from erp_api.resource.links import check_link_values
 from erp_api.resource.replays import readable_answer, records_in
 from erp_api.resource.row_access import access_rule, sees_every_row
 
@@ -232,6 +233,21 @@ class ApiEngineBackend(EngineBackend):
         alias: str | None = None,
     ) -> tuple[ReadSpec, str]:
         return await _read_spec(tx, tenant_id, entity_key, alias=alias)
+
+    @override
+    async def check_links(
+        self,
+        engine: EngineHandle,
+        compiled: CompiledEntity,
+        values: Mapping[str, Any],
+        *,
+        existing: Mapping[str, Any] | None = None,
+        emptied: frozenset[str] = frozenset(),
+        person: bool = True,
+    ) -> None:
+        await check_link_values(
+            engine, compiled, values, existing=existing, emptied=emptied, person=person
+        )
 
     @override
     async def permission_bundle(self, engine: EngineHandle, entity_key: str) -> PermissionBundle:

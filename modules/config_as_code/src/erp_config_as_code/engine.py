@@ -42,7 +42,7 @@ from erp_core.data.connection import TenantConnection
 from erp_core.db import EngineConnection, EngineTransaction
 from erp_core.errors import ValidationError
 from erp_core.metadata.compiler import get_compiled_entity
-from erp_core.sdk import ensure_catalog_hooks
+from erp_core.sdk import EngineHandle, ensure_catalog_hooks
 
 from erp_config_as_code.model import (
     FORMAT_VERSION,
@@ -304,6 +304,11 @@ def _webhook_secret_status(
     return str(ref), True, None
 
 
+def _file_data(desired: TenantConfig) -> dict[str, tuple[Mapping[str, Any], ...]]:
+    """The items of a file, by kind, as the kinds read them."""
+    return {name: tuple(item.data for item in items) for name, items in desired.kinds.items()}
+
+
 async def plan_for_apply(
     connection: EngineConnection,
     *,
@@ -312,6 +317,7 @@ async def plan_for_apply(
     force: bool = False,
     secrets: Mapping[str, str] | None = None,
     prune: bool = False,
+    caller: EngineHandle | None = None,
 ) -> ConfigPlan:
     """Dry run: diff ``desired`` against the target tenant (never writes).
 
@@ -319,13 +325,15 @@ async def plan_for_apply(
     export (the base) against the target's current value: a target that
     drifted since the export reports ``conflict`` instead of overwriting,
     unless ``force`` is set. Deletes only apply when ``prune`` is set;
-    otherwise they are reported with ``will_apply=False``.
+    otherwise they are reported with ``will_apply=False``. ``caller`` is who
+    asks, for what only their rights decide; ``None`` on the command line.
     """
     async with connection.transaction():
         connection = _scope(connection, tenant_id)
         current = await _export_current(connection, tenant_id=tenant_id)
     actions: list[ConfigPlanAction] = []
     errors: list[str] = []
+    file = _file_data(desired)
     for kind_name, kind in _ordered_kinds():
         live = {item.identifier: item for item in current.get(kind_name, ())}
         wanted = desired.kinds.get(kind_name, ())
@@ -370,7 +378,10 @@ async def plan_for_apply(
                     async with connection.transaction():
                         await kind.check_item(
                             ApplyContext(
-                                connection=_scope(connection, tenant_id), tenant_id=tenant_id
+                                connection=_scope(connection, tenant_id),
+                                tenant_id=tenant_id,
+                                caller=caller,
+                                file=file,
                             ),
                             item.data,
                         )
@@ -421,6 +432,7 @@ async def apply_plan(
     prune: bool = False,
     actor: UUID | None = None,
     modules: Mapping[str, Any] | None = None,
+    caller: EngineHandle | None = None,
 ) -> ApplyReport:
     """Run a plan: one transaction per kind, stopping after the first failure.
 
@@ -453,6 +465,8 @@ async def apply_plan(
         secrets=secrets or {},
         actor=actor,
         modules=modules,
+        caller=caller,
+        file=_file_data(plan.desired),
     )
     applied: dict[str, list[str]] = {}
     skipped: list[str] = []

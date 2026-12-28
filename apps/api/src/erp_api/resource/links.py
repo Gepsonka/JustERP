@@ -11,7 +11,7 @@ from erp_core import errors
 from erp_core.engine import EngineHandle
 from erp_core.metadata.compiler import CompiledEntity, CompiledField, get_compiled_entity
 
-from erp_api.models import WriteSpec, get_write_spec
+from erp_api.models import get_write_spec
 from erp_api.resource.children import _load_child_rows
 from erp_api.resource.common import _ENTITY_KEY, _LINK_TYPES, _row_to_document, _split_table
 from erp_api.resource.compiled import (
@@ -76,6 +76,7 @@ async def _assert_link_visible(
     field_name: str,
     target_key: str,
     target_id: UUID,
+    person: bool,
 ) -> None:
     """Verify one link target exists and the caller may read it (§11 step 9).
 
@@ -84,6 +85,8 @@ async def _assert_link_visible(
     target's record rules. Every failure — missing row, foreign tenant,
     hidden row, unknown or disabled target entity, missing grant — is a 400
     naming the link field, so writes never leak which linked rows exist.
+    Without a ``person`` (the operator's command line) there are no grants and
+    record rules to judge by; the row must still exist in the tenant.
     """
     try:
         target_compiled, etag = await get_compiled_entity(
@@ -101,21 +104,26 @@ async def _assert_link_visible(
             field_name,
             f"link {field_name!r} points at an unknown or disabled entity",
         )
-    grants = await _bundle_for(engine, target_key)
-    try:
-        await _ensure_any_grant(grants, engine=engine, entity_key=target_key, right="read")
-    except errors.PermissionDenied as exc:
-        raise _invalid_link(
-            entity_key,
-            field_name,
-            f"link {field_name!r} points at a document you cannot read",
-        ) from exc
+    grants = None
+    if person:
+        grants = await _bundle_for(engine, target_key)
+        try:
+            await _ensure_any_grant(grants, engine=engine, entity_key=target_key, right="read")
+        except errors.PermissionDenied as exc:
+            raise _invalid_link(
+                entity_key,
+                field_name,
+                f"link {field_name!r} points at a document you cannot read",
+            ) from exc
     spec = get_write_spec(str(engine.tenant_id), target_key, target_compiled, etag)
     schema, table = _split_table(target_compiled.table)
     target = CompiledRequest(
         entity=target_compiled, etag=etag, spec=spec, schema=schema, table=table
     )
-    clause, extra = await _record_clause(engine, grants, spec, target_key, "read", offset=2)
+    clause: str | None = None
+    extra: list[Any] = []
+    if grants is not None:
+        clause, extra = await _record_clause(engine, grants, spec, target_key, "read", offset=2)
     query = (
         f"SELECT 1 FROM {_qualified(target)}"
         " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL"
@@ -181,23 +189,28 @@ async def _validate_link_values(
     *,
     entity_key: str,
     compiled: CompiledEntity,
-    spec: WriteSpec,
     values: Mapping[str, Any],
     existing: Mapping[str, Any] | None = None,
     emptied: frozenset[str] = frozenset(),
+    person: bool = True,
 ) -> None:
     """Validate the link fields present in ``values`` (§11 step 9).
 
     Only fields carried by the write are checked, so PATCH bodies validate
     just what changes; ``existing`` (the current document) resolves a
     ``dynamic_link`` sibling column the PATCH body does not resend, and
-    ``emptied`` are the fields it empties.
+    ``emptied`` are the fields it empties. ``person=False`` leaves out what
+    only a person has: User Permissions, grants and record rules.
     """
     link_fields = _link_field_map(compiled)
     if not link_fields:
         return
-    user_rows = await engine.permissions.for_user_permissions(
-        engine.tx.connection, tenant_id=engine.tenant_id, user_id=engine.user_id
+    user_rows = (
+        await engine.permissions.for_user_permissions(
+            engine.tx.connection, tenant_id=engine.tenant_id, user_id=engine.user_id
+        )
+        if person
+        else ()
     )
     if user_rows:
         # User Permissions first: a restricted value is a 403 naming the
@@ -236,6 +249,7 @@ async def _validate_link_values(
                 field_name=name,
                 target_key=target_key,
                 target_id=link_id,
+                person=person,
             )
         else:
             if name not in values:
@@ -253,4 +267,26 @@ async def _validate_link_values(
                 field_name=name,
                 target_key=link_field.target,
                 target_id=link_id,
+                person=person,
             )
+
+
+async def check_link_values(
+    engine: EngineHandle,
+    compiled: CompiledEntity,
+    values: Mapping[str, Any],
+    *,
+    existing: Mapping[str, Any] | None = None,
+    emptied: frozenset[str] = frozenset(),
+    person: bool = True,
+) -> None:
+    """The link rule of a saved form, for values that no form sends."""
+    await _validate_link_values(
+        engine,
+        entity_key=compiled.key,
+        compiled=compiled,
+        values=values,
+        existing=existing,
+        emptied=emptied,
+        person=person,
+    )
