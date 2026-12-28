@@ -137,6 +137,7 @@
   "printing.jobs.still_waiting": "Ez a nyomtatás a szokásosnál tovább tart. A háttérben folytatódik, és a Saját fájlok között találja majd meg.",
   "printing.jobs.waiting": "A nyomtatás még nem készült el",
   "printing.jobs.working": "Nyomtatás folyamatban…",
+  "printing.nav.printing.logs": "Nyomtatási napló",
   "printing.nav.section.administration": "Adminisztráció",
   "printing.nav.section.print_formats": "Nyomtatási formátumok",
   "printing.roles.Sales Manager": "Értékesítési vezető",

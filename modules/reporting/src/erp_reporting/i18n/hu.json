@@ -142,6 +142,6 @@
   "reporting.dashboards.save_failed": "A mentés nem sikerült",
   "reporting.dashboards.changed": "Az irányítópult máshol megváltozott — újratöltés.",
   "reporting.dashboards.one": "Irányítópult",
-  "reporting.viewer.param_integer": "A(z) {name} paraméter egész szám kell legyen",
-  "reporting.viewer.param_number": "A(z) {name} paraméter szám kell legyen"
+  "reporting.viewer.param_integer": "A(z) {name} paraméternek egész számnak kell lennie",
+  "reporting.viewer.param_number": "A(z) {name} paraméternek számnak kell lennie"
 }

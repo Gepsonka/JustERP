@@ -137,6 +137,7 @@
   "printing.jobs.still_waiting": "This print is taking longer than usual. It goes on in the background, and you will find it under My files.",
   "printing.jobs.waiting": "Print not ready yet",
   "printing.jobs.working": "Printing…",
+  "printing.nav.printing.logs": "Print Log",
   "printing.nav.section.administration": "Administration",
   "printing.nav.section.print_formats": "Print Formats",
   "printing.roles.Sales Manager": "Sales Manager",

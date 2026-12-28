@@ -193,7 +193,7 @@ describe("ReportViewerPage", () => {
     fireEvent.change(await screen.findByLabelText(/limit/), { target: { value: "1.5" } });
     await userEvent.click(await screen.findByRole("button", { name: "Futtatás" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "A(z) limit paraméter egész szám kell legyen",
+      "A(z) limit paraméternek egész számnak kell lennie",
     );
   });
 

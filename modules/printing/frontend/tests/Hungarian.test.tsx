@@ -44,6 +44,25 @@ it("has the print log in Hungarian", async () => {
   expect(screen.getByText("E-mail")).toBeInTheDocument();
 });
 
+it("has a Hungarian text for every kind of print", async () => {
+  show(
+    <PrintLogList />,
+    ["pdf", "html", "email"].map((kind) => ({
+      id: kind,
+      entity: "crm.Customer",
+      document_id: "doc-1",
+      format_id: "fmt-1",
+      format_version: 1,
+      output_kind: kind,
+      requested_by: "user-1",
+      created_at: "2026-01-01T23:30:00+00:00",
+    })),
+  );
+  for (const text of ["PDF", "HTML", "E-mail"]) {
+    expect(await screen.findByText(text)).toBeInTheDocument();
+  }
+});
+
 it("says in Hungarian that there is nothing yet", async () => {
   show(<PrintFormatList />, []);
   expect(await screen.findByText("Még nincs nyomtatási formátum.")).toBeInTheDocument();

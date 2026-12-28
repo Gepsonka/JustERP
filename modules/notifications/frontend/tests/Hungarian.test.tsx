@@ -32,7 +32,7 @@ beforeEach(() => {
         ? { count: 1, newest_id: "n1" }
         : url.includes("preference")
           ? { email_enabled: true }
-          : { items: [NOTICE], next_cursor: null };
+          : { items: [NOTICE], next_cursor: "older" };
       return Promise.resolve(new Response(JSON.stringify(body)));
     }),
   );
@@ -63,6 +63,7 @@ it("has the inbox in Hungarian", async () => {
     "Mind megjelölése olvasottként",
     "Megjelölés olvasottként",
     "Törlés",
+    "Régebbiek betöltése (egyszerre 20)",
   ]) {
     expect(screen.getByRole("button", { name })).toBeInTheDocument();
   }

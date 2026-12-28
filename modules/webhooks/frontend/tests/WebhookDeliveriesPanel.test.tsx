@@ -70,6 +70,26 @@ describe("WebhookDeliveriesPanel", () => {
     expect(container).toBeEmptyDOMElement();
   });
 
+  it("has a Hungarian text for every delivery status", async () => {
+    const [failed] = DELIVERIES.deliveries;
+    mockFetch(() => ({
+      ...DELIVERIES,
+      deliveries: ["pending", "failed", "succeeded", "dead"].map((status) => ({
+        ...failed,
+        delivery_id: status,
+        status,
+      })),
+    }));
+    render(
+      <I18nProvider initialLanguage="hu">
+        <WebhookDeliveriesPanel entity="webhooks.WebhookSubscription" documentId="s1" />
+      </I18nProvider>,
+    );
+    for (const text of ["függőben", "sikertelen", "sikeres", "végleg sikertelen"]) {
+      expect(await screen.findByText(text)).toBeInTheDocument();
+    }
+  });
+
   it("says it all in Hungarian", async () => {
     mockFetch(() => DELIVERIES);
     render(

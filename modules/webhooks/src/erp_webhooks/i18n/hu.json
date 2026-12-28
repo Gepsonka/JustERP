@@ -15,7 +15,7 @@
   "webhooks.WebhookSubscription.fields.active.label": "Aktív",
   "webhooks.error.key_missing": "Ez a kiszolgáló nem tud webhookokat aláírni: a JUSTERP_WEBHOOK_SECRET_KEY nincs beállítva. A kiszolgáló üzemeltetőjének kell beállítania.",
   "webhooks.error.key_invalid": "Ez a kiszolgáló nem tud webhookokat aláírni: a JUSTERP_WEBHOOK_SECRET_KEY nem érvényes kulcs. A kiszolgáló üzemeltetőjének kell kijavítania.",
-  "webhooks.error.secret_unreadable": "Az aláíró titkot egy másik kiszolgálókulccsal tárolták, ezért már nem olvasható. Válassza a „Rotate secret” gombot a titok cseréjéhez, és adja meg az újat a fogadó félnek.",
+  "webhooks.error.secret_unreadable": "Az aláíró titkot egy másik kiszolgálókulccsal tárolták, ezért már nem olvasható. Válassza a „Titok cseréje” gombot a titok cseréjéhez, és adja meg az újat a fogadó félnek.",
   "webhooks.deliveries.title": "Webhook-kézbesítések",
   "webhooks.deliveries.send_test": "Tesztesemény küldése",
   "webhooks.deliveries.rotate": "Titok cseréje",
@@ -36,7 +36,7 @@
   "webhooks.deliveries.status.succeeded": "sikeres",
   "webhooks.deliveries.status.pending": "függőben",
   "webhooks.deliveries.status.failed": "sikertelen",
-  "webhooks.deliveries.status.dead": "feladva",
+  "webhooks.deliveries.status.dead": "végleg sikertelen",
   "webhooks.event_types.load_failed": "A betöltés nem sikerült.",
   "webhooks.event_types.unavailable": "Az eseménytípusok nem tölthetők be. Mentse a feliratkozást helyette JSON-listával, például: [\"*\"]."
 }
