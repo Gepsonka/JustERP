@@ -19,7 +19,8 @@ Security model (§23: "no raw SQL from users"):
   the ``(SQL, params)`` split.
 - Size limits (:data:`MAX_DEPTH`, :data:`MAX_CONDITIONS`, :data:`MAX_IN_VALUES`)
   reject denial-of-service payloads with :class:`FilterError` (HTTP 400),
-  never with a server error.
+  never with a server error. They are for filters that people send. The access
+  rules of a caller can have any size (``limited=False``).
 
 This module is independent of the metadata compiler (#15) and the generic API
 (#10): those tickets will build the ``fields`` mapping from entity metadata.
@@ -123,6 +124,10 @@ _MAX_NUMBER_DIGITS: Final = 1000
 
 MAX_DEPTH: Final = 8
 """Maximum ``and``/``or`` nesting depth (the top-level filter is depth 0)."""
+
+MAX_RULE_DEPTH: Final = 32
+"""The same for access rules (``limited=False``): a tenant's rule can be as deep as a
+filter, and the engine puts the other rules and the shares around it."""
 
 MAX_CONDITIONS: Final = 100
 """Maximum leaf conditions in one filter."""
@@ -247,6 +252,7 @@ def compile_filter(
     *,
     fields: Mapping[str, FilterField],
     tenant_id: UUID | str | None = None,
+    limited: bool = True,
 ) -> ColumnElement[bool] | None:
     """Compile parsed JSON ``filter`` into a SQLAlchemy predicate.
 
@@ -260,11 +266,20 @@ def compile_filter(
     cross-tenant link can never match. So does a custom field that is not text,
     whose cast must not meet another tenant's value
     (:mod:`erp_core.custom_values`).
+
+    ``limited=False`` is for a filter that the engine puts together itself: what
+    a caller may see. Somebody can have any number of documents shared with them,
+    and several rules can apply at once. Never use it for a filter from a request.
     """
     if filter is None:
         return None
     return _compile_node(
-        filter, fields=fields, path="$", depth=0, budget=_Budget(), tenant_id=tenant_id
+        filter,
+        fields=fields,
+        path="$",
+        depth=0,
+        budget=_Budget(limited=limited),
+        tenant_id=tenant_id,
     )
 
 
@@ -285,7 +300,8 @@ def compile_to_sql(
 class _Budget:
     """Per-compile budget: leaf conditions seen so far, plus tree CTE names used."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, limited: bool) -> None:
+        self.limited = limited
         self.conditions = 0
         self.trees = 0
 
@@ -299,8 +315,9 @@ def _compile_node(
     budget: _Budget,
     tenant_id: UUID | str | None,
 ) -> ColumnElement[bool]:
-    if depth > MAX_DEPTH:
-        raise FilterError(f"{path}: filter nesting exceeds maximum depth of {MAX_DEPTH}", path=path)
+    max_depth = MAX_DEPTH if budget.limited else MAX_RULE_DEPTH
+    if depth > max_depth:
+        raise FilterError(f"{path}: filter nesting exceeds maximum depth of {max_depth}", path=path)
     if not isinstance(node, Mapping):
         raise FilterError(f"{path}: filter must be a JSON object", path=path)
     keys = set(node.keys())
@@ -360,7 +377,7 @@ def _compile_condition(
     tenant_id: UUID | str | None = None,
 ) -> ColumnElement[bool]:
     budget.conditions += 1
-    if budget.conditions > MAX_CONDITIONS:
+    if budget.limited and budget.conditions > MAX_CONDITIONS:
         raise FilterError(f"{path}: too many conditions (at most {MAX_CONDITIONS})", path=path)
     if not isinstance(field_name, str) or not field_name:
         raise FilterError(f"{path}.field: must be a non-empty string", path=path)
@@ -392,10 +409,11 @@ def _compile_condition(
     target = _target_expression(field, tenant_id)
     if op == "is_null":
         return _compile_is_null(target, value, path)
-    if op == "in":
-        return target.in_(_coerce_list(op, value, field, path))
-    if op == "not_in":
-        return target.not_in(_coerce_list(op, value, field, path))
+    if op in ("in", "not_in"):
+        values = _coerce_list(op, value, field, path, limited=budget.limited)
+        if budget.limited or len(values) == 1:
+            return target.in_(values) if op == "in" else target.not_in(values)
+        return _compile_any_number(target, op, values, field)
     if op == "between":
         low, high = _coerce_between(value, field, path)
         return target.between(low, high)
@@ -638,10 +656,35 @@ def _compile_like(
     return target.like(value)
 
 
-def _coerce_list(op: str, value: Any, field: FilterField, path: str) -> list[CoercedValue]:
+#: The Postgres type of a list of values, by :attr:`FilterField.fieldtype`.
+_ARRAY_TYPES: Final[dict[FieldType, sa.types.TypeEngine[Any]]] = {
+    "text": sa.Text(),
+    "int": sa.BigInteger(),
+    "decimal": sa.Numeric(),
+    "boolean": sa.Boolean(),
+    "date": sa.Date(),
+    "datetime": sa.DateTime(timezone=True),
+    "time": sa.Time(),
+    "uuid": sa.Uuid(),
+}
+
+
+def _compile_any_number(
+    target: ColumnElement[Any], op: str, values: list[CoercedValue], field: FilterField
+) -> ColumnElement[bool]:
+    """``in``/``not_in`` with one parameter for all values: a statement can have 32,767."""
+    listed = sa.bindparam(
+        None, values, type_=postgresql.ARRAY(_ARRAY_TYPES[field.fieldtype]), unique=True
+    )
+    return target == sa.any_(listed) if op == "in" else target != sa.all_(listed)
+
+
+def _coerce_list(
+    op: str, value: Any, field: FilterField, path: str, *, limited: bool
+) -> list[CoercedValue]:
     if not isinstance(value, (list, tuple)) or not value:
         raise FilterError(f"{path}.value: {op} needs a non-empty list of values", path=path)
-    if len(value) > MAX_IN_VALUES:
+    if limited and len(value) > MAX_IN_VALUES:
         raise FilterError(
             f"{path}.value: {op} accepts at most {MAX_IN_VALUES} values (got {len(value)})",
             path=path,
