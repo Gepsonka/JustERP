@@ -365,6 +365,26 @@ plus error report) and disables itself without breaking the shell,
 and every loaded route and slot renders inside an error boundary that
 unregisters the module on a render throw.
 
+### Pages before and without the code
+
+A runtime module's routes exist only once its bundle is in, so the shell
+does not call a path unknown before that:
+
+- A reload, a bookmark or a link to such a page shows **Loading page…**
+  until the tenant's bundles are loaded. **Page not found.** comes only
+  after that.
+- A module that could not be loaded (or that crashed) says so on its
+  pages. For a bundle that never ran, the shell knows the pages only from
+  the `navigation` entries of `bundle.json`: each path and everything below
+  it. Declare a navigation entry whose path covers your routes; a page
+  outside them reads as not found.
+- If the list of bundles itself cannot be fetched, an unknown path says
+  that the page could not be loaded.
+- Enabling, installing or upgrading a module in the Apps page fetches the
+  list again, so its pages work at once for the person who did it. Modules
+  already loaded are left as they are; other users get the change when
+  they next load the app.
+
 Trust follows the delivery model: self-hosted installs trust installed
 bundles (signature checking optional), while the hosted service sets
 `JUSTERP_FRONTEND_SIGNING_REQUIRED=1` so the loader refuses unsigned

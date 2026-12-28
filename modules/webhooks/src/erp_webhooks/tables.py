@@ -11,7 +11,7 @@ from typing import Final
 from uuid import UUID
 
 from erp_core.db import EngineConnection
-from erp_core.sdk import NOW, Excluded, Table, upsert
+from erp_core.sdk import NOW, Excluded, Table, keeps_copies, upsert
 
 __all__ = ["DELIVERY_LOG", "WEBHOOK_SECRET", "WEBHOOK_SUBSCRIPTION", "store_secret"]
 
@@ -47,10 +47,13 @@ DELIVERY_LOG: Final = Table(
         "last_status_code",
         "last_error",
         "last_response",
+        "records",
+        "emptied_at",
         "created_at",
         "updated_at",
     ),
 )
+keeps_copies(DELIVERY_LOG, instead={"payload": "{}", "last_error": None, "last_response": None})
 
 
 async def store_secret(

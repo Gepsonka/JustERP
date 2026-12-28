@@ -364,6 +364,7 @@ async def _tell_administrators(
                 channels=["in_app"],
                 link_entity=_FETCH_ENTITY,
                 link_id=run.id,
+                records=(),
                 fallback="skip",
             )
     except errors.DomainError as exc:

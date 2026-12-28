@@ -2517,6 +2517,13 @@
             "title": "Module",
             "type": "string"
           },
+          "pages": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Pages",
+            "type": "array"
+          },
           "shared": {
             "additionalProperties": {
               "type": "string"
@@ -4331,6 +4338,17 @@
           "created_at": {
             "title": "Created At",
             "type": "string"
+          },
+          "emptied_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Emptied At"
           },
           "id": {
             "title": "Id",

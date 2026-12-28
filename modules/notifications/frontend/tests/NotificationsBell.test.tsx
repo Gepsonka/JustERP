@@ -1,5 +1,5 @@
 /** A notice about a finished file makes an open page "My files" read its list again. */
-import { MY_FILES_KEY, useFeatureStore, useSessionStore } from "@justerp/engine";
+import { I18nProvider, MY_FILES_KEY, useFeatureStore, useSessionStore } from "@justerp/engine";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -17,13 +17,16 @@ const NOTICE = {
   link_page: "/app/files",
   read_at: null,
   created_at: "2026-05-04T12:00:00Z",
+  emptied_at: null as string | null,
 };
 
 let count = 0;
+let notice = NOTICE;
 let newest: string | null = null;
 
 beforeEach(() => {
   count = 1;
+  notice = NOTICE;
   newest = "n1";
   useSessionStore.setState({ tenantId: "tenant-1", accessToken: "test" });
   useFeatureStore.setState({ availableIds: ["notifications.inbox"] });
@@ -35,7 +38,7 @@ beforeEach(() => {
           JSON.stringify(
             url.includes("unread")
               ? { count, newest_id: newest }
-              : { items: [NOTICE], next_cursor: null },
+              : { items: [notice], next_cursor: null },
           ),
         ),
       ),
@@ -55,7 +58,9 @@ function showBell(): () => boolean | undefined {
   render(
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={["/app/files"]}>
-        <NotificationsBell />
+        <I18nProvider>
+          <NotificationsBell />
+        </I18nProvider>
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -98,4 +103,11 @@ it("reads the files again when somebody follows a notice to the page they are on
   expect(outdated()).toBe(false);
   await userEvent.click(await screen.findByRole("menuitem", { name: /Your report is ready/ }));
   await waitFor(() => expect(outdated()).toBe(true));
+});
+
+it("says so when the texts of a notice are gone", async () => {
+  notice = { ...NOTICE, subject: "", body_text: "", emptied_at: "2026-05-05T12:00:00Z" };
+  showBell();
+  await userEvent.click(await screen.findByRole("button", { name: "Notifications, 1 unread" }));
+  await screen.findByRole("menuitem", { name: /The content was removed/ });
 });

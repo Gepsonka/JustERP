@@ -42,6 +42,7 @@ async function installBackend(page: Page): Promise<{
     link_entity: "core.Company",
     link_id: LINK_ID,
     read_at: item.read_at,
+    emptied_at: null,
   });
 
   await stubAuth(page);

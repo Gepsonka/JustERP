@@ -11,6 +11,10 @@ columns:
   - { name: link_id, type: uuid } # any entity: `link_entity` names it
   - { name: link_page, type: data } # a page of the app instead of a record
   - { name: read_at, type: datetime }
+  # What the content shows, by the names of the records. Once it was emptied,
+  # `emptied_at` says so (erp_core.kernel.record_copies).
+  - { name: records, type: multi_select, default: [] }
+  - { name: emptied_at, type: datetime }
   - { name: created_at, type: datetime, required: true }
 indexes:
   - name: ix_notification_inbox

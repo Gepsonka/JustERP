@@ -10,9 +10,12 @@ from __future__ import annotations
 
 import uuid
 from typing import Any
+from uuid import UUID
 
+import asyncpg
 import pytest
 from crm_helpers import ADMIN_DSN, api_request, app_for
+from erp_core.sdk import forget_copies
 from erp_core.testing import check_repeated_post
 
 pytestmark = pytest.mark.db
@@ -286,3 +289,25 @@ async def test_a_conversion_whose_answer_got_lost_can_be_sent_again(
         entities=("crm.Lead", "crm.Opportunity", "crm.Customer", "crm.Contact"),
     )
     assert (await _convert(app, lead["id"])).status_code == 409
+
+
+async def test_a_conversion_whose_answer_is_gone_leads_to_the_opportunity(
+    crm_tenants: dict[str, Any],
+) -> None:
+    """The web app opens the first record: what was made, not the lead one came from."""
+    admin = crm_tenants["users"]["admin"]
+    app = app_for(admin, ("Tenant Admin",))
+    lead = await _seed_lead(app)
+    path, headers = CONVERT.format(id=lead["id"]), {"Idempotency-Key": uuid.uuid4().hex}
+    made = await api_request(app, "POST", path, json={}, headers=headers)
+    assert made.status_code == 201, made.text
+    connection = await asyncpg.connect(ADMIN_DSN)
+    try:
+        records = {"crm.Lead": [UUID(lead["id"])]}
+        await forget_copies(connection, tenant_id=admin["tenant_id"], records=records)
+    finally:
+        await connection.close()
+    again = await api_request(app, "POST", path, json={}, headers=headers)
+    assert again.status_code == 410, again.text
+    opportunity = {"entity": "crm.Opportunity", "id": made.json()["opportunity"]["id"]}
+    assert again.json()["details"]["records"][0] == opportunity

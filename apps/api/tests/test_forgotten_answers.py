@@ -19,7 +19,10 @@ from erp_api import idempotency
 from erp_api.idempotency import StoredReplay, claim_idempotency_key, complete_idempotency_key
 from erp_api.resource.replays import records_in
 from erp_core import data
-from erp_core.kernel.stored_answers import ANY_RECORD, forget_erased_answers, record_name
+from erp_core.data import insert
+from erp_core.kernel.erasures import ANY_RECORD, record_name
+from erp_core.kernel.record_copies import forget_copies
+from erp_core.tables import TENANT
 from pilot_fixture import ADMIN_DSN, api_request, create
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio(loop_scope="module")]
@@ -65,9 +68,7 @@ async def connections() -> AsyncIterator[tuple[asyncpg.Connection, asyncpg.Conne
 
 
 async def erase(world: AccountWorld, connection: asyncpg.Connection) -> int:
-    return await forget_erased_answers(
-        connection, tenant_id=world.tenant_id, records={ORDER: [SUBJECT]}
-    )
+    return await forget_copies(connection, tenant_id=world.tenant_id, records={ORDER: [SUBJECT]})
 
 
 async def test_an_anonymization_waits_for_an_answer_that_is_being_stored(
@@ -122,6 +123,71 @@ async def test_a_request_does_not_wait_for_an_anonymization_to_store_its_answer(
     replay = await request.claim()
     assert replay is not None
     assert not replay.kept
+
+
+async def test_other_work_on_the_tenant_costs_no_answer_and_waits_for_no_run(
+    world: AccountWorld, connections: tuple[asyncpg.Connection, asyncpg.Connection]
+) -> None:
+    """Tree changes, fiscal years and the settings lock the row of the tenant."""
+    storing, erasing = connections
+    request = Request(world, storing)
+    lock_tenant = "SELECT 1 FROM core.tenant WHERE id = $1 FOR NO KEY UPDATE NOWAIT"
+    async with erasing.transaction():
+        await erasing.execute(lock_tenant, world.tenant_id)
+        async with asyncio.timeout(10), storing.transaction():
+            await request.claim()
+            await request.complete()
+    replay = await request.claim()
+    assert replay is not None
+    assert replay.kept
+    async with erasing.transaction():
+        await erase(world, erasing)
+        async with storing.transaction():
+            await storing.execute(lock_tenant, world.tenant_id)
+
+
+async def test_the_first_anonymization_of_a_tenant_without_a_count_is_noticed(
+    world: AccountWorld, connections: tuple[asyncpg.Connection, asyncpg.Connection]
+) -> None:
+    """A tenant made with plain SQL: the request waits, and keeps nothing."""
+    storing, erasing = connections
+    await world.admin.execute(
+        "DELETE FROM core.tenant_erasures WHERE tenant_id = $1", world.tenant_id
+    )
+    request = Request(world, storing)
+
+    async def store() -> None:
+        async with storing.transaction():
+            await request.claim()
+            await request.complete()
+
+    async with erasing.transaction():
+        await erase(world, erasing)
+        stored = asyncio.create_task(store())
+        async with asyncio.timeout(20):
+            while not await world.admin.fetchval(  # noqa: ASYNC110
+                "SELECT cardinality(pg_blocking_pids($1))", storing.get_server_pid()
+            ):
+                await asyncio.sleep(0.02)
+    await stored
+    replay = await request.claim()
+    assert replay is not None
+    assert not replay.kept
+
+
+async def test_a_new_tenant_starts_with_its_count(world: AccountWorld) -> None:
+    transaction = world.admin.transaction()
+    await transaction.start()
+    try:
+        made = await insert(world.admin, TENANT, {"name": "New", "slug": f"new-{uuid.uuid4().hex}"})
+        assert (
+            await world.admin.fetchval(
+                "SELECT erasures FROM core.tenant_erasures WHERE tenant_id = $1", made["id"]
+            )
+            == 0
+        )
+    finally:
+        await transaction.rollback()
 
 
 async def test_a_key_that_expires_while_it_is_claimed_is_claimed_again(
