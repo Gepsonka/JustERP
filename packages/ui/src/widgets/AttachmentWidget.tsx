@@ -1,16 +1,17 @@
-import { type WidgetProps, fieldLabel } from "@justerp/engine";
+import { type WidgetProps, dayOf, fieldLabel, parseMoment, useTimeZone } from "@justerp/engine";
 import { X } from "lucide-react";
 import { type JSX, useRef, useState } from "react";
 import { Button } from "../components/ui/button.js";
 import { FieldShell, isLocked } from "./field.js";
 
-/** Size and finalize date under a file name (`(12 KB, 2026-10-26)`). */
+/** Size and the day it was attached under a file name (`(12 KB, 2026-10-26)`). */
 function FileMeta({ ref }: { ref: AttachmentRef }): JSX.Element | null {
+  useTimeZone();
   // eslint-disable-next-line react-hooks/refs -- pre-existing ref read during render; moving it into state changes re-render timing
   const size = formatSize(ref.size);
-  // ISO date part only: deterministic across locales, no timezone shift.
   // eslint-disable-next-line react-hooks/refs -- pre-existing ref read during render; moving it into state changes re-render timing
-  const date = ref.attachedAt !== undefined ? ref.attachedAt.slice(0, 10) : "";
+  const attached = parseMoment(ref.attachedAt);
+  const date = attached === null ? "" : dayOf(attached);
   const text = [size, date].filter((part) => part.length > 0).join(", ");
   if (text.length === 0) return null;
   return <span className="text-muted-foreground"> ({text})</span>;
