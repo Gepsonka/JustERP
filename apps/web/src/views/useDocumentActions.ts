@@ -1371,9 +1371,7 @@ export function useDocumentActions({
       // company the app does, which knows nothing of the record.
       const saysSo =
         isVersionConflict(caught) ||
-        (caught instanceof ApiError &&
-          [403, 404].includes(caught.status) &&
-          !isSuspension(caught));
+        (caught instanceof ApiError && [403, 404].includes(caught.status) && !isSuspension(caught));
       if (!found.told && !saysSo) {
         pushToast({ title: t("write.earlier_done"), variant: "info", stays: true });
         found.told = true;
