@@ -481,10 +481,16 @@ def _refuse_links_out(module: str, source_dir: Path) -> None:
     """Refuse links to files outside the module: staging would copy what they show."""
     root = source_dir.resolve()
     for path in source_dir.rglob("*"):
-        if path.is_symlink() and not path.resolve().is_relative_to(root):
+        if not path.is_symlink():
+            continue
+        try:
+            leads_out = not path.resolve().is_relative_to(root)
+        except RuntimeError:  # a link to itself
+            leads_out = True
+        if leads_out:
             raise BuildError(
                 f"Module '{module}': {path.relative_to(source_dir)} is a link that leads"
-                " out of the module."
+                " out of the module or nowhere."
             )
 
 
@@ -2264,7 +2270,10 @@ def _stage_sources(order: list[str], fetched: dict[str, FetchedModule], *, stagi
             dest = staging / "modules" / name
             dest.parent.mkdir(parents=True, exist_ok=True)
             try:
-                shutil.copytree(fetched_module.source_dir, dest)
+                # The address in `.git/config` may hold a password, and no image needs it.
+                shutil.copytree(
+                    fetched_module.source_dir, dest, ignore=shutil.ignore_patterns(".git")
+                )
             except Exception as exc:
                 raise BuildError(
                     f"Module '{name}': cannot stage source {fetched_module.source_dir}: {exc}"

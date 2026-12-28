@@ -173,8 +173,9 @@ def test_erp_build_shows_no_password_of_a_git_address(tmp_path: Path, schema_app
         # In the archive still, but out of the module.
         _member("shop-0.1.0/x.txt", "../secret.txt"),
         _member("../../escaped.txt"),
+        _member("shop-0.1.0/loop", "loop"),
     ],
-    ids=["absolute", "relative", "hard", "beside", "name"],
+    ids=["absolute", "relative", "hard", "beside", "name", "to itself"],
 )
 def test_a_package_cannot_reach_out_of_its_folder(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, member: tarfile.TarInfo
@@ -205,25 +206,38 @@ def test_a_zip_is_unpacked_too(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
     assert not list(tmp_path.rglob("escaped.txt"))
 
 
-@pytest.mark.skipif(shutil.which("git") is None, reason="git executable not on PATH")
-def test_a_link_out_of_a_git_module_is_refused(tmp_path: Path) -> None:
-    origin = write_module(tmp_path, "shop")
-    (origin / "x.txt").symlink_to("/etc/hosts")
+def _build_from_git(tmp_path: Path, origin: Path) -> dict[str, Path]:
     me = ["-c", "user.email=t@t", "-c", "user.name=t"]
     for args in (["init", "-b", "main"], ["add", "-A"], [*me, "commit", "-m", "init"]):
         subprocess.run(["git", *args], cwd=origin, check=True, capture_output=True)
     source: dict[str, object] = {"name": "shop"}
     source["source"] = {"git": str(origin), "ref": "main"}
+    return run_build(
+        manifest=write_manifest(tmp_path / "justerp.deploy.yaml", [source]),
+        out=tmp_path / "build",
+        lock_path=None,
+        frozen=False,
+        push=False,
+        repo_root=ROOT,
+        cache_dir=tmp_path / "cache",
+    )
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="git executable not on PATH")
+def test_a_link_out_of_a_git_module_is_refused(tmp_path: Path) -> None:
+    origin = write_module(tmp_path, "shop")
+    (origin / "x.txt").symlink_to("/etc/hosts")
     with pytest.raises(BuildError, match=r"x\.txt is a link that leads out of the module"):
-        run_build(
-            manifest=write_manifest(tmp_path / "justerp.deploy.yaml", [source]),
-            out=tmp_path / "build",
-            lock_path=None,
-            frozen=False,
-            push=False,
-            repo_root=ROOT,
-            cache_dir=tmp_path / "cache",
-        )
+        _build_from_git(tmp_path, origin)
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="git executable not on PATH")
+def test_the_address_of_a_git_module_reaches_no_image(tmp_path: Path) -> None:
+    """`.git/config` holds it, with its password."""
+    staging = _build_from_git(tmp_path, write_module(tmp_path, "shop"))["compose"].parent
+    assert (staging / "staging/modules/shop/module.yaml").is_file()
+    assert not list(staging.rglob(".git"))
+    assert {"**/.git", "**/.env", "**/.env.*"} <= set((ROOT / ".dockerignore").read_text().split())
 
 
 # -- values that reach a Dockerfile ------------------------------------------

@@ -210,7 +210,7 @@ def test_erp_build_refuses_an_incomplete_package(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, leave_out: str, message: str
 ) -> None:
     module_dir = _shop(tmp_path)
-    source = [{"name": "shop", "source": {"package": "shop==0.1.0"}}]
+    source: list[dict[str, object]] = [{"name": "shop", "source": {"package": "shop==0.1.0"}}]
 
     def build(artifact: Path) -> dict[str, Path]:
         _serve(monkeypatch, artifact)
