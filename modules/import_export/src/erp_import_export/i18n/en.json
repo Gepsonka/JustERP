@@ -28,6 +28,7 @@
   "import_export.cell.unsupported": "cannot be imported from a file.",
   "import_export.cell.yes": "yes, y, true",
   "import_export.error.blank_heading": "Every column needs a heading in the first row. These columns have none: {positions}.",
+  "import_export.error.chart_sheet": "The sheet that was open when the workbook was saved is a chart. Open the sheet with the data, save the workbook, and choose it again.",
   "import_export.error.disproved.dates": "“{value}” in row {row} (column {column}) is not written in this way, so other dates would be read wrong. Choose another way, or correct that value and upload the file again.",
   "import_export.error.disproved.numbers": "“{value}” in row {row} (column {column}) is not written in this way, so other numbers would be read wrong. Choose the other way, or correct that value and upload the file again.",
   "import_export.error.empty": "The file is empty. Its first row must have the column headings.",

@@ -238,7 +238,7 @@ def test_no_workbook_is_read_without_it(monkeypatch: pytest.MonkeyPatch) -> None
         {"rows": "", "strings": f"<si>{'<r/>' * 300_000}</si>"},
         {"rows": f"<row>{'<c/>' * 1_000}</row>" * 5_000},
         {"rows": "", "strings": "<si/>" * 5_000_000},
-        {"rows": "", "styles": f"<cellXfs>{'<xf/>' * 2_000_000}</cellXfs>"},
+        {"rows": "", "styles": f"<cellXfs>{'<xf/>' * 4_000_000}</cellXfs>"},
     ],
     ids=["one row", "before the rows", "one text", "empty cells", "empty texts", "styles"],
 )
@@ -255,6 +255,17 @@ def test_the_largest_import_has_room() -> None:
     row, cell = limits.MAX_IMPORT_ROWS, limits.MAX_IMPORT_COLUMNS
     each_with_its_own_text = row * (1 + 2 * cell) + 2 * row * cell
     assert each_with_its_own_text < workbook_module._ELEMENTS
+
+
+def test_as_many_formats_as_excel_allows_have_room() -> None:
+    style = (
+        '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"'
+        ' applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1" applyProtection="1">'
+        '<alignment horizontal="center"/></xf>'
+    )
+    styles = f"<cellXfs>{style * 65_000}</cellXfs>"
+    assert len(styles) > 12 * 1024 * 1024
+    assert read(workbook(numbers(1), styles=styles))
 
 
 def test_formatted_texts_are_read_whole() -> None:
@@ -301,8 +312,9 @@ def test_a_sheet_with_a_chart_only_is_no_sheet_to_import() -> None:
     book.active = 1
     out = io.BytesIO()
     book.save(out)
-    with pytest.raises(errors.ValidationError, match="no worksheets"):
+    with pytest.raises(errors.ValidationError, match="is a chart") as refusal:
         read(out.getvalue())
+    assert refusal.value.code == "import_export.error.chart_sheet"
 
 
 def test_the_log_says_what_kind_of_error_it_was(caplog: pytest.LogCaptureFixture) -> None:

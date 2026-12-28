@@ -54,8 +54,9 @@ _ELEMENTS_AT_ONCE: Final = 200_000
 #: Elements of the texts and the sheet together. The largest import, 10,000 rows of 100
 #: cells with a text of its own in each, has 4,010,000.
 _ELEMENTS: Final = 4_200_000
-#: Bytes of any other part, such as the styles, which are read as a whole.
-_WHOLE_PART: Final = 8 * 1024 * 1024
+#: Bytes of any other part, which is read as a whole. The styles of a workbook with all of
+#: the 65,000 formats that Excel allows have about 14 MiB.
+_WHOLE_PART: Final = 16 * 1024 * 1024
 _MAIN: Final = f"{{{SHEET_MAIN_NS}}}"
 
 
@@ -170,9 +171,12 @@ def _open_sheet(reader: Any) -> str:
     there = frozenset(reader.valid_files)
     sheets = [link for _, link in reader.parser.find_sheets() if link.target in there]
     index = reader.wb._active_sheet_index  # noqa: SLF001 `active` looks for loaded sheets
-    if index >= len(sheets) or "chartsheet" in sheets[index].Type:
+    if index >= len(sheets):
         said = "workbook has no worksheets"
         raise refused(said, "no_workbook", said)
+    if "chartsheet" in sheets[index].Type:
+        said = "the open sheet of the workbook is a chart"
+        raise refused(said, "chart_sheet", said)
     return str(sheets[index].target)
 
 

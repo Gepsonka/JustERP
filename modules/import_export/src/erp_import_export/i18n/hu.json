@@ -28,6 +28,7 @@
   "import_export.cell.unsupported": "nem importálható fájlból.",
   "import_export.cell.yes": "igen, i, igaz",
   "import_export.error.blank_heading": "Az első sorban minden oszlopnak fejléc kell. Ezeknek az oszlopoknak nincs: {positions}.",
+  "import_export.error.chart_sheet": "A munkafüzet mentésekor egy diagramlap volt megnyitva. Nyissa meg az adatokat tartalmazó munkalapot, mentse el a munkafüzetet, majd válassza ki újra.",
   "import_export.error.disproved.dates": "A(z) {row}. sorban (oszlop: {column}) a(z) „{value}” nem így van írva, ezért a többi dátum is hibásan kerülne be. Válasszon másik írásmódot, vagy javítsa ki ezt az értéket, és töltse fel újra a fájlt.",
   "import_export.error.disproved.numbers": "A(z) {row}. sorban (oszlop: {column}) a(z) „{value}” nem így van írva, ezért a többi szám is hibásan kerülne be. Válassza a másik írásmódot, vagy javítsa ki ezt az értéket, és töltse fel újra a fájlt.",
   "import_export.error.empty": "A fájl üres. Az első sorban az oszlopfejléceknek kell állniuk.",
