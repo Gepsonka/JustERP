@@ -710,8 +710,8 @@ list you log, and errors of other libraries, such as Pydantic's.
 Postgres runs no queue functions and no notification triggers: both live in
 the engine. Since SDK 1.4.0:
 
-- `await sdk.enqueue_job(connection, queue="default", handler=MY_JOB,
-  tenant_id=ctx.tenant_id, args=[str(row_id)])` (since 1.30.0) has the worker
+- `await sdk.enqueue_job(connection, queue="default", handler=MY_JOB, tenant_id=ctx.tenant_id, args=[str(row_id)])`
+  (since 1.30.0) has the worker
   call `my_job(ctx, *args, **kwargs)` and returns the message's id; the message
   exists only if the transaction commits. It is the one way to send a job:
   `queue_send` refuses a new message with a `handler` whose `payload` holds
