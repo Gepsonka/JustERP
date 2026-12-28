@@ -184,6 +184,26 @@ describe("entering rows with the keyboard", () => {
     expect(rows()).toEqual([{ fragile: false, colour: null, remark: "x" }]);
   });
 
+  it("scrolls a cell the keyboard reaches clear of the row actions, but not a clicked one", async () => {
+    // jsdom lays nothing out: what is asked for is all there is to see.
+    const scrolled: Element[] = [];
+    const before = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function (this: Element) {
+      scrolled.push(this);
+    };
+    try {
+      const { user } = setup([DESK, CHAIR]);
+      await user.click(cell("Quantity", 1));
+      expect(scrolled).toEqual([]);
+      await user.tab();
+      expect(scrolled.at(-1)).toBe(cell("Rate", 1));
+      await user.keyboard("{Enter}");
+      expect(scrolled.at(-1)).toBe(cell("Rate", 2));
+    } finally {
+      Element.prototype.scrollIntoView = before;
+    }
+  });
+
   it("goes down a row with Enter, up with Shift+Enter, and starts one row only", async () => {
     const { user, onRows } = setup([DESK, CHAIR]);
     await user.click(cell("Quantity", 1));
