@@ -325,6 +325,20 @@ async def test_what_a_failed_build_left_goes_in_the_next_night_and_not_with_the_
 
 
 @pytest.mark.db
+async def test_a_broken_index_that_somebody_repaired_is_not_dropped(
+    conn: asyncpg.Connection,
+) -> None:
+    async with _connection() as worker, _open_save():
+        await _set(conn, "build_after = now()", OWNER)
+        assert await build_waiting_indexes(worker, seconds=0.3) == []
+    assert await _state(conn) == {OWNER: False}
+    await conn.execute(f"reindex index concurrently {OWNER}")
+    await _set(conn, "drop_after = now()", OWNER)
+    assert await build_waiting_indexes(conn) == []
+    assert await _state(conn) == {OWNER: True}
+
+
+@pytest.mark.db
 async def test_a_run_that_is_stopped_while_it_drops_gives_that_back(
     conn: asyncpg.Connection,
 ) -> None:
