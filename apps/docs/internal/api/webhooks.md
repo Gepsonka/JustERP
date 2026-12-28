@@ -39,11 +39,11 @@ modules register before its logging is set up, answers with the `server_key` abo
 
 These variables tune the module:
 
-| Variable                                      | Default | Meaning                                                         |
-| --------------------------------------------- | ------- | --------------------------------------------------------------- |
-| `JUSTERP_WEBHOOK_ALLOW_HTTP`                  | `false` | allow plain HTTP targets (development only)                     |
-| `JUSTERP_WEBHOOK_ALLOW_HOSTS`                 | —       | comma list of hosts/CIDRs exempt from SSRF blocks (development) |
-| `JUSTERP_WEBHOOK_DELIVERY_LOG_RETENTION_DAYS` | `90`    | prune terminal rows older than this (`webhooks.prune`, daily)   |
+| Variable                                      | Default | Meaning                                                               |
+| --------------------------------------------- | ------- | --------------------------------------------------------------------- |
+| `JUSTERP_WEBHOOK_ALLOW_HTTP`                  | `false` | allow plain HTTP targets (development only)                           |
+| `JUSTERP_WEBHOOK_ALLOW_HOSTS`                 | —       | comma list of host names, IPs and CIDRs in the operator's own network |
+| `JUSTERP_WEBHOOK_DELIVERY_LOG_RETENTION_DAYS` | `90`    | prune terminal rows older than this (`webhooks.prune`, daily)         |
 
 The time limit of one attempt (10 seconds) and the size limit of the signed body
 (256 KiB) are constants: `DEFAULT_TIMEOUT_SECONDS` in `ssrf.py`, `MAX_BODY_BYTES` in
@@ -56,8 +56,15 @@ delivery time (resolve every answer, fail closed on any blocked IP, open
 the socket to the validated IP with the original Host/SNI). HTTPS is
 required unless `JUSTERP_WEBHOOK_ALLOW_HTTP` is set; credentials in the
 URL are always refused; loopback, link-local (including cloud metadata),
-private, reserved, multicast and IPv4-mapped addresses are blocked unless
-listed in `JUSTERP_WEBHOOK_ALLOW_HOSTS`. Redirects are never followed.
+private, reserved, multicast and IPv4-mapped addresses are blocked, and so are
+the metadata addresses of clouds outside those ranges. Redirects are never
+followed.
+
+`JUSTERP_WEBHOOK_ALLOW_HOSTS` makes exceptions. An IP or CIDR opens those
+addresses, whatever name leads there. A host name opens the private and loopback
+addresses it resolves to, for deliveries to exactly this name. It never opens
+link-local, metadata, reserved or multicast addresses: whoever controls the name's
+DNS entry could otherwise fetch the server's cloud credentials.
 
 ## The `event_types` array binding
 

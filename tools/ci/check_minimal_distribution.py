@@ -645,6 +645,10 @@ def _check_generic_traces(
         package = entry.get("python_package")
         if isinstance(package, str) and package:
             owned.add(package)
+    # The sign-in service, part of every distribution, reads the mail relay's
+    # settings under the same names as the notifications module.
+    for source in sorted((repo_root / "apps" / "auth" / "src").glob("**/*.ts")):
+        owned.update(re.findall(r"\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b", _read(source)))
     for name in suspects:
         for dimension, pattern in _module_trace_patterns(name, facts[name], owned):
             for label, text in scanned:
