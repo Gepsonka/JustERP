@@ -323,10 +323,15 @@ def start(web: str, password: str) -> Browser:
         *("--password-stdin", "--allow-remote"),
         stdin=password,
     )
+    # The volume belongs to the user of the image, with every container engine.
+    for service in ("api", "worker"):
+        _compose("exec", "-T", service, "test", "-w", "/data/module-store")
     browser = Browser(web)
 
     def open_the_app() -> bytes | None:
         try:
+            # nginx may still look for the services behind it.
+            browser.call("reaching the sign-in service", "GET", "/auth/jwks")
             return browser.send("opening the web app", "GET", f"{web}/", None, {})[0]
         except SmokeError:
             return None
