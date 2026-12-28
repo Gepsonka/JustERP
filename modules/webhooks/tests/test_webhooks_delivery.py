@@ -508,6 +508,69 @@ async def test_a_delivery_that_waited_for_a_day_is_not_sent(  # noqa: PLR0917
     assert ((await _delivery(admin, tenant_id))["status"], len(RECEIVED)) == ("succeeded", 1)
 
 
+async def test_a_changed_key_is_a_failed_attempt_and_a_new_secret_sends(  # noqa: PLR0917
+    admin: asyncpg.Connection,
+    worker: asyncpg.Connection,
+    engine_pool: asyncpg.Pool,
+    seed: dict[str, Any],
+    receiver: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Without the key that stored the secret nothing is sent, but it is tried again (#605)."""
+    tenant_id, subscription_id = await _make_subscription(admin, seed, receiver)
+    async with engine_transaction_for_job(tenant_id=tenant_id, pool=engine_pool) as tx:
+        delivery_id, _ = await service.create_delivery(
+            tx.connection,
+            tenant_id=tenant_id,
+            subscription_id=subscription_id,
+            event_id=uuid.uuid4(),
+            event_type="crm.Customer.created",
+            payload={},
+        )
+    await webhooks.send_job(
+        worker,
+        queue="webhooks",
+        handler=webhooks.DELIVER_JOB,
+        tenant_id=tenant_id,
+        payload={"args": [str(delivery_id)]},
+    )
+
+    async def attempt() -> asyncpg.Record:
+        ((msg_id, body),) = await _queue_messages(admin, tenant_id)
+        await process_message(
+            worker,
+            engine_pool,
+            queue="webhooks",
+            queue_msg_id=msg_id,
+            body=body,
+            handlers=webhooks.handlers,
+            jobs=webhooks.jobs,
+        )
+        return await _delivery(admin, tenant_id)
+
+    monkeypatch.delenv("JUSTERP_WEBHOOK_SECRET_KEY")
+    get_webhook_settings.cache_clear()
+    row = await attempt()
+    assert (row["status"], row["attempts"], RECEIVED) == ("failed", 1, [])
+    assert "JUSTERP_WEBHOOK_SECRET_KEY is not set" in row["last_error"]
+
+    monkeypatch.setenv("JUSTERP_WEBHOOK_SECRET_KEY", Fernet.generate_key().decode())
+    get_webhook_settings.cache_clear()
+    row = await attempt()
+    assert (row["status"], row["attempts"], RECEIVED) == ("failed", 2, [])
+    assert "Rotate the secret" in row["last_error"]
+
+    async with engine_transaction_for_job(tenant_id=tenant_id, pool=engine_pool) as tx:
+        await service.provision_secret(
+            tx.connection,
+            tenant_id=tenant_id,
+            subscription_id=subscription_id,
+            settings=get_webhook_settings(),
+        )
+    row = await attempt()
+    assert (row["status"], len(RECEIVED)) == ("succeeded", 1)
+
+
 async def test_unmatched_event_creates_nothing(
     admin: asyncpg.Connection,
     worker: asyncpg.Connection,

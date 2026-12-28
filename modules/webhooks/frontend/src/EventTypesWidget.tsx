@@ -2,6 +2,7 @@ import { fieldLabel, type WidgetProps } from "@justerp/engine";
 import { Checkbox, Label } from "@justerp/ui";
 import { CircleAlert } from "lucide-react";
 import { useEffect, useId, useState, type JSX } from "react";
+import { KeyNotice, type KeyProblem } from "./KeyNotice.js";
 import { fetchEventTypes } from "./webhookApi.js";
 
 function asStringList(value: unknown): string[] {
@@ -24,12 +25,14 @@ export function EventTypesWidget(props: WidgetProps): JSX.Element {
   const errorId = useId();
   const [options, setOptions] = useState<string[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [keyProblem, setKeyProblem] = useState<KeyProblem | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
     fetchEventTypes(controller.signal)
-      .then((types) => {
-        setOptions(types);
+      .then((loaded) => {
+        setOptions(loaded.eventTypes);
+        setKeyProblem(loaded.keyProblem);
         setLoadError(null);
       })
       .catch((caught: unknown) => {
@@ -49,6 +52,8 @@ export function EventTypesWidget(props: WidgetProps): JSX.Element {
 
   return (
     <div className="flex w-full flex-col gap-1">
+      {/* This widget is the module's only part of the form for a new subscription. */}
+      {keyProblem !== null && <KeyNotice problem={keyProblem} />}
       <Label htmlFor={controlId} className="text-[13px] font-medium text-muted-foreground">
         {fieldLabel(def)}
         {def.required === true ? (
