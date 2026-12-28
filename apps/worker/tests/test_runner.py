@@ -506,7 +506,7 @@ async def test_an_error_goes_even_if_the_event_does_not_name_the_record_it_quote
     names: str,
 ) -> None:
     tenant_id = await seed.make_real_tenant()
-    about = {"entity_key": "t568.Comment", "document_id": uuid.uuid4()}
+    about: dict[str, Any] = {"entity_key": "t568.Comment", "document_id": uuid.uuid4()}
     await emit_event(
         admin,
         tenant_id=tenant_id,
