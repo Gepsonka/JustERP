@@ -40,23 +40,32 @@ async function ask(method: string, path: string, content?: object, key?: string)
 const listed = (names: unknown) =>
   JSON.stringify(names) === JSON.stringify(allFields(meta)) ? "every" : names;
 
-it.each(["none", "rule", "share", "role"] as const)("a stored record, %s lost", async (cause) => {
+const CAUSES = ["none", "rule", "share", "role", "hidden", "closed"] as const;
+
+it.each(CAUSES)("a stored record, %s lost", async (cause) => {
   const path = `${BASE}/rec-1`;
   backend.writesByShare = cause === "share";
   backend.add({ id: "rec-1", customer_name: "Acme" });
   await ask("PATCH", path, { phone: "first", version: 1 }, "key-1");
-  backend.noWrite = cause === "none" ? null : cause;
+  if (cause === "hidden" || cause === "closed") backend.outOfSight = cause;
+  else backend.noWrite = cause === "none" ? null : cause;
 
   const same = await ask("PATCH", path, { phone: "first", version: 1 }, "key-1");
   const other = await ask("PATCH", path, { phone: "second", version: 1 }, "key-1");
-  const { json: rights } = await ask("GET", `${path}/rights`);
-  const { json: known } = await ask("GET", `/api/v1/meta/${ENTITY}`);
+  const { told: toldRights, json: rights } = await ask("GET", `${path}/rights`);
+  const { told: toldMeta, json: known } = await ask("GET", `/api/v1/meta/${ENTITY}`);
   expect({
-    rights: { write: rights.write, read_only_fields: listed(rights.read_only_fields) },
-    metadata: {
-      write: (known.caller_rights as Record<string, unknown>).write,
-      caller_read_only_fields: listed(known.caller_read_only_fields),
-    },
+    rights:
+      toldRights.body === undefined
+        ? { write: rights.write, read_only_fields: listed(rights.read_only_fields) }
+        : toldRights,
+    metadata:
+      toldMeta.body === undefined
+        ? {
+            write: (known.caller_rights as Record<string, unknown>).write,
+            caller_read_only_fields: listed(known.caller_read_only_fields),
+          }
+        : toldMeta,
     read: (await ask("GET", path)).told,
     same_again: same.told,
     other_with_the_key: other.told,
@@ -75,18 +84,19 @@ it("a new record", async () => {
   }).toEqual(answers.new);
 });
 
-it("an answer that is no longer kept", async () => {
+it.each(["none", "hidden", "closed"] as const)("one no longer kept, %s lost", async (cause) => {
   const path = `${BASE}/rec-1`;
   backend.add({ id: "rec-1", customer_name: "Acme" });
   await ask("PATCH", path, { phone: "first", version: 1 }, "key-1");
   backend.anonymize();
+  backend.outOfSight = cause === "none" ? null : cause;
   const named = ({ told }: Answer): unknown =>
     JSON.parse(JSON.stringify(told).replaceAll("rec-1", "{record}"));
   expect({
     same_again: named(await ask("PATCH", path, { phone: "first", version: 1 }, "key-1")),
     other_with_the_key: named(await ask("PATCH", path, { phone: "second", version: 1 }, "key-1")),
     change_of_the_version_it_made: named(await ask("PATCH", path, { phone: "x", version: 3 })),
-  }).toEqual(answers.gone);
+  }).toEqual(answers.gone[cause]);
 });
 
 it("rows keep their ids and the order in which they are sent", async () => {

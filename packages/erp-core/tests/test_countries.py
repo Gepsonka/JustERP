@@ -195,10 +195,21 @@ async def test_company_validation_fills_pack_defaults_but_never_overrides() -> N
     services = _registry(FakePack())
     filled: dict[str, Any] = {"country": "zz"}
     await validate_company(filled, services=services)
-    assert filled == {"country": "ZZ", "language": "en", "currency": "EUR"}
-    explicit: dict[str, Any] = {"country": "ZZ", "language": "de", "currency": "USD"}
+    # A pack has no opinion on the time zone: a country may have several.
+    assert filled == {"country": "ZZ", "language": "en", "currency": "EUR", "time_zone": None}
+    explicit: dict[str, Any] = {
+        "country": "ZZ",
+        "language": "de",
+        "currency": "USD",
+        "time_zone": " Europe/Berlin ",
+    }
     await validate_company(explicit, services=services)
-    assert explicit == {"country": "ZZ", "language": "de", "currency": "USD"}
+    assert explicit == {
+        "country": "ZZ",
+        "language": "de",
+        "currency": "USD",
+        "time_zone": "Europe/Berlin",
+    }
     with pytest.raises(errors.ValidationError) as country:
         await validate_company({"country": "Z"}, services=services)
     assert country.value.field_errors[0]["field"] == "country"
@@ -208,6 +219,9 @@ async def test_company_validation_fills_pack_defaults_but_never_overrides() -> N
     with pytest.raises(errors.ValidationError) as language:
         await validate_company({"country": "ZZ", "language": "xx"}, services=services)
     assert language.value.field_errors[0]["field"] == "language"
+    with pytest.raises(errors.ValidationError) as time_zone:
+        await validate_company({"country": "ZZ", "time_zone": "Berlin"}, services=services)
+    assert time_zone.value.field_errors[0]["field"] == "time_zone"
 
 
 @pytest.mark.asyncio

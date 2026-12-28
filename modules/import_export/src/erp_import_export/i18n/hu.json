@@ -95,6 +95,7 @@
   "import_export.import.reading.mdy": "Elöl a hónap (01/31/2026)",
   "import_export.import.reading.numbers": "A számok írásmódja",
   "import_export.import.reading.point": "Tizedesponttal (1234.56)",
+  "import_export.import.reading.time_zone": "Az időpontok ebben az időzónában láthatók: {zone}. Ha a fájlban nincs eltérés, az időpont itteni időt jelent.",
   "import_export.import.reading.title": "Számok és dátumok",
   "import_export.import.reading.undecided": "A fájl többféleképpen is olvasható. Válassza ki a helyeset.",
   "import_export.import.reading.unreadable": "Nem olvasható",
@@ -119,5 +120,7 @@
   "import_export.import.title": "Importálás ide: {entity}",
   "import_export.import.upload": "Feltöltés és előnézet",
   "import_export.reading.cut": "A(z) {row}. sorban a(z) „{one}” és a(z) „{two}” két külön oszlopban van. Ha ez egyetlen, tizedesvesszővel írt szám, tegye idézőjelbe, mert ebben a fájlban vessző választja el az oszlopokat.",
+  "import_export.reading.repeated": "Ekkor állítják vissza az órákat, ezért ez az időpont kétszer van. Az elsőt vesszük. A másodikhoz írja a fájlba az eltérést is, például: +01:00.",
+  "import_export.reading.skipped": "Ekkor állítják előre az órákat, ezért ilyen időpont nincs. Az importálás ennyivel későbbre teszi.",
   "import_export.report.left_out": "(kimaradt, a jelentés túl nagy)"
 }

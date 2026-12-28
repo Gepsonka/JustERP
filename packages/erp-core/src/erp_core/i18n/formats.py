@@ -10,13 +10,13 @@ the tenant/user defaults (time zone); nothing here assumes one tenant.
 
 from __future__ import annotations
 
+import contextlib
 import importlib.resources
 import json
 import re
 from datetime import date, datetime, time
 from decimal import Decimal, InvalidOperation, localcontext
 from typing import Any, Final, cast
-from zoneinfo import ZoneInfo
 
 from babel import Locale
 from babel.core import UnknownLocaleError
@@ -36,6 +36,7 @@ from babel.numbers import (
 from babel.numbers import get_currency_precision
 
 from erp_core.i18n.registry import DEFAULT_LANGUAGE, canonical_tag
+from erp_core.time_zones import in_zone, offset_note
 
 __all__ = [
     "RenderContext",
@@ -106,6 +107,8 @@ def _coerce_datetime(value: Any) -> datetime | date:
         text = value.strip()
         if text.endswith("Z"):
             text = text[:-1] + "+00:00"
+        with contextlib.suppress(ValueError):
+            return date.fromisoformat(text)  # a day, which no zone moves
         try:
             return datetime.fromisoformat(text)
         except ValueError:
@@ -113,17 +116,16 @@ def _coerce_datetime(value: Any) -> datetime | date:
     raise ValueError(f"cannot format {value!r} as a date")
 
 
-def _in_zone(moment: datetime, time_zone: str | None) -> datetime:
-    if moment.tzinfo is None:
-        return moment.replace(tzinfo=ZoneInfo("UTC")).astimezone(ZoneInfo(time_zone or "UTC"))
-    if time_zone:
-        return moment.astimezone(ZoneInfo(time_zone))
-    return moment
+def format_date(
+    value: Any, *, locale: str, style: str = "medium", time_zone: str | None = None
+) -> str:
+    """Format a date (``Intl.DateTimeFormat(locale, {dateStyle: style})``).
 
-
-def format_date(value: Any, *, locale: str, style: str = "medium") -> str:
-    """Format a date (``Intl.DateTimeFormat(locale, {dateStyle: style})``)."""
+    Of a point in time it is the day in the reader's zone, or in ``time_zone``.
+    """
     moment = _coerce_datetime(value)
+    if isinstance(moment, datetime) and moment.tzinfo is not None:
+        moment = in_zone(moment, time_zone)
     return _babel_date(moment, format=style, locale=supported_locale(locale))
 
 
@@ -132,43 +134,43 @@ def format_month(value: Any, *, locale: str) -> str:
     return _babel_skeleton("yMMM", _coerce_datetime(value), locale=supported_locale(locale))
 
 
-def format_time(value: Any, *, locale: str, style: str = "short") -> str:
-    """Format a time of day (``Intl`` ``timeStyle``)."""
-    moment: datetime
-    if isinstance(value, time) and not isinstance(value, datetime):
-        moment = datetime.combine(date.today(), value)
-    elif isinstance(value, str) and ":" in value and "T" not in value and "-" not in value:
-        try:
-            moment = datetime.combine(date.today(), time.fromisoformat(value.strip()))
-        except ValueError:
-            coerced = _coerce_datetime(value)
-            moment = (
-                _in_zone(coerced, None)
-                if isinstance(coerced, datetime)
-                else datetime.combine(coerced, time.min)
-            )
-    else:
-        coerced = _coerce_datetime(value)
-        moment = (
-            _in_zone(coerced, None)
-            if isinstance(coerced, datetime)
-            else datetime.combine(coerced, time.min)
-        )
-    return _babel_time(moment, format=style, locale=supported_locale(locale))
+def format_time(
+    value: Any, *, locale: str, style: str = "short", time_zone: str | None = None
+) -> str:
+    """Format a time of day (``Intl`` ``timeStyle``).
+
+    Of a point in time it is the clock of the reader's zone, or of ``time_zone``.
+    """
+    return _babel_time(_time_of(value, time_zone), format=style, locale=supported_locale(locale))
+
+
+def _time_of(value: Any, time_zone: str | None) -> time | datetime:
+    if isinstance(value, time):
+        return value.replace(tzinfo=None)
+    if isinstance(value, str) and "T" not in value and "-" not in value:
+        with contextlib.suppress(ValueError):
+            return time.fromisoformat(value.strip())
+    moment = _coerce_datetime(value)
+    return in_zone(moment, time_zone) if isinstance(moment, datetime) else time()
 
 
 def format_datetime(
     value: Any, *, locale: str, style: str = "medium", time_zone: str | None = None
 ) -> str:
-    """Format a timestamp in a time zone (``Intl`` ``dateStyle``+``timeStyle``)."""
+    """Format a point in time (``Intl`` ``dateStyle``+``timeStyle``).
+
+    It is shown in the reader's zone (:mod:`erp_core.time_zones`) unless
+    ``time_zone`` names another. A time that comes twice says its offset.
+    """
     moment = _coerce_datetime(value)
     if isinstance(moment, datetime):
-        moment = _in_zone(moment, time_zone)
+        moment = in_zone(moment, time_zone)
     else:
         moment = datetime.combine(moment, time.min)
     return (
         f"{_babel_date(moment, format=style, locale=supported_locale(locale))}, "
         f"{_babel_time(moment, format='short', locale=supported_locale(locale))}"
+        f"{offset_note(moment)}"
     )
 
 
@@ -360,19 +362,20 @@ class RenderContext:
 
     The printing module (separate ticket) renders a document in a chosen
     language through this context: ``language`` selects catalogs, formats
-    and plural rules, while ``time_zone`` anchors timestamps. Nothing is
+    and plural rules, while ``time_zone`` anchors timestamps (default: the
+    reader's, :mod:`erp_core.time_zones`). Nothing is
     global — one context per render, so tenants never leak into each other.
     """
 
-    def __init__(self, language: str = DEFAULT_LANGUAGE, time_zone: str = "UTC") -> None:
+    def __init__(self, language: str = DEFAULT_LANGUAGE, time_zone: str | None = None) -> None:
         self.language = canonical_tag(language) if language else DEFAULT_LANGUAGE
-        self.time_zone = time_zone or "UTC"
+        self.time_zone = time_zone
 
     def date(self, value: Any, style: str = "medium") -> str:
         """Format a date or datetime for the current locale."""
         moment = _coerce_datetime(value)
         if isinstance(moment, datetime):
-            moment = _in_zone(moment, self.time_zone)
+            moment = in_zone(moment, self.time_zone)
         return _babel_date(moment, format=style, locale=supported_locale(self.language))
 
     def number(self, value: Any) -> str:
@@ -394,5 +397,5 @@ class RenderContext:
         return translate(key, language=self.language, args=args)
 
 
-#: Default render context (English, UTC) for call sites without a tenant.
+#: Default render context (English) for call sites without a tenant.
 DEFAULT_CONTEXT: Final = RenderContext()

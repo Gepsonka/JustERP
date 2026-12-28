@@ -518,6 +518,31 @@ read_date("03.04.2026", "dmy")  # 3 April
 `erp_core.sdk.files.plain_cell` (also 1.24.0) takes back the quote that `safe_cell`
 puts before a formula.
 
+### Days and times (`erp_core.time_zones`, since SDK 1.26.0)
+
+A point in time is stored in UTC. Which day it is depends on the time zone of the
+person, else of their company; the engine sets it before your code runs, in a
+request and in a job.
+
+| Function                            | What it does                                                                                                      |
+| ----------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `today()`                           | The day it is for the person. Use it for a default date, never `date.today()`                                     |
+| `earliest_today()`                  | The day it still is somewhere on earth. Use it before you delete or lock something for good after its last day    |
+| `clock_change(moment)`              | `skipped` or `repeated` for a `datetime` without an offset that their clocks leave out or have twice, else `None` |
+| `local_now()`                       | Now on their clock                                                                                                |
+| `read_moment(text)`                 | The moment that a text names; without an offset it is a time of the person                                        |
+| `localize(moment)`                  | The same for a `datetime`                                                                                         |
+| `iso_text(moment)`                  | For a file: their clock with its offset, so that it is read back as the same moment                               |
+| `short_text(moment)`                | For a person: `2026-12-27 10:00`                                                                                  |
+| `current_zone()`, `use_time_zone()` | Take the zone along to a job: put `current_zone().key` in its payload and run it in `with use_time_zone(name)`    |
+
+When the clocks change, an hour is missing or comes twice. A time in the missing
+hour is moved on by the length of the gap (02:30 becomes 03:30), one in the
+doubled hour is the first of the two. In the web, `@justerp/engine` has the same
+with `today()`, `dayOf()`, `formatDate`, `formatDateTime` and the date widgets of
+`@justerp/ui`. The methods of a `Date` that go by the device, such as `getDate()`
+or `toLocaleString()`, are refused by ESLint in frontend code.
+
 ## Writing data
 
 Since SDK 1.1.0 every row a module writes outside the document lifecycle

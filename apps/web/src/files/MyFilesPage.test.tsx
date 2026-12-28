@@ -1,4 +1,4 @@
-import { MY_FILES_KEY } from "@justerp/engine";
+import { MY_FILES_KEY, setTimeZone } from "@justerp/engine";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
@@ -56,6 +56,17 @@ afterEach(() => {
 });
 
 describe("MyFilesPage", () => {
+  it("shows the times on the clock of the person", async () => {
+    stubFiles([file()]);
+    renderWithProviders(<MyFilesPage />);
+    act(() => setTimeZone("Australia/Adelaide"));
+    try {
+      expect(await screen.findByText(/9:30\sPM/)).toHaveTextContent(/May 4, 2026, 9:30\sPM/);
+    } finally {
+      act(() => setTimeZone(null));
+    }
+  });
+
   it("shows what each file is and what can be done with it", async () => {
     stubFiles([
       file({ id: "f1", name: "May sales", kind: "Report", format: "xlsx" }),

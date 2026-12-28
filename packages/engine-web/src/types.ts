@@ -230,6 +230,8 @@ export interface ConflictDetails {
   constraint?: string;
   /** The offending field for a unique violation (absent for lock conflicts). */
   field?: string;
+  /** With the 403 or 404 for a repeated write: it took effect, and its record is out of reach now. */
+  went_through?: boolean;
   /** With a 410 to a repeated write: what the answer held that is no longer kept. */
   records?: RecordRef[];
   [key: string]: unknown;
@@ -453,6 +455,8 @@ export interface WorkflowPreview {
   status?: "active" | "suspended";
   /** The caller's default company in this tenant (issue #109); null or absent when unset. */
   default_company_id?: string | null;
+  /** From the caller's profile, else from their company; null: the device's. */
+  time_zone?: string | null;
 }
 
 /** One supported language from `GET /api/v1/meta/languages` (issue 254). */

@@ -12,7 +12,7 @@
  * locale-numeric, which neither side uses).
  */
 
-import { IntlMessageFormat } from "intl-messageformat";
+import { IntlMessageFormat, type Formats } from "intl-messageformat";
 import {
   decimalStringFromValue,
   formatCurrencyDecimal,
@@ -20,6 +20,7 @@ import {
   formatPercentScaled,
   roundDecimalString,
 } from "../decimal.js";
+import { fromLocalInput, isDay, parseMoment, timeZone, withOffsetNote } from "../moments.js";
 
 export type FormatArgs = Record<string, unknown>;
 
@@ -34,52 +35,76 @@ export type FormatArgs = Record<string, unknown>;
 export function formatMessage(pattern: string, locale: string, args?: FormatArgs): string {
   const normalized = normalizeDateDefaults(pattern);
   const prepared = { ...(args ?? {}) };
-  for (const name of dateArgumentNames(normalized)) {
+  const dates = dateArgumentNames(normalized);
+  for (const name of dates) {
     const value = prepared[name];
-    if (typeof value === "string") prepared[name] = new Date(value);
+    // Shown in the reader's zone, where a day alone must stay that day.
+    if (typeof value === "string") {
+      prepared[name] = isDay(value)
+        ? new Date(fromLocalInput(`${value}T12:00`) ?? value)
+        : new Date(value);
+    }
   }
-  const rendered = new IntlMessageFormat(normalized, locale).format(prepared);
+  const rendered = new IntlMessageFormat(
+    normalized,
+    locale,
+    dates.length > 0 ? formatsIn(timeZone()) : undefined,
+  ).format(prepared);
   if (typeof rendered === "string") return rendered;
   // Rich-text parts never occur (no tags in our subset); join defensively.
   return (rendered as unknown[]).map((part) => String(part)).join("");
 }
 
+/** The date and time styles of the message format, in one zone. */
+function formatsIn(zone: string): Partial<Formats> {
+  const { date, time } = IntlMessageFormat.formats;
+  const inZone = (styles: Record<string, Intl.DateTimeFormatOptions>) =>
+    Object.fromEntries(
+      Object.entries(styles).map(([name, options]) => [name, { ...options, timeZone: zone }]),
+    );
+  return { date: inZone(date), time: inZone(time) };
+}
+
 export type DateStyle = "short" | "medium" | "long" | "full";
 
-/** Format a date (`Intl.DateTimeFormat(locale, { dateStyle })`). */
+/** Format a day, or the day of a moment where the reader is (`dateStyle`). */
 export function formatDate(
   value: Date | string,
   locale: string,
   style: DateStyle = "medium",
 ): string {
-  return new Intl.DateTimeFormat(locale, { dateStyle: style, timeZone: "UTC" }).format(
+  const zone = typeof value === "string" && isDay(value) ? "UTC" : timeZone();
+  return new Intl.DateTimeFormat(locale, { dateStyle: style, timeZone: zone }).format(
     toDate(value),
   );
 }
 
-/** Format a time of day (`Intl` `timeStyle`, UTC unless the value carries a zone). */
+/** Format the time of a moment on the reader's clock (`Intl` `timeStyle`). */
 export function formatTime(
   value: Date | string,
   locale: string,
   style: DateStyle = "short",
 ): string {
-  return new Intl.DateTimeFormat(locale, { timeStyle: style, timeZone: "UTC" }).format(
-    toDate(value),
+  const moment = toDate(value);
+  return withOffsetNote(
+    new Intl.DateTimeFormat(locale, { timeStyle: style, timeZone: timeZone() }).format(moment),
+    moment,
   );
 }
 
-/** Format a timestamp in a time zone (`dateStyle` + `timeStyle`). */
+/** Format a moment on the reader's clock (`dateStyle` + `timeStyle`). */
 export function formatDateTime(
   value: Date | string,
   locale: string,
   style: DateStyle = "medium",
-  timeZone = "UTC",
 ): string {
-  return new Intl.DateTimeFormat(locale, {
+  const moment = toDate(value);
+  const text = new Intl.DateTimeFormat(locale, {
     dateStyle: style,
     timeStyle: "short",
-    timeZone,
-  }).format(toDate(value));
+    timeZone: timeZone(),
+  }).format(moment);
+  return withOffsetNote(text, moment);
 }
 
 /**
@@ -162,7 +187,7 @@ function dateArgumentNames(pattern: string): string[] {
 
 function toDate(value: Date | string): Date {
   if (value instanceof Date) return value;
-  const parsed = new Date(value);
+  const parsed = parseMoment(value) ?? new Date(value);
   if (Number.isNaN(parsed.getTime())) throw new Error(`cannot format ${value} as a date`);
   return parsed;
 }

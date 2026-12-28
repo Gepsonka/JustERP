@@ -21,6 +21,7 @@ from erp_core.countries import (
 from erp_core.i18n.registry import canonical_tag, find_language
 from erp_core.tax import TaxProvider, provider_feature, provider_service_name
 from erp_core.tax.simple import SIMPLE_PROVIDER_CODE
+from erp_core.time_zones import time_zone_problem
 
 __all__ = [
     "COMPANY",
@@ -92,6 +93,13 @@ def _base_language(value: str) -> str | None:
     return base if find_language(base) is not None else None
 
 
+def _time_zone(value: Any) -> str | None:
+    name = str(value or "").strip()
+    if name and (problem := time_zone_problem(name)):
+        raise _company_error("time_zone", *problem)
+    return name or None
+
+
 def _normalize_details(doc: dict[str, Any]) -> None:
     """Trim the optional details; a blank one is empty, a too long one refused."""
     for field, limit in COMPANY_DETAIL_LIMITS.items():
@@ -116,7 +124,7 @@ def _normalize_details(doc: dict[str, Any]) -> None:
 
 
 async def validate_company(doc: Any, *, services: Any, features: Any = None) -> None:
-    """Normalize the kernel Company's country/language/currency (issue #64).
+    """Normalize the kernel Company's country, language, currency and time zone (issue #64).
 
     Blank values mean "no opinion" and become ``None``; explicit values
     always win. The country pack fills only blanks, and only while its
@@ -171,6 +179,7 @@ async def validate_company(doc: Any, *, services: Any, features: Any = None) -> 
         doc["currency"] = pack.defaults.currency
     else:
         doc["currency"] = None
+    doc["time_zone"] = _time_zone(doc.get("time_zone"))
 
 
 async def validate_kernel_document(

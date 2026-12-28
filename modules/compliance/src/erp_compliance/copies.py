@@ -11,11 +11,12 @@ from __future__ import annotations
 
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import date
 from typing import Any, Final, Protocol
 from uuid import UUID
 
 from erp_core.sdk import documents_of
+from erp_core.time_zones import earliest_today
 
 from erp_compliance import rows
 
@@ -28,7 +29,6 @@ __all__ = [
     "kept_records",
     "modules_off",
     "named",
-    "today",
     "with_rows",
 ]
 
@@ -72,11 +72,6 @@ class PersonalCopies(Protocol):
         self, connection: Any, *, tenant_id: UUID, entity: str, ids: Collection[UUID]
     ) -> Mapping[UUID, tuple[str, date]]:
         """Number and last day to keep of the issued records among ``ids``; no drafts."""
-
-
-def today() -> date:
-    """The day that decides whether a record is still kept."""
-    return datetime.now(UTC).date()
 
 
 async def _states(engine: Any) -> dict[str, str]:
@@ -175,7 +170,7 @@ async def kept_records(
     engine: Any, resolved: Mapping[str, Collection[UUID]]
 ) -> dict[str, dict[UUID, Kept]]:
     """The records among ``resolved`` that a run has to leave as they were issued."""
-    now = today()
+    now = earliest_today()
     return {
         entity: {record_id: kept for record_id, kept in records.items() if kept.until >= now}
         for entity, records in (await issued_records(engine, resolved)).items()

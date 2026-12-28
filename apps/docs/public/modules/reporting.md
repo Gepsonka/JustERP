@@ -36,7 +36,8 @@ Pick an entity, then choose:
   over one or two links (on a delivery note, `sales_order.customer.customer_name`).
 - **Group by** plus **measures** — `count`, `sum`, `avg`, `min` and
   `max` over the visible rows (dates bucket by day, week, month or
-  year).
+  year). A date with a time belongs to the day it is in your
+  [time zone](../profile.md).
 - **Sort** and **limit**. Without a limit the screen shows the first 200
   records and a file has all of them, up to 25,000. With one, the screen
   shows at most 1,000. A statement may take 10 seconds.
@@ -75,6 +76,10 @@ The file of a grouped report has a row per group and a column per measure
 
 For query reports a parameter form renders from the declared types
 before the run.
+
+Days and times are those of the [time zone](../profile.md) of who runs the
+report, so two people in different zones can see different days. In a file a time
+has its offset with it, on the clock of who asked for the file.
 
 ### Amounts in several currencies
 

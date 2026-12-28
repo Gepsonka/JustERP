@@ -42,7 +42,8 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import AsyncIterator, Mapping
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
@@ -65,6 +66,7 @@ from erp_core.sdk.query import (
     record_clause,
     sees_every_row,
 )
+from erp_core.time_zones import current_zone, iso_text, read_moment
 from sqlglot import exp as _exp
 from sqlglot.errors import SqlglotError
 
@@ -339,7 +341,7 @@ def _coerce_value(raw: Any, type: str, name: str) -> Any:
         if type == "datetime":
             if not isinstance(raw, str):
                 raise ValueError("must be an ISO datetime string")
-            return datetime.fromisoformat(raw)
+            return read_moment(raw)
         if type == "uuid":
             if not isinstance(raw, str):
                 raise ValueError("must be a UUID string")
@@ -973,9 +975,23 @@ async def run_query_report(
         bound[0] = engine.tenant_id
         entity_bundle, _ = await read_spec(engine.tx, engine.tenant_id, report.entity)
         await require_runnable(engine, report)
-        if report.scope == "aggregate":
-            return await _run_aggregate_scope(engine, report, sql, bound)
-        return await _run_rows_scope(engine, report, sql, bound, entity_bundle=entity_bundle)
+        async with _own_time_zone(engine):
+            if report.scope == "aggregate":
+                return await _run_aggregate_scope(engine, report, sql, bound)
+            return await _run_rows_scope(engine, report, sql, bound, entity_bundle=entity_bundle)
+
+
+@asynccontextmanager
+async def _own_time_zone(engine: EngineHandle) -> AsyncIterator[None]:
+    """``current_date``, ``date_trunc`` and casts to a date count the caller's days.
+
+    After an error the savepoint around the report puts the setting back.
+    """
+    set_zone = "SELECT set_config('TimeZone', $1, true)"
+    before = await engine.tx.connection.fetchval("SELECT current_setting('TimeZone')")
+    await engine.tx.connection.execute(set_zone, current_zone().key)
+    yield
+    await engine.tx.connection.execute(set_zone, before)
 
 
 async def _run_rows_scope(
@@ -1051,6 +1067,8 @@ def cell_value(value: Any) -> Any:
     """A database value as plain data; a ``Decimal`` stays one until it is written."""
     if isinstance(value, UUID):
         return str(value)
+    if isinstance(value, datetime) and value.tzinfo is not None:
+        return iso_text(value)
     if isinstance(value, datetime | date):
         return value.isoformat()
     if isinstance(value, memoryview):

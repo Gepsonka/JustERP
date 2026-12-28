@@ -88,7 +88,7 @@
   "profile.card_description": "显示名称、语言和时区。",
   "profile.name_label": "显示名称",
   "profile.language_label": "语言",
-  "profile.timezone_label": "时区（IANA，例如 Asia/Shanghai）",
+  "profile.timezone_label": "时区",
   "profile.save": "保存个人资料",
   "profile.saved": "已保存个人资料。",
   "profile.loading": "正在加载您的个人资料…",

@@ -88,7 +88,7 @@
   "profile.card_description": "表示名、言語、タイムゾーン。",
   "profile.name_label": "表示名",
   "profile.language_label": "言語",
-  "profile.timezone_label": "タイムゾーン (IANA、例: Asia/Tokyo)",
+  "profile.timezone_label": "タイムゾーン",
   "profile.save": "プロフィールを保存",
   "profile.saved": "プロフィールを保存しました。",
   "profile.loading": "プロフィールを読み込み中…",

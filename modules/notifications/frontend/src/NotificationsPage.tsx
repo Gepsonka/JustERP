@@ -1,4 +1,4 @@
-import { useI18n } from "@justerp/engine";
+import { formatDateTime, useI18n } from "@justerp/engine";
 import { toast } from "@justerp/ui";
 import { useState, type JSX } from "react";
 import { Link } from "react-router-dom";
@@ -16,7 +16,7 @@ import {
 import type { NotificationItem } from "./notificationsApi.js";
 
 function NotificationRow({ item }: { item: NotificationItem }): JSX.Element {
-  const { t } = useI18n();
+  const { language, t } = useI18n();
   const texts = notificationTexts(item, t);
   const markRead = useMarkNotificationRead();
   const remove = useDeleteNotification();
@@ -36,7 +36,7 @@ function NotificationRow({ item }: { item: NotificationItem }): JSX.Element {
           )}
         </Link>
         <span className="shrink-0 text-xs text-muted-foreground">
-          {new Date(item.created_at).toLocaleString()}
+          {formatDateTime(item.created_at, language)}
         </span>
       </div>
       <p className="mt-1 line-clamp-3 text-sm text-muted-foreground">{texts.body}</p>

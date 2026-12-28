@@ -17,7 +17,7 @@ from __future__ import annotations
 import operator
 import re
 from collections.abc import Mapping
-from datetime import UTC, date, datetime
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Final
 
@@ -34,6 +34,7 @@ from erp_core.expressions.parser import (
     UnaryNode,
     parse,
 )
+from erp_core.time_zones import today as current_day
 
 Value = None | bool | Decimal | str | date | list["Value"] | dict[str, "Value"]
 """Values an expression can produce. Records traverse but never compare equal."""
@@ -42,7 +43,7 @@ TaggedValue = dict[str, object]
 """JSON-compatible test encoding: ``{"type": ..., "value": ...}`` (see ``to_tagged``)."""
 
 _TODAY_MISSING: Final = object()
-"""Sentinel: no ``today`` in the context, fall back to the system date."""
+"""Sentinel: no ``today`` in the context, take the day in the person's time zone."""
 
 _DATE_FORMAT: Final = re.compile(r"^([0-9]{4})-([0-9]{2})-([0-9]{2})$")
 """Strict ``YYYY-MM-DD`` accepted by ``date()`` (GRAMMAR.md §7)."""
@@ -128,7 +129,7 @@ class _Scope:
 
 def _resolve_today(raw: object) -> date:
     if raw is _TODAY_MISSING or raw is None:
-        return datetime.now(tz=UTC).date()
+        return current_day()
     if isinstance(raw, date) and not isinstance(raw, datetime):
         return raw
     if isinstance(raw, str):

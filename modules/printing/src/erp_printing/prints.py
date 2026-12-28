@@ -14,7 +14,7 @@ from __future__ import annotations
 import contextlib
 import json
 import logging
-from collections.abc import AsyncIterator, Collection
+from collections.abc import AsyncIterator, Collection, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any, Final, Literal, get_args
@@ -36,6 +36,7 @@ from erp_core.sdk import (
     update,
     update_where,
 )
+from erp_core.time_zones import current_zone
 
 __all__ = [
     "BATCH_JOB",
@@ -208,12 +209,15 @@ async def hold_off_anonymization(connection: Any, *, tenant_id: UUID) -> None:
         raise busy from exc
 
 
-async def keep_input(connection: Any, *, tenant_id: UUID, print_id: UUID, content: Any) -> None:
-    """Keep what a queued print shows until it ends."""
+async def keep_input(
+    connection: Any, *, tenant_id: UUID, print_id: UUID, content: Mapping[str, Any]
+) -> None:
+    """Keep what a queued print shows until it ends, and in whose time zone."""
+    kept = json.dumps({**content, "time_zone": current_zone().key}, default=str)
     await insert(
         connection,
         PRINT_INPUT,
-        {"print_id": print_id, "content": json.dumps(content, default=str), "created_at": NOW},
+        {"print_id": print_id, "content": kept, "created_at": NOW},
         tenant_id=tenant_id,
     )
 

@@ -26,7 +26,7 @@ from __future__ import annotations
 import json
 import uuid
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from datetime import date, datetime
+from datetime import datetime
 from typing import Annotated, Any
 from uuid import UUID
 
@@ -52,6 +52,7 @@ from erp_core.sdk import (
     update,
 )
 from erp_core.storage import require_stored, s3_settings_from_env
+from erp_core.time_zones import local_now, read_moment, short_text, today
 from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel, Field
 
@@ -626,7 +627,17 @@ async def _collect_list_rows(
             raise errors.ValidationError(
                 f"list exceeds {limit} rows (at most {MAX_LIST_ROWS}): narrow the filters"
             )
-    return rows[:limit], selected
+    timed = {field.name for field in compiled.fields if field.type == "datetime"}
+    timed |= {"created_at", "modified_at"}
+    return [_with_own_times(row, timed) for row in rows[:limit]], selected
+
+
+def _with_own_times(row: Mapping[str, Any], timed: set[str]) -> dict[str, Any]:
+    """A list prints its values as they are, so its times get their text here."""
+    return {
+        name: short_text(read_moment(str(value))) if name in timed and value is not None else value
+        for name, value in row.items()
+    }
 
 
 async def _batch_out(row: Any) -> BatchOut:
@@ -701,9 +712,9 @@ def _sample_value(field_type: str, name: str, options: dict[str, Any] | None) ->
     if field_type in ("decimal", "currency", "percent", "quantity"):
         return 1234.5
     if field_type == "date":
-        return date.today().isoformat()
+        return today().isoformat()
     if field_type == "datetime":
-        return datetime.now().replace(microsecond=0).isoformat()
+        return local_now().replace(microsecond=0).isoformat()
     if field_type == "time":
         return "14:30"
     if field_type in ("select", "multi_select"):

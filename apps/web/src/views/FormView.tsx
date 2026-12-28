@@ -1490,12 +1490,11 @@ function hasShownField(
   node: SectionViewProps["node"],
   values: Record<string, unknown>,
 ): boolean {
-  const today = new Date().toISOString().slice(0, 10);
   return (node.children ?? []).some((child) => {
     if (!("field" in child)) return true;
     const def = meta.fields.find((field) => field.name === child.field.field);
     if (def === undefined || isHiddenNode(child)) return false;
-    return shouldShowField(def.depends_on ?? null, values, { user: null, today });
+    return shouldShowField(def.depends_on ?? null, values, { user: null });
   });
 }
 
@@ -1589,9 +1588,8 @@ function FieldControlInner({
   const Widget = useWidget(entity, def.name, def.type);
   const linkExtras = useLinkExtras();
   const values = watch();
-  const today = useMemo(() => new Date().toISOString().slice(0, 10), []);
   const applies = (field: FieldDef): boolean =>
-    shouldShowField(field.depends_on ?? null, values, { user: null, today });
+    shouldShowField(field.depends_on ?? null, values, { user: null });
   if (!applies(def)) return null;
   const shownTotals = totals.filter(applies);
   if (Widget === undefined) {

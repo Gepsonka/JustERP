@@ -21,6 +21,7 @@ import {
   useI18n,
   useSessionStore,
   useUiStore,
+  WentThroughOutOfSight,
   workflowStateDef,
   forgetUnsavedChanges,
   type CommentItem,
@@ -48,6 +49,7 @@ import { useNavigate } from "react-router-dom";
 import { getApi } from "../app/api.js";
 import { recordPath } from "../app/recordPath.js";
 import { useSessionProblem } from "../app/session.js";
+import { sessionTenantsKey } from "../app/useTenantMemberships.js";
 import { failureToRepeat, isSuspension } from "../engine/writeFailure.js";
 import { ModuleWrites } from "./moduleWrites.js";
 
@@ -626,6 +628,19 @@ export function useDocumentActions({
   const hasTypedLinks = useSyncExternalStore(links.subscribe, links.all).size > 0;
   const [settlingLinks, setSettlingLinks] = useState(false);
 
+  // The form is disabled while it saves, and the browser takes the focus off
+  // what is disabled. It goes back to where the save was started.
+  const savedFrom = useRef<Element | null>(null);
+  const saving = isSubmitting || settlingLinks || sendingRest;
+  useEffect(() => {
+    const started = savedFrom.current;
+    if (saving || started === null) return;
+    savedFrom.current = null;
+    if (!isFocusLost()) return;
+    if (started instanceof HTMLElement) started.focus({ preventScroll: true });
+    if (isFocusLost()) focusStatusRegion({ preventScroll: true });
+  }, [saving]);
+
   /**
    * Take over what the server has stored. `isEdit` tells which fields hold
    * edits that are not part of it; those stay in the form.
@@ -819,6 +834,12 @@ export function useDocumentActions({
     (workflow === null || !cancelsByTransition(workflow)) &&
     (callerRights?.cancel ?? true);
 
+  /** The person's time zone can come from a company, by way of the memberships. */
+  function refreshMemberships(): void {
+    if (entity !== "core.Company") return;
+    void queryClient.invalidateQueries({ queryKey: sessionTenantsKey });
+  }
+
   async function invalidateAfterAction(): Promise<void> {
     // Every resource list/detail (linked documents included) plus this
     // document's timeline and comments: the status badge never goes stale.
@@ -891,6 +912,11 @@ export function useDocumentActions({
       }
       if (isVersionConflict(caught)) {
         setConflict(true);
+        return null;
+      }
+      if (caught instanceof WentThroughOutOfSight) {
+        pushToast({ title: caught.detail ?? caught.message, variant: "success", stays: true });
+        lookAgain();
         return null;
       }
       const { isOpen } = actionWrite(attempt.action);
@@ -991,6 +1017,7 @@ export function useDocumentActions({
   /** The Save button, and Enter in a field. */
   async function save(event?: SyntheticEvent): Promise<void> {
     event?.preventDefault();
+    savedFrom.current = globalThis.document.activeElement;
     if (!(await linksSettled())) return;
     await handleSubmit(onSubmit, noteFailure)();
   }
@@ -1060,6 +1087,7 @@ export function useDocumentActions({
         earlierSave.isStored = true;
         const later = new Set(fieldsWith(editsSince(sent).isEdit).map((field) => field.name));
         adoptSaved(stored, currentVersion, (field) => later.has(field.name));
+        refreshMemberships();
         setConflict(false);
         // The other fields hold what the server made of that save, such as a
         // new total: nobody typed it, and what was sent before is out of date.
@@ -1077,6 +1105,7 @@ export function useDocumentActions({
         return rest;
       });
       adoptSaved(saved, currentVersion, isEdit);
+      refreshMemberships();
       // Only now: a save that fails leaves a held-back update to warn about.
       setConflict(false);
       // What a field says about the saved settings follows them.
@@ -1090,6 +1119,10 @@ export function useDocumentActions({
       pushToast({ title: t("form.lifecycle.saved"), variant: "success" });
       return saved;
     } catch (caught) {
+      if (caught instanceof WentThroughOutOfSight) {
+        tellOutOfSight(caught.sent as Record<string, unknown>);
+        return null;
+      }
       if (caught instanceof ApiError && isInvalidInput(caught)) {
         const stray = applyFieldErrors(meta, caught.fieldErrors, setError, t);
         if (stray.length > 0) setServerError(stray.join(" "));
@@ -1108,7 +1141,7 @@ export function useDocumentActions({
         return null;
       }
       const refused = caught as ApiError;
-      if (refused.status === 403) {
+      if (refused.status === 403 || refused.status === 404) {
         askForRights();
         const created = createdEarlier.current;
         if (created !== null) offerRecord(created, t("write.saved_without_later"));
@@ -1141,6 +1174,34 @@ export function useDocumentActions({
     } finally {
       setSendingRest(false);
     }
+  }
+
+  /** `sent` is stored, and its record cannot be opened any more. Nothing else is known. */
+  function tellOutOfSight(sent: Record<string, unknown>): void {
+    const { isEdit, isLate } = editsSince(sent);
+    if (isLate) setServerError(t("write.saved_out_of_sight_later"));
+    else {
+      pushToast({ title: t("write.saved_out_of_sight"), variant: "success", stays: true });
+    }
+    if (settingsMode || documentId !== null) {
+      // What was sent is no edit any more; the version it made is not known.
+      const known = { ...startedFrom.current, ...sent, version: currentVersion };
+      adoptSaved(known, currentVersion ?? 0, isEdit);
+      lookAgain();
+    } else if (!isLate) {
+      takeHeldUpdate();
+      reset(initial);
+    }
+  }
+
+  /** The record is loaded again, and with it whether it can still be opened. */
+  function lookAgain(): void {
+    void queryClient.invalidateQueries({
+      queryKey:
+        settingsMode || documentId === null
+          ? settingsKeys.document(entity)
+          : resourceKeys.detail(entity, documentId),
+    });
   }
 
   /**
@@ -1216,6 +1277,7 @@ export function useDocumentActions({
     const { stored, sent } = await updates.settle();
     const { isEdit, isLate } = editsSince(sent);
     adoptSaved(stored, version, isEdit);
+    refreshMemberships();
     setConflict(false);
     askForRights();
     if (isLate) {
@@ -1241,6 +1303,7 @@ export function useDocumentActions({
     const isEdit = noteSent(payload);
     const closed = fieldsWith(isEdit);
     const created = await createOnce(payload, values, isEdit);
+    refreshMemberships();
     if (closed.length > 0) {
       offerRecord(
         createdEarlier.current ?? rememberCreated(created, payload),
@@ -1272,6 +1335,7 @@ export function useDocumentActions({
 
   /** From now on a save changes this record: another one is never made. */
   function rememberCreated(record: Document, sent: Record<string, unknown>): CreatedEarlier {
+    refreshMemberships();
     const { isEdit } = editsSince(sent);
     const updates = updatesOf(entity, String(record.id));
     const found = { record, sent, isEdit, updates, told: false };
@@ -1284,6 +1348,7 @@ export function useDocumentActions({
     stored: Document,
     sent: Record<string, unknown>,
   ): void {
+    refreshMemberships();
     found.record = stored;
     found.sent = { ...found.sent, ...sent };
     found.isEdit = editsSince(sent).isEdit;
@@ -1312,7 +1377,7 @@ export function useDocumentActions({
       // company the app does, which knows nothing of the record.
       const saysSo =
         isVersionConflict(caught) ||
-        (caught instanceof ApiError && caught.status === 403 && !isSuspension(caught));
+        (caught instanceof ApiError && [403, 404].includes(caught.status) && !isSuspension(caught));
       if (!found.told && !saysSo) {
         pushToast({ title: t("write.earlier_done"), variant: "info", stays: true });
         found.told = true;
@@ -1473,7 +1538,7 @@ export function useDocumentActions({
     setError,
     reset,
     isDirty: isDirty || hasTypedLinks,
-    isSubmitting: isSubmitting || settlingLinks || sendingRest,
+    isSubmitting: saving,
     // A running save writes the values anyway: nothing to take back yet. One
     // that still waits for a search has sent nothing, and Discard calls it off.
     canDiscard: (isDirty || hasTypedLinks) && !isSubmitting && !sendingRest && !transitioning,

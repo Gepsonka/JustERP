@@ -1,3 +1,4 @@
+import { formatDateTime, useI18n } from "@justerp/engine";
 import { Card, CardContent, CardHeader, CardTitle } from "@justerp/ui";
 import { History } from "lucide-react";
 import { type JSX, useEffect, useState } from "react";
@@ -9,6 +10,7 @@ import { createPrintingClient, type PrintLog } from "./printingApi.js";
  * the format write grant); members see a 403 instead of rows.
  */
 export function PrintLogList(): JSX.Element {
+  const { language } = useI18n();
   const [rows, setRows] = useState<PrintLog[] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -51,7 +53,9 @@ export function PrintLogList(): JSX.Element {
                   <span className="text-muted-foreground">{row.output_kind}</span>
                   <span className="text-muted-foreground">format v{row.format_version}</span>
                   {row.created_at ? (
-                    <span className="text-muted-foreground">{row.created_at}</span>
+                    <span className="text-muted-foreground">
+                      {formatDateTime(row.created_at, language)}
+                    </span>
                   ) : null}
                 </li>
               ))}

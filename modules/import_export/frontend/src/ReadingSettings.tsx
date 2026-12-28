@@ -91,6 +91,13 @@ export function ReadingSettings({
           </>
         ) : null}
       </p>
+      {helps && reading.time_zone !== null ? (
+        <p className="text-sm text-muted-foreground">
+          {t("import_export.import.reading.time_zone", {
+            zone: reading.time_zone.replaceAll("_", " "),
+          })}
+        </p>
+      ) : null}
       {helps && state === "read" ? <Samples columns={reading.columns} /> : null}
     </section>
   );
@@ -187,7 +194,7 @@ function Samples({ columns }: { columns: FileReading["columns"] }): JSX.Element 
                 {column}
               </th>
             </tr>
-            {values.map(({ row, written, read }) => (
+            {values.map(({ row, written, read, note }) => (
               <tr key={row} className="align-top">
                 <td className="pr-2 break-words tabular-nums">{written}</td>
                 <td
@@ -196,6 +203,9 @@ function Samples({ columns }: { columns: FileReading["columns"] }): JSX.Element 
                   }
                 >
                   {read ?? t("import_export.import.reading.unreadable")}
+                  {note === undefined ? null : (
+                    <span className="block text-muted-foreground">{note}</span>
+                  )}
                 </td>
               </tr>
             ))}

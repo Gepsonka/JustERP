@@ -52,6 +52,7 @@ from erp_core.modules.features import invalidate_feature_cache
 from erp_core.sdk.files import MY_FILES_PAGE
 from erp_core.sdk.language import reader_language
 from erp_core.storage import s3_settings_from_env
+from erp_core.time_zones import use_time_zone
 
 from erp_printing.batches import (
     BATCH_CHUNK_SIZE,
@@ -206,7 +207,8 @@ async def _finish(
         # A savepoint: a database error must not stop the failure from being
         # written down.
         async with asyncio.timeout(claimed.seconds), ctx.connection.transaction():
-            finished = await produce(ctx, claimed)
+            with use_time_zone(claimed.content.get("time_zone")):
+                finished = await produce(ctx, claimed)
     except PrintStoppedError:
         reason = "expired"
         logger.info("print %s was stopped", claimed.id)

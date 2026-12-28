@@ -26,6 +26,7 @@ import {
   type ReactNode,
 } from "react";
 import { isDevBuild } from "../dev-build.js";
+import { useTimeZone } from "../moments.js";
 import {
   englishCatalog,
   KERNEL_SOURCE,
@@ -219,6 +220,7 @@ export function I18nProvider({
     onLanguageChangeRef.current?.(next);
   }, []);
 
+  const zone = useTimeZone();
   const preloaded = initialMessages !== undefined;
 
   const t = useCallback(
@@ -234,7 +236,9 @@ export function I18nProvider({
           !shown.waited.has(module)
         );
       }),
-    [shown, extra, language, preloaded, catalogs],
+    // Texts hold times, and what is made with them is made anew in another zone.
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `formatMessage` reads the zone itself
+    [shown, extra, language, preloaded, catalogs, zone],
   );
 
   const moduleReady = useCallback(
