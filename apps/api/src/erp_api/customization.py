@@ -19,12 +19,13 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Any, Final
+from typing import Annotated, Any, Final
 from uuid import UUID
 
 from erp_core import errors
 from erp_core.data import NOW, In, delete, delete_where, insert, update
 from erp_core.deps import CurrentContext, TransactionContext
+from erp_core.engine import EngineHandle
 from erp_core.metadata.compiler import (
     CompiledEntity,
     CompiledField,
@@ -41,6 +42,7 @@ from erp_core.metadata.custom_fields import (
     start_clearing,
 )
 from erp_core.permissions import PermissionStore, can, forbidden, require_module_allowed
+from erp_core.registries import EngineRegistries, get_engine_registries
 from erp_core.tables import CUSTOMIZATION
 from fastapi import Depends, status
 from fastapi.routing import APIRouter
@@ -50,6 +52,9 @@ from erp_api.companies import created_by
 from erp_api.i18n import CallerLanguage
 from erp_api.models import STANDARD_COLUMNS
 from erp_api.ratelimit import require_rate_limit
+from erp_api.resource.links import check_link_values
+
+RegistriesContext = Annotated[EngineRegistries, Depends(get_engine_registries)]
 
 router = APIRouter(
     prefix="/api/v1/meta",
@@ -950,6 +955,15 @@ def _check_override(prop: str, base: Any, value: Any, *, source: str) -> None:
         raise _as_validation_error(exc, field="value") from exc
 
 
+async def _check_link_default(
+    engine: EngineHandle, document: CompiledEntity, field: CompiledField, value: Any
+) -> None:
+    """A default on a link field is held to the rule of a link in a form (#571)."""
+    if field.type == "link" and value is not None:
+        linked = document.model_copy(update={"fields": [field]})
+        await check_link_values(engine, linked, {field.name: value})
+
+
 def _compiled_field(document: CompiledEntity, field_name: Any, *, source: str) -> CompiledField:
     """Find a module-defined field; custom fields and unknown names are 400."""
     if not isinstance(field_name, str) or not field_name:
@@ -1198,7 +1212,11 @@ async def delete_view_patch(
     },
 )
 async def create_property_override(
-    entity: str, body: PropertyOverrideCreate, ctx: CurrentContext, tx: TransactionContext
+    entity: str,
+    body: PropertyOverrideCreate,
+    ctx: CurrentContext,
+    tx: TransactionContext,
+    registries: RegistriesContext,
 ) -> PropertyOverrideResponse:
     """Tighten-only: validated against the registry and the module's base value."""
     await _require_admin(entity, ctx, tx)
@@ -1215,6 +1233,9 @@ async def create_property_override(
     )
     assert isinstance(stored, dict)
     _check_override(prop, _override_base_value(prop, field), body.value, source=source)
+    if prop == "default":
+        engine = EngineHandle.for_request(ctx, tx, registries)
+        await _check_link_default(engine, document, field, body.value)
     existing = await tx.connection.fetchval(
         "select id from meta.customization where tenant_id = $5::uuid and target = $1"
         " and kind = $2 and payload->>'field' = $3 and payload->>'property' = $4",
@@ -1260,6 +1281,7 @@ async def update_property_override(
     body: PropertyOverrideUpdate,
     ctx: CurrentContext,
     tx: TransactionContext,
+    registries: RegistriesContext,
 ) -> PropertyOverrideResponse:
     """Re-check the new value against the module base (without the old row)."""
     await _require_admin(entity, ctx, tx)
@@ -1288,6 +1310,9 @@ async def update_property_override(
     base = await _document_without(entity, ctx, tx, skip_ids=[str(row["id"])])
     base_field = _compiled_field(base, field, source=source)
     _check_override(prop, _override_base_value(prop, base_field), body.value, source=source)
+    if prop == "default" and body.value != (_coerce_payload(row["payload"]) or {}).get("value"):
+        engine = EngineHandle.for_request(ctx, tx, registries)
+        await _check_link_default(engine, base, base_field, body.value)
     await update(
         tx.connection,
         CUSTOMIZATION,

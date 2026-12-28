@@ -9,6 +9,11 @@ Each module keeps its own requests in ``modules/<name>/tests/<name>_attacks.py``
     module mounts.
 ``DOCUMENTS``
     One :class:`Submittable` per record type that is submitted and cancelled.
+``DIFFERENT``
+    Optional: one :class:`Different` per setting that the two companies hold
+    other values of, so that reading the wrong company's row shows.
+``CLEANUPS``
+    Optional: one :class:`Cleanup` per scheduled job that deletes files.
 ``JOBS``
     One :class:`Job` or :class:`IdlessJob` per worker job and event handler
     (``@scheduled`` ones aside: their messages name nothing).
@@ -50,7 +55,7 @@ from uuid import UUID
 import asyncpg
 import httpx
 from erp_api.ratelimit import require_rate_limit
-from erp_core.db import get_pool
+from erp_core.db import engine_transaction_for_job, get_pool
 from erp_core.deps import RequestContext, get_request_context
 from erp_core.events import HANDLER_SPEC_ATTRIBUTE, WorkerEvent
 from erp_core.jobs import RetryPolicy
@@ -58,9 +63,9 @@ from erp_core.kernel.tenant_status import TENANT_ACTIVE, TENANT_SUSPENDED
 from erp_core.modules.activation import plan_enable
 from erp_core.modules.discovery import discover_modules, load_repo_manifests
 from erp_core.modules.lifecycle import apply_enable_plan
-from erp_core.storage import s3_settings_from_env
+from erp_core.storage import get_s3_client, s3_settings_from_env
 from erp_core.testing import create_app, create_identity_user, delete_identity_user
-from erp_worker.runner import run_event_handler, run_job_handler
+from erp_worker.runner import HandlerContext, run_event_handler, run_job_handler
 from fastapi import FastAPI
 from pypdf import PdfReader
 
@@ -239,6 +244,18 @@ class IdlessJob:
 
 
 @dataclass(frozen=True)
+class Cleanup:
+    """A ``@scheduled`` job that deletes files.
+
+    ``leave_due`` leaves a record with a file that the job has to delete now.
+    Run for A it leaves B's rows and files where they are.
+    """
+
+    handler: Callable[[HandlerContext], Awaitable[object]]
+    leave_due: Callable[[Company], Awaitable[None]]
+
+
+@dataclass(frozen=True)
 class Submittable:
     """A record type that is submitted, cancelled and amended.
 
@@ -250,6 +267,22 @@ class Submittable:
     entity: str
     draft: Callable[[Company], Awaitable[dict[str, Any]]]
     steps: tuple[str, ...] = ("submit", "cancel", "amend")
+
+
+@dataclass(frozen=True)
+class Different:
+    """A setting company B has set otherwise than company A.
+
+    Where the two agree, reading the other company's row gives the same answer.
+    ``give_b`` stores B's before A has any record of its own, so that a query
+    which forgets the company and takes the first row takes B's. ``read_a`` is what A is then
+    answered with; it has to be ``expected``, A's own.
+    """
+
+    what: str
+    give_b: Callable[[Company], Awaitable[None]]
+    read_a: Callable[[Company], Awaitable[object]]
+    expected: object
 
 
 # -- The companies ----------------------------------------------------------------
@@ -319,6 +352,12 @@ class Company:
                 json={"version": doc["version"]},
             ),
         )
+
+    async def set_settings(self, entity: str, values: Mapping[str, Any]) -> None:
+        """Change the company's settings document of one entity."""
+        url = f"/api/v1/settings/{entity}"
+        stored = await self.ok("GET", url)
+        await self.ok("PATCH", url, json={**values, "version": stored["version"]})
 
     async def once[T](self, make: Callable[[Company], Awaitable[T]]) -> T:
         """What ``make`` returns, made only the first time (master data)."""
@@ -731,7 +770,7 @@ async def _send_foreign(
         )
     # Here, not only at the end: the next request may write over it.
     new = (await world.rows.read(world.a)) - held
-    problems += [f"{label}: {found}" for found in _pointing_at_b(new, b_only, keeps)]
+    problems += [f"{label}: {found}" for found in _pointing_at_b(world, new, b_only, keeps)]
     return problems
 
 
@@ -853,18 +892,23 @@ def without_known(problems: list[str], known: Known | None, route: str) -> list[
 
 
 def _pointing_at_b(
-    rows: Counter[tuple[str, str]], theirs: set[str], keeps: frozenset[str]
+    world: World, rows: Counter[tuple[str, str]], theirs: set[str], keeps: frozenset[str]
 ) -> list[str]:
-    """The rows of A among ``rows`` that hold an id of B's.
+    """The rows of A among ``rows`` that hold something of B's.
 
     Only a value that is the id counts. A filter A typed, kept as text, may
-    name it, and so may the ``keeps`` tables. The journals are left out: what
-    they copy is a row that is looked at itself.
+    name it. The journals and the ``keeps`` tables write down what was asked, so
+    an id that A sent may stand there too, but nothing else of B's: not an id A
+    never had, and not B's name. An event carries what the code puts into it.
     """
     problems = []
     for table, row in rows:
         found = theirs.intersection(_values(json.loads(row)))
-        if found and table not in keeps and not table.startswith(_JOURNALS):
+        if table in keeps or table.startswith(_JOURNALS):
+            found -= world.sent
+            if world.b.marker in row:
+                problems.append(f"A's row in {table} has B's name: {row[:400]}")
+        if found:
             problems.append(f"A's row in {table} names B's {sorted(found)}: {row[:400]}")
     return problems
 
@@ -872,7 +916,7 @@ def _pointing_at_b(
 async def held_by_a(world: World, keeps: frozenset[str] = frozenset()) -> list[str]:
     """B's ids stored in A's rows: a link across companies that was accepted."""
     rows = await world.rows.read(world.a)
-    return _pointing_at_b(rows, await ids_of_b_only(world), keeps)
+    return _pointing_at_b(world, rows, await ids_of_b_only(world), keeps)
 
 
 # -- Another company's records ----------------------------------------------------
@@ -988,6 +1032,41 @@ def _work(rows: Counter[tuple[str, str]]) -> Counter[tuple[str, str]]:
 SUSPENDED_B = "B's id while B is suspended"
 
 
+def _files_of(company: Company) -> set[str]:
+    """The stored objects whose key names the company."""
+    settings = s3_settings_from_env()
+    pages = get_s3_client(settings).get_paginator("list_objects_v2")
+    return {
+        entry["Key"]
+        for page in pages.paginate(Bucket=settings.bucket)
+        for entry in page.get("Contents", [])
+        if str(company.tenant_id) in entry["Key"]
+    }
+
+
+async def run_cleanup(world: World, cleanup: Cleanup) -> list[str]:
+    """A cleanup run for A removes nothing of B's, though B's record is as due."""
+    name = f"cleanup {cleanup.handler.__module__}.{cleanup.handler.__name__}"
+    await cleanup.leave_due(world.a)
+    await cleanup.leave_due(world.b)
+    before_b = await world.rows.read(world.b)
+    files_a, files_b = _files_of(world.a), _files_of(world.b)
+    assert files_b, f"{name}: B has no file to lose"
+    async with engine_transaction_for_job(tenant_id=world.a.tenant_id, pool=await get_pool()) as tx:
+        await cleanup.handler(
+            HandlerContext(tenant_id=world.a.tenant_id, event_id=None, connection=tx.connection)
+        )
+    problems: list[str] = []
+    changed = _difference(before_b, await world.rows.read(world.b))
+    if changed:
+        problems.append(f"{name}: B's rows changed:\n{changed}")
+    if gone := files_b - _files_of(world.b):
+        problems.append(f"{name}: B's files are gone: {sorted(gone)}")
+    if not files_a - _files_of(world.a):
+        problems.append(f"{name}: it removed no file of A's: proves nothing")
+    return problems
+
+
 async def run_job_attack(world: World, job: Job) -> list[str]:
     """A message of A with B's record does what one with a made-up one does: nothing."""
     name = f"job {job.handler.__module__}.{job.handler.__name__}"
@@ -1004,6 +1083,7 @@ async def run_job_attack(world: World, job: Job) -> list[str]:
         ("B's id", theirs),
         (SUSPENDED_B, theirs),
     ):
+        world.sent.add(value)
         sent = len(outbox)
         if label == SUSPENDED_B:
             async with suspended(world, world.b):

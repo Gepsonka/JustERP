@@ -15,15 +15,18 @@ reading requests have to answer as before.
 from __future__ import annotations
 
 import importlib
+import json
 import pkgutil
 import re
 import sys
 import traceback
 import uuid
+from collections import Counter
 from collections.abc import AsyncIterator, Callable, Iterator, Mapping
 from dataclasses import dataclass, replace
 from functools import cache
-from typing import Any, get_args, get_origin
+from types import SimpleNamespace
+from typing import Any, cast, get_args, get_origin
 from uuid import UUID
 
 import asyncpg
@@ -49,7 +52,9 @@ from isolation_kit import (
     SUCCESS,
     Attack,
     Call,
+    Cleanup,
     Company,
+    Different,
     IdlessJob,
     Job,
     Known,
@@ -60,6 +65,7 @@ from isolation_kit import (
     SharedNames,
     Submittable,
     World,
+    _pointing_at_b,
     add_records,
     app_as,
     build_call,
@@ -67,6 +73,7 @@ from isolation_kit import (
     held_by_a,
     make_company,
     run_attack,
+    run_cleanup,
     run_job_attack,
     unaffected_by,
     without_known,
@@ -208,6 +215,24 @@ def _shipped_names() -> set[str]:
     return names
 
 
+def test_what_a_row_of_a_may_say_of_b() -> None:
+    """An id A sent may be written down in a journal or a ``keeps`` table, no more."""
+    sent, unsent = str(uuid.uuid4()), str(uuid.uuid4())
+    a = cast("Company", SimpleNamespace())
+    b = cast("Company", SimpleNamespace(marker="Bmark"))
+    world = World(a, b, cast("Rows", None), cast("asyncpg.Connection", None), sent={sent})
+
+    def found(table: str, **row: str) -> list[str]:
+        rows = Counter([(table, json.dumps(row))])
+        return _pointing_at_b(world, rows, {sent, unsent}, frozenset({"x.kept"}))
+
+    for table in ("events.outbox", "audit.log", "x.kept"):
+        assert not found(table, asked=sent)
+        assert found(table, asked=unsent)
+        assert found(table, note="about Bmark")
+    assert found("x.other", asked=sent)
+
+
 def test_every_module_route_is_attacked() -> None:
     entries: dict[str, list[Entry]] = {}
     for module in ATTACKED:
@@ -291,6 +316,14 @@ def _jobs(module: str) -> list[Job | IdlessJob]:
     return list(getattr(_attacks(module), "JOBS", []))
 
 
+def _cleanups(module: str) -> list[Cleanup]:
+    return list(getattr(_attacks(module), "CLEANUPS", []))
+
+
+def _different(module: str) -> list[Different]:
+    return list(getattr(_attacks(module), "DIFFERENT", []))
+
+
 def _worker_functions() -> set[Callable[..., Any]]:
     """Every job and event handler in the module and worker packages.
 
@@ -345,11 +378,19 @@ async def world() -> AsyncIterator[World]:
         made = None
         try:
             modules = sorted(load_repo_manifests(MODULES))
-            companies.append(await make_company(admin, "A", modules))
+            a = await make_company(admin, "A", modules)
+            companies.append(a)
             # The same administrator: a check of the user hides nothing.
-            companies.append(await make_company(admin, "B", modules, companies[0].user_id))
+            b = await make_company(admin, "B", modules, a.user_id)
+            companies.append(b)
             _forget_caches()
-            made = World(companies[0], companies[1], await Rows.of(admin), admin)
+            # B's own settings, stored before A has any: a query that forgets
+            # the company meets B's row first, and, for what both got when they
+            # were made, B's after A's.
+            for module in ATTACKED:
+                for setting in _different(module):
+                    await setting.give_b(b)
+            made = World(a, b, await Rows.of(admin), admin)
             yield made
         finally:
             await close_pool()
@@ -415,7 +456,10 @@ def _only_shared_names(spec: SharedNames) -> Prepare:
 
 
 def _kept() -> frozenset[str]:
-    """The tables any attack writes B's ids in: the tests share the companies."""
+    """The tables any attack writes B's ids in: for the check of all of A's rows.
+
+    The tests share the companies, so a row of one attack is still there later.
+    """
     return frozenset(
         spec.keeps
         for module in ATTACKED
@@ -473,6 +517,15 @@ async def _others_add(world: World, module: str) -> list[str]:
     return await add_records(company, routes, documents)
 
 
+# Before the attacks: A has nothing yet that could stand in for B's row.
+@pytest.mark.db
+@pytest.mark.asyncio(loop_scope="module")
+@pytest.mark.parametrize("module", [name for name in ATTACKED if _different(name)])
+async def test_a_company_is_answered_with_its_own_settings(world: World, module: str) -> None:
+    for setting in _different(module):
+        assert await setting.read_a(world.a) == setting.expected, f"not A's own {setting.what}"
+
+
 @pytest.mark.db
 @pytest.mark.asyncio(loop_scope="module")
 @pytest.mark.parametrize("module", ATTACKED)
@@ -499,7 +552,9 @@ async def test_the_routes_of_a_module_hold_against_another_company(
                     spec.status,
                     aliases=aliases,
                     done=None if isinstance(spec, SharedNames) else spec.done,
-                    keeps=_kept(),
+                    keeps=frozenset(
+                        {spec.keeps} if isinstance(spec, Attack) and spec.keeps else ()
+                    ),
                 )
             except Exception:  # noqa: BLE001 - one broken preparation hides no other route
                 found.append(_failure(spec.route))
@@ -528,6 +583,18 @@ async def test_the_jobs_of_a_module_hold_against_another_company(world: World, m
             except Exception:  # noqa: BLE001 - one broken preparation hides no other job
                 problems.append(_failure(f"job {job.handler.__name__}"))
     problems += await _links_to_b(world)
+    assert not problems, "\n\n".join(problems)
+
+
+@pytest.mark.db
+@pytest.mark.asyncio(loop_scope="module")
+@pytest.mark.parametrize("module", [name for name in ATTACKED if _cleanups(name)])
+async def test_the_cleanups_of_a_module_delete_nothing_of_another_company(
+    world: World, module: str
+) -> None:
+    problems: list[str] = []
+    for cleanup in _cleanups(module):
+        problems += await run_cleanup(world, cleanup)
     assert not problems, "\n\n".join(problems)
 
 
