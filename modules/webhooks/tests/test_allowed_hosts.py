@@ -68,6 +68,7 @@ def test_the_address_stays_closed_for_every_other_target(names: Names, host: str
         "::ffff:169.254.169.254",
         "fe80::a9fe:a9fe",
         "fd00:ec2::254",
+        "fd00:ec2::23",
         "fd20:ce::254",
         "100.100.100.200",
         "192.0.0.192",
@@ -79,6 +80,15 @@ def test_the_address_stays_closed_for_every_other_target(names: Names, host: str
 def test_an_allowed_name_never_leads_to_the_credentials_of_a_cloud(names: Names, ip: str) -> None:
     names("172.29.5.4", ip)
     with pytest.raises(SSRFError, match="blocked address"):
+        resolve_and_check("receiver.internal", 443, ALLOWED)
+
+
+@pytest.mark.parametrize(
+    "ip", ["100.64.0.5", "::ffff:100.64.0.5", "192.0.2.1", "198.18.0.1", "240.0.0.1", "2001:db8::1"]
+)
+def test_an_allowed_name_opens_no_reserved_address(names: Names, ip: str) -> None:
+    names("172.29.5.4", ip)
+    with pytest.raises(SSRFError, match="reserved"):
         resolve_and_check("receiver.internal", 443, ALLOWED)
 
 

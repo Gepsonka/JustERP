@@ -60,10 +60,11 @@ MAX_RESPONSE_LOG_BYTES: Final[int] = 4000
 
 #: Where clouds hand out credentials to whoever asks, outside the link-local
 #: range that is refused as a whole (AWS and Google over IPv6, Alibaba, Oracle, Azure).
-_METADATA: Final = frozenset(
-    ipaddress.ip_address(text)
+#: AWS has several services in its range; ``::23`` hands out those of a pod.
+_METADATA: Final = tuple(
+    ipaddress.ip_network(text)
     for text in (
-        "fd00:ec2::254",
+        "fd00:ec2::/32",
         "fd20:ce::254",
         "100.100.100.200",
         "192.0.0.192",
@@ -179,7 +180,7 @@ def check_ip_allowed(ip_text: str, allowed: frozenset[str]) -> str | None:
         address = address.ipv4_mapped
     if _matches_allowed_ip(address, allowed):
         return None
-    if address in _METADATA:
+    if any(address in network for network in _METADATA):
         return "metadata"
     if address.is_unspecified:
         return "unspecified"

@@ -322,6 +322,7 @@ Values from your data that a database error quotes are replaced by
 ## First boot
 
 ```bash
+cd build   # what `erp build` wrote; the repository's own Compose file is for development
 docker compose up -d --build --wait   # db, migrate (platform + modules), auth, api, worker, web
 # The CLI from the backend image, on the compose network (the sidecar is `auth`):
 docker compose run --rm --entrypoint erp \
