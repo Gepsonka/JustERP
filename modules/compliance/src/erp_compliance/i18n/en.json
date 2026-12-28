@@ -78,7 +78,7 @@
   "compliance.anonymization.kept": "{count, plural, one {# record stays as it was issued, with its files} other {# records stay as they were issued, with their files}}. The personal data goes automatically after the day shown:",
   "compliance.anonymization.kept_row": "{name}: until {until} ({reason})",
   "compliance.anonymization.kept_more": "and {count, plural, one {# more} other {# more}}",
-  "compliance.anonymization.kept_count": "{count, plural, one {# issued record stays} other {# issued records stay}} until the law no longer requires {count, plural, one {it} other {them}}.",
+  "compliance.anonymization.kept_count": "{count, plural, one {# issued record stays} other {# issued records stay}} for as long as the law requires.",
   "compliance.anonymization.module_off": "The records of {module} are not reached, because the module is switched off. They can still hold the person's data. Switch the module on and preview again.",
   "compliance.anonymization.module.invoicing": "Invoicing"
 }
