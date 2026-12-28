@@ -104,7 +104,13 @@ must hold the key as well; without webhooks set
 `externalSecrets.backend.webhookSecretKey: null`.
 
 For object storage, point `s3` at any S3 endpoint or enable the bundled
-RustFS subchart (`rustfs.enabled: true`).
+RustFS subchart (`rustfs.enabled: true`). Browsers upload and download files directly
+there. The subchart's service has no address outside the cluster, so with it add an
+ingress route to the service `<release>-rustfs`, port 9000, and set
+`s3.publicUrl` to the route's address and `rustfs.corsAllowedOrigins` to the app's
+address. More in [Files](self-hosting.md#files).
+
+The mail relay is `auth.smtp`; the sign-in service and the workers use the same one.
 
 ## Worker health
 

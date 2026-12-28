@@ -137,7 +137,8 @@ auth:
   trustedProxies: ""
   # -- Extra browser origins allowed to call `/auth` (comma-separated).
   trustedOrigins: ""
-  # -- Outgoing mail (verification and recovery). Empty host: no mail.
+  # -- Outgoing mail (verification, recovery and the workers'
+  # notifications). Empty host: no mail.
   # Username and password come from `auth.secretRef` keys
   # `JUSTERP_SMTP_USERNAME` / `JUSTERP_SMTP_PASSWORD` when present.
   smtp:
@@ -174,6 +175,10 @@ auth:
 s3:
   # -- S3 endpoint. Empty with `rustfs.enabled: true` uses the subchart.
   endpointUrl: ""
+  # -- Where browsers reach the storage, when that is not the endpoint: they
+  # upload and download there directly. Needed with `rustfs.enabled: true`,
+  # whose service has no address outside the cluster.
+  publicUrl: ""
   bucket: justerp
   region: us-east-1
   accessKey:
@@ -201,6 +206,8 @@ rustfs:
     repository: rustfs/rustfs
     tag: 1.0.4
     pullPolicy: IfNotPresent
+  # -- The app's address, from which browsers may upload files.
+  corsAllowedOrigins: ""
   storage:
     size: 10Gi
     storageClassName: ""

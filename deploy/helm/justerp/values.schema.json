@@ -117,6 +117,9 @@
         "endpointUrl": {
           "type": "string"
         },
+        "publicUrl": {
+          "type": "string"
+        },
         "bucket": {
           "type": "string"
         },

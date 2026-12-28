@@ -53,6 +53,7 @@ jobs:
       standard: true
       upgrade: true
       selfhost: true
+      distribution: true
       openapi: true
       base: ""
       head: ""
