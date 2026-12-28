@@ -23,9 +23,13 @@ import { getApi } from "../app/api.js";
  * the modules installed at run time and the features (issue #624).
  */
 function refreshPages(queryClient: QueryClient): void {
-  void queryClient.invalidateQueries({ queryKey: navigationKeys.all });
-  void queryClient.invalidateQueries({ queryKey: frontendModulesKeys.all });
-  void queryClient.invalidateQueries({ queryKey: featureKeys.all });
+  for (const queryKey of [navigationKeys.all, frontendModulesKeys.all, featureKeys.all]) {
+    // Cancelled first: a first answer still on its way would be waited for and taken, though
+    // it tells of the modules as they were before.
+    void queryClient
+      .cancelQueries({ queryKey })
+      .then(() => queryClient.invalidateQueries({ queryKey }));
+  }
 }
 
 /**
