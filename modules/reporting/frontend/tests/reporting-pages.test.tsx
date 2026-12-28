@@ -164,7 +164,7 @@ describe("ReportViewerPage", () => {
       fireEvent.change(await screen.findByLabelText(/since/), {
         target: { value: "2026-07-01T10:00" },
       });
-      await userEvent.click(screen.getByRole("button", { name: "Run" }));
+      await userEvent.click(await screen.findByRole("button", { name: "Run" }));
       await waitFor(() => expect(sent.at(-1)).toEqual({ since: "2026-07-01T00:30:00+00:00" }));
       expect(await screen.findByText(/7:30/)).toBeInTheDocument();
       // A day is a day everywhere.
