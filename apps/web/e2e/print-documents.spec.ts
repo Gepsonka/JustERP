@@ -13,7 +13,12 @@ import {
 } from "../src/test/fixtures.js";
 import { stubEmptyActivity } from "./activity-stubs.js";
 import { stubAuth } from "./auth-stubs.js";
-import { stubBrandingEmpty, stubFeatureVerdicts, stubSharesDenied } from "./fixtures.js";
+import {
+  stubBrandingEmpty,
+  stubFeatureVerdicts,
+  stubFrontendModulesEmpty,
+  stubSharesDenied,
+} from "./fixtures.js";
 import { expect, test } from "./hermetic.js";
 
 const ENTITY = "test.Customer";
@@ -52,6 +57,7 @@ async function installBackend(page: Page, setup: Setup = {}): Promise<{ sent: un
     if (pathname.includes("/views/")) return json(route, customerListView);
     return json(route, customerMeta);
   });
+  await stubFrontendModulesEmpty(page);
   await page.route("**/api/v1/resource/**", (route) => {
     const id = new URL(route.request().url()).pathname.split("/").at(-1);
     const record = customerRecords.find((item) => item.id === id);

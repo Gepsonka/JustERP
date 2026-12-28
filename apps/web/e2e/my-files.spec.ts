@@ -1,7 +1,7 @@
 import type { Page, Route } from "@playwright/test";
 import { customerListView, customerMeta } from "../src/test/fixtures.js";
 import { stubAuth } from "./auth-stubs.js";
-import { stubFeatureVerdicts } from "./fixtures.js";
+import { stubFeatureVerdicts, stubFrontendModulesEmpty } from "./fixtures.js";
 import { expect, test } from "./hermetic.js";
 
 function json(route: Route, status: number, body: unknown): Promise<void> {
@@ -38,6 +38,7 @@ async function installBackend(page: Page): Promise<void> {
   await page.route("**/api/v1/meta/**", (route) =>
     json(route, 200, route.request().url().includes("/views/") ? customerListView : customerMeta),
   );
+  await stubFrontendModulesEmpty(page);
   await page.route("**/api/v1/resource/**", (route) =>
     json(route, 200, { items: [], next_cursor: null }),
   );

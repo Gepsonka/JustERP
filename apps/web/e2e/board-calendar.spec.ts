@@ -10,7 +10,7 @@ import {
 } from "../src/test/fixtures.js";
 import { stubEmptyActivity } from "./activity-stubs.js";
 import { stubAuth } from "./auth-stubs.js";
-import { stubShellBoot, stubThemeMode } from "./fixtures.js";
+import { stubFrontendModulesEmpty, stubShellBoot, stubThemeMode } from "./fixtures.js";
 import { expect, test } from "./hermetic.js";
 
 const CUSTOMER = "test.Customer";
@@ -153,6 +153,7 @@ export async function installBackend(
     if (view === undefined) return json(route, 404, { title: "not found" });
     return json(route, 200, view, { ETag: '"1:abc"' });
   });
+  await stubFrontendModulesEmpty(page);
 
   await page.route("**/api/v1/resource/**", async (route) => {
     const url = new URL(route.request().url());

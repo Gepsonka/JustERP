@@ -1,7 +1,7 @@
 import type { Page, Route } from "@playwright/test";
 import { stubEmptyActivity } from "./activity-stubs.js";
 import { stubAuth } from "./auth-stubs.js";
-import { stubFeatureVerdicts } from "./fixtures.js";
+import { stubFeatureVerdicts, stubFrontendModulesEmpty } from "./fixtures.js";
 import { expect, test } from "./hermetic.js";
 
 const YEAR_ID = "11111111-1111-1111-1111-111111111111";
@@ -101,6 +101,7 @@ async function installBackend(page: Page, state: CloseState): Promise<void> {
     if (url.pathname.endsWith("/views/form")) return json(route, 200, YEAR_FORM_VIEW);
     return json(route, 200, YEAR_META);
   });
+  await stubFrontendModulesEmpty(page);
   await page.route("**/api/v1/resource/**", async (route) => {
     const url = new URL(route.request().url());
     if (url.pathname.endsWith(`/resource/accounting.FiscalYear/${YEAR_ID}`)) {

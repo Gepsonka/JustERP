@@ -1,6 +1,7 @@
 import type { Page, Route } from "@playwright/test";
 import { customerFormView, customerListView, customerMeta } from "../src/test/fixtures.js";
 import { stubAuth } from "./auth-stubs.js";
+import { stubFrontendModulesEmpty } from "./fixtures.js";
 import { expect, test } from "./hermetic.js";
 
 const ENTITY = "test.Customer";
@@ -50,6 +51,7 @@ function installBackend(page: Page): { posted: { body: string; mentions: string[
     if (url.pathname.endsWith("/views/list")) return json(route, 200, customerListView);
     return json(route, 200, customerMeta);
   });
+  void stubFrontendModulesEmpty(page);
 
   // Generic fallback first: Playwright gives precedence to the most
   // recently registered matching route, so specific routes below win.

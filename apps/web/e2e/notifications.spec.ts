@@ -2,7 +2,7 @@ import type { Page, Route } from "@playwright/test";
 import { customerFormView, customerListView, customerMeta } from "../src/test/fixtures.js";
 import { stubEmptyActivity } from "./activity-stubs.js";
 import { stubAuth } from "./auth-stubs.js";
-import { stubFeatureVerdicts } from "./fixtures.js";
+import { stubFeatureVerdicts, stubFrontendModulesEmpty } from "./fixtures.js";
 import { expect, test } from "./hermetic.js";
 
 const ENTITY = "test.Customer";
@@ -78,6 +78,7 @@ async function installBackend(page: Page): Promise<{
     if (url.pathname.endsWith("/views/list")) return json(route, 200, customerListView);
     return json(route, 200, customerMeta);
   });
+  await stubFrontendModulesEmpty(page);
   await stubEmptyActivity(page);
   // Specific meta endpoints after the generic catch-all (later
   // registrations win): navigation for the shell menu and features for

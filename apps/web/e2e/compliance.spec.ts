@@ -1,6 +1,6 @@
 import type { Page, Route } from "@playwright/test";
 import { stubAuth } from "./auth-stubs.js";
-import { stubBrandingEmpty, stubFeatureVerdicts } from "./fixtures.js";
+import { stubBrandingEmpty, stubFeatureVerdicts, stubFrontendModulesEmpty } from "./fixtures.js";
 import { expect, test } from "./hermetic.js";
 
 /**
@@ -31,6 +31,7 @@ async function installBackend(page: Page): Promise<{ refused: string[]; storage:
     json(route, [{ id: "tenant-1", name: "Acme", slug: "acme", current: true }]),
   );
   await page.route("**/api/v1/meta/**", (route) => json(route, { mode: "light" }));
+  await stubFrontendModulesEmpty(page);
   await page.route("**/api/v1/meta/navigation", (route) =>
     json(route, {
       navigation: [

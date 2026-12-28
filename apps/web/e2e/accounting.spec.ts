@@ -1,7 +1,7 @@
 import type { Page, Route } from "@playwright/test";
 import { stubEmptyActivity } from "./activity-stubs.js";
 import { stubAuth } from "./auth-stubs.js";
-import { stubFeatureVerdicts } from "./fixtures.js";
+import { stubFeatureVerdicts, stubFrontendModulesEmpty } from "./fixtures.js";
 import { expect, test } from "./hermetic.js";
 
 function json(route: Route, status: number, body: unknown): Promise<void> {
@@ -268,6 +268,7 @@ async function installBackend(page: Page): Promise<void> {
     }
     return json(route, 200, {});
   });
+  await stubFrontendModulesEmpty(page);
   await stubEmptyActivity(page);
   // No navigation paths are stubbed here: the manifest (`module.yaml`
   // `path:` entries, asserted in `definition.test.ts`) is what ships the

@@ -2,6 +2,7 @@ import type { Page, Route } from "@playwright/test";
 import { customerListView, customerMeta } from "../src/test/fixtures.js";
 import { stubEmptyActivity } from "./activity-stubs.js";
 import { stubAuth } from "./auth-stubs.js";
+import { stubFrontendModulesEmpty } from "./fixtures.js";
 import { expect, test } from "./hermetic.js";
 
 /** Metadata with no groupable `select` field: contributes no chart. */
@@ -53,6 +54,7 @@ async function installHomeBackend(page: Page, groups: HomeGroups[]): Promise<voi
     if (url.pathname.includes("/meta/crm.Note")) return json(route, 200, NOTE_META);
     return json(route, 200, customerMeta);
   });
+  await stubFrontendModulesEmpty(page);
   await page.route("**/api/v1/resource/**", async (route) => {
     const url = new URL(route.request().url());
     if (url.pathname.endsWith("/aggregate")) {

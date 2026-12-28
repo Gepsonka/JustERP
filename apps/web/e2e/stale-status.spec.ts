@@ -7,6 +7,7 @@ import {
 } from "../src/test/fixtures.js";
 import { stubEmptyActivity } from "./activity-stubs.js";
 import { stubAuth } from "./auth-stubs.js";
+import { stubFrontendModulesEmpty } from "./fixtures.js";
 import { expect, test } from "./hermetic.js";
 
 interface FakeState {
@@ -62,6 +63,7 @@ async function installBackend(page: Page, state: FakeState): Promise<void> {
     if (viewType === "form") return json(route, 200, customerFormView);
     return json(route, 200, customerListView);
   });
+  await stubFrontendModulesEmpty(page);
 
   await page.route("**/api/v1/resource/**", async (route) => {
     const url = new URL(route.request().url());

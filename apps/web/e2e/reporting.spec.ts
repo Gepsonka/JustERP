@@ -1,6 +1,6 @@
 import type { Page, Route } from "@playwright/test";
 import { stubAuth } from "./auth-stubs.js";
-import { stubFeatureVerdicts } from "./fixtures.js";
+import { stubFeatureVerdicts, stubFrontendModulesEmpty } from "./fixtures.js";
 import { expect, test } from "./hermetic.js";
 
 function json(route: Route, status: number, body: unknown): Promise<void> {
@@ -67,6 +67,7 @@ async function installBackend(page: Page): Promise<{ exportPosts: unknown[] }> {
     if (url.pathname.endsWith("/meta/navigation")) return route.fallback();
     return json(route, 200, {});
   });
+  await stubFrontendModulesEmpty(page);
   await page.route("**/api/v1/meta/navigation", async (route) =>
     json(route, 200, {
       navigation: [

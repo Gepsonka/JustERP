@@ -1,6 +1,6 @@
 import type { Page, Route } from "@playwright/test";
 import { stubAuth } from "./auth-stubs.js";
-import { stubFeatureVerdicts } from "./fixtures.js";
+import { stubFeatureVerdicts, stubFrontendModulesEmpty } from "./fixtures.js";
 import { expect, test } from "./hermetic.js";
 
 /** Amounts in four currencies on a phone, in both languages (issue #539). */
@@ -43,6 +43,7 @@ async function openDashboard(page: Page, language: "en" | "hu"): Promise<void> {
     json(route, [{ id: "tenant-1", name: "Acme", slug: "acme", current: true }]),
   );
   await page.route("**/api/v1/meta/**", (route) => json(route, {}));
+  await stubFrontendModulesEmpty(page);
   await page.route("**/api/v1/meta/navigation", (route) =>
     json(route, { navigation: [], enabled_modules: ["reporting"] }),
   );

@@ -2,7 +2,7 @@ import type { Page, Route } from "@playwright/test";
 import { settingsFormView, settingsMeta, settingsRecord } from "../src/test/fixtures.js";
 import { stubEmptyActivity } from "./activity-stubs.js";
 import { stubAuth } from "./auth-stubs.js";
-import { stubShellBoot, stubThemeMode } from "./fixtures.js";
+import { stubFrontendModulesEmpty, stubShellBoot, stubThemeMode } from "./fixtures.js";
 import { expect, test } from "./hermetic.js";
 
 const ENTITY = "test.Settings";
@@ -42,6 +42,7 @@ async function installBackend(page: Page, state: SettingsState): Promise<void> {
     }
     return json(route, 200, settingsMeta, { ETag: '"1:abc"' });
   });
+  await stubFrontendModulesEmpty(page);
   // Registered after the meta catch-all: Playwright gives precedence to
   // the most recently registered matching route, so this wins over the
   // `**` above (same pattern as the activity specs).
