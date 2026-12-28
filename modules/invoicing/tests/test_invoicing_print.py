@@ -307,6 +307,54 @@ async def test_a_country_pack_gives_the_reason_for_zero(
     assert _total(page, "Tax") == Decimal(stored["tax_total"]) == 270
 
 
+async def test_the_reason_is_in_the_language_of_the_invoice_and_stays_as_issued(
+    hu_tenant: dict[str, Any], printing_tenant: dict[str, Any]
+) -> None:
+    app = app_for(hu_tenant["users"]["admin"], ("Tenant Admin",))
+    settings = "/api/v1/settings/core.TaxSettings"
+    version = (await api_request(app, "GET", settings)).json()["version"]
+    chosen = await api_request(app, "PATCH", settings, json={"version": version, "provider": "hu"})
+    assert chosen.status_code == 200, chosen.text
+    line = {"qty": "1", "rate": "500", "tax_rate": None}
+    lines = [
+        {"item": "Work", "tax_category": "exempt", **line},
+        {"item": "Lesson", "tax_category": "exempt_activity", **line},
+        {"item": "Scrap", "tax_category": "reverse_charge", **line},
+    ]
+
+    async def issued() -> dict[str, Any]:
+        draft = await seed_invoice(
+            app, SALES_INVOICE, lines=lines, tax_country="HU", party_country="HU"
+        )
+        return await _submitted(app, SALES_INVOICE, draft)
+
+    english = [
+        "0% \u2013 Small business VAT exemption (AAM)",
+        "0% \u2013 VAT-exempt activity (TAM)",
+        "Reverse charge",
+    ]
+    hungarian = [
+        "0% \u2013 Alanyi adómentes (AAM)",
+        "0% \u2013 Tárgyi adómentes (TAM)",
+        "Fordított adózás",
+    ]
+
+    async def reasons(invoice: dict[str, Any]) -> list[str]:
+        rows = _rows(await _page(app, SALES_INVOICE, invoice["id"]))
+        first = [row[0] for row in rows if len(row) == 3]
+        return first[1:]  # without the heading
+
+    old = await issued()
+    assert await reasons(old) == english
+    await _speak(hu_tenant["tenant_id"], "hu")
+    assert await reasons(await issued()) == hungarian
+    # What was issued in English keeps its reasons, whatever is spoken now.
+    assert [row.partition(" \u2013 ")[2] for row in (await reasons(old))[:2]] == [
+        row.partition(" \u2013 ")[2] for row in english[:2]
+    ]
+    assert (await reasons(old))[2].endswith("Reverse charge")
+
+
 async def test_a_reverse_charge_is_not_printed_as_a_rate(
     hu_tenant: dict[str, Any], printing_tenant: dict[str, Any]
 ) -> None:
@@ -332,7 +380,7 @@ async def test_a_reverse_charge_is_not_printed_as_a_rate(
     rows = {row[0]: row for row in _rows(page)}
     assert rows["Chair"][-2] == "Reverse charge"
     assert rows["Fee"][-2] == "27%"
-    [taxed] = [row for name, row in rows.items() if name.startswith("Ford\u00edtott")]
+    taxed = rows["Reverse charge"]
     assert _number(taxed[1]) == 100
     assert taxed[2] == "Reverse charge"
     assert _total(page, "Tax") == Decimal(stored["tax_total"]) == 27

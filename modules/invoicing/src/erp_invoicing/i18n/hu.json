@@ -186,6 +186,7 @@
   "invoicing.error.nothing_to_invoice": "{document}: nincs több számlázható mennyiség.{taken_by, select, drafts { Piszkozatok foglalják le: {drafts}.} some { Piszkozatok foglalják le: {drafts} és továbbiak.} others { Más bizonylatok foglalják le.} other {}}",
   "invoicing.error.over_billed": "A mennyiség több, mint amennyi {source, select, sales_order {az értékesítési rendelés} delivery_note {a szállítólevél} purchase_order {a beszerzési rendelés} other {a beszerzési átvétel}} soráról még számlázható: {left}.{taken_by, select, drafts { Piszkozatok foglalják le: {drafts}.} some { Piszkozatok foglalják le: {drafts} és továbbiak.} others { Más bizonylatok foglalják le.} other {}}",
   "invoicing.error.unknown_source_line": "A kijelölés {line}. sora nem {source, select, sales_order {ezen az értékesítési rendelésen} delivery_note {ezen a szállítólevélen} purchase_order {ezen a beszerzési rendelésen} other {ezen a beszerzési átvételen}} szerepel.",
+  "invoicing.error.source_not_found": "Nincs ilyen bizonylat, vagy Önnek nincs hozzáférése.",
   "invoicing.error.below_base_unit": "A végösszeg kisebb, mint az alapdeviza ({currency}) legkisebb egysége, ezért a főkönyv nem tudja kimutatni a tartozást. Számlázza ezeket a sorokat más sorokkal együtt, egy számlán.",
   "invoicing.error.only_left": "Még számlázható: {left}.",
   "invoicing.print.bank_account_number": "Számlaszám",

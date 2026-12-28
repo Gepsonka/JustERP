@@ -38,12 +38,10 @@ hook re-checks it under the same lock, so nothing is ever invoiced twice.
 
 from __future__ import annotations
 
-import json
-from collections.abc import Collection, Mapping
+from collections.abc import Mapping
 from datetime import date
 from decimal import Decimal
-from itertools import batched
-from typing import Annotated, Any, Final, Literal
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from erp_core import errors
@@ -56,7 +54,6 @@ from erp_core.sdk import (
     create_document,
     ensure_document_right,
     get_engine_registries,
-    list_documents,
     read_document,
 )
 from erp_core.sdk.http import repeat_safe
@@ -68,6 +65,7 @@ from erp_invoicing.currency import DEFAULT_CURRENCY, resolve_base_currency
 from erp_invoicing.hints import draft_hints
 from erp_invoicing.kinds import INVOICE_SETTINGS, PURCHASE_INVOICE, SALES_INVOICE
 from erp_invoicing.ledger_currency import ledger_has_entries
+from erp_invoicing.source_access import readable
 from erp_invoicing.sources import (
     PURCHASE_ORDER,
     PURCHASE_RECEIPT,
@@ -90,9 +88,6 @@ RegistriesContext = Annotated[EngineRegistries, Depends(get_engine_registries)]
 
 #: Module router with paths relative to the mount point (``ARCHITECTURE.md`` §10.6).
 router = APIRouter()
-
-#: Rows a list answers at most.
-_PAGE: Final = 200
 
 
 def _engine(
@@ -166,25 +161,6 @@ def _source_date(document: Mapping[str, Any], field: str) -> date:
     """A source document's date column (already a date or its ISO text)."""
     value = document.get(field)
     return value if isinstance(value, date) else date.fromisoformat(str(value))
-
-
-async def _readable(engine: EngineHandle, entity_key: str, ids: Collection[str]) -> set[str]:
-    """Which of the documents or lines ``ids`` the caller may read."""
-    found: set[str] = set()
-    for some in batched(sorted(ids), _PAGE):
-        try:
-            page = await list_documents(
-                engine,
-                entity_key,
-                filters=json.dumps({"field": "id", "op": "in", "value": some}),
-                fields="id",
-                order_by="id",
-                limit=_PAGE,
-            )
-        except errors.PermissionDenied:
-            return set()
-        found.update(str(item["id"]) for item in page["items"])
-    return found
 
 
 def _line_payload(
@@ -344,9 +320,9 @@ async def _make_invoice(
         values["delivery_date"] = _source_date(source, spec.date_field)
         # Whoever may not read the order gets an invoice that does not name it.
         # The delivery or receipt line alone counts against the order as well.
-        if await _readable(engine, spec.order_key, {str(order_id)}):
+        if await readable(engine, spec.order_key, {str(order_id)}):
             values[spec.order_header_field] = str(order_id)
-            order_lines = await _readable(
+            order_lines = await readable(
                 engine,
                 spec.order_line_key,
                 {str(row["linked_order"]) for row in chosen if row.get("linked_order")},

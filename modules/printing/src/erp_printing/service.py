@@ -506,17 +506,9 @@ async def resolve_print_language(
     connection: Any, *, tenant_id: UUID, document: Mapping[str, Any]
 ) -> str | None:
     """Document -> company -> tenant language, or ``None`` for the old English output."""
-    from erp_core.countries import first_company_locale
+    from erp_core.countries import document_language
 
-    raw_document = document.get("language")
-    if isinstance(raw_document, str) and raw_document.strip():
-        language = raw_document.strip()
-    else:
-        _country, company_language = await first_company_locale(connection, tenant_id=tenant_id)
-        tenant_default = await connection.fetchval(
-            "SELECT default_language FROM core.tenant WHERE id = $1", tenant_id
-        )
-        language = str(company_language or tenant_default or "en")
+    language = await document_language(connection, tenant_id=tenant_id, document=document)
     # English is the source: keep the historical ISO/English print output
     # unless a document explicitly asks for another language.
     return None if language.split("-", 1)[0].lower() == "en" else language

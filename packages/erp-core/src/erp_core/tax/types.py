@@ -69,6 +69,8 @@ class TaxContext:
     party_tax_number: str | None = None
     party_tax_status: str | None = None
     company_id: UUID | None = None
+    #: The language of the document: a reason that is printed on it is written in it.
+    language: str = "en"
     #: Opaque request-scoped asyncpg connection for provider lookups.
     connection: Any = field(default=None, repr=False, compare=False)
 

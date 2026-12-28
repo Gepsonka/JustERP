@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
 from erp_core.metadata.sync import load_module_metadata
 from erp_core.modules.manifest import load_manifest
 
@@ -53,13 +54,14 @@ def test_entities_and_views_are_stable() -> None:
 def test_seed_categories_and_rates_cover_the_statutory_values() -> None:
     from erp_tax_hu import CATEGORIES, RATES
 
-    categories = {code: treatment for code, treatment, _reason in CATEGORIES}
+    categories = dict(CATEGORIES)
     assert categories == {
         "standard": "vat",
         "reduced18": "vat",
         "reduced5": "vat",
         "zero": "vat",
         "exempt": "exempt",
+        "exempt_activity": "exempt",
         "reverse_charge": "reverse_charge",
         "intra_eu": "intra_eu",
         "export": "export",
@@ -69,3 +71,27 @@ def test_seed_categories_and_rates_cover_the_statutory_values() -> None:
     assert rates["HU-18"] == ("reduced18", "18")
     assert rates["HU-5"] == ("reduced5", "5")
     assert rates["HU-0"] == ("zero", "0")
+    assert rates["HU-EXEMPT"] == ("exempt", "0")
+    assert rates["HU-EXEMPT-ACTIVITY"] == ("exempt_activity", "0")
+    assert {category for category, _percentage in rates.values()} == set(categories)
+
+
+@pytest.mark.parametrize("language", ["en", "hu"])
+def test_every_category_without_vat_says_why(language: str) -> None:
+    """The codes are those of the tax authority: AAM is the seller, TAM what is sold."""
+    from erp_tax_hu import CATEGORIES
+
+    texts = json.loads(
+        (REPO_ROOT / f"modules/tax_hu/src/erp_tax_hu/i18n/{language}.json").read_text()
+    )
+    reasons = {
+        key.removeprefix("tax_hu.reason."): text
+        for key, text in texts.items()
+        if key.startswith("tax_hu.reason.")
+    }
+    assert set(reasons) == {code for code, treatment in CATEGORIES if treatment != "vat"}
+    assert reasons["exempt"].endswith("(AAM)")
+    assert reasons["exempt_activity"].endswith("(TAM)")
+    if language == "hu":
+        assert reasons["exempt"].startswith("Alanyi adómentes")
+        assert reasons["exempt_activity"].startswith("Tárgyi adómentes")
