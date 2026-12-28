@@ -593,7 +593,7 @@ async def test_a_required_link_whose_default_is_gone_is_asked_for(gauge: dict[st
     admin, tenant_id = gauge["admin"], gauge["tenant"]["tenant_id"]
     app = _admin_app(gauge)
     gone = "00000000-0000-4000-8000-000000000554"
-    payload = {"name": "rel", "type": "link", "label": "Rel", "target": PARENT}
+    payload: dict[str, Any] = {"name": "rel", "type": "link", "label": "Rel", "target": PARENT}
     payload |= {"default": gone, "required": True}
     await _customize(admin, tenant_id, payload, target=ROW, kind="custom_field")
     refused = await _request(app, "POST", URL, json={"title": "t", "lines": [{}]})
