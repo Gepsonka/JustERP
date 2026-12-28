@@ -22,7 +22,6 @@ import pytest
 import pytest_asyncio
 from erp_core.db import close_pool, engine_transaction_for_job, get_pool
 from erp_core.deps import RequestContext, get_request_context
-from erp_core.events import WorkerEvent
 from erp_core.metadata.compiler import invalidate_all_cached
 from erp_core.modules.features import invalidate_feature_cache
 from erp_core.testing import (
@@ -154,22 +153,11 @@ async def _render_request(app: FastAPI, format_id: str, document_id: str) -> dic
     return response.json()
 
 
-def _event(tenant_id: UUID, job_id: str) -> WorkerEvent:
-    return WorkerEvent(
-        event_id=uuid.uuid4(),
-        tenant_id=tenant_id,
-        event_type="printing.render_requested",
-        entity_key="printing.PrintJob",
-        document_id=UUID(job_id),
-        payload={"job_id": job_id},
-    )
-
-
 async def _run_handler(tenant_id: UUID, job_id: str) -> dict[str, Any]:
     pool = await get_pool()
     async with engine_transaction_for_job(tenant_id=tenant_id, pool=pool) as tx:
         ctx = HandlerContext(tenant_id=tenant_id, event_id=uuid.uuid4(), connection=tx.connection)
-        return await render_pdf(_event(tenant_id, job_id), ctx)  # type: ignore[return-value]
+        return await render_pdf(ctx, job_id)
 
 
 async def test_customer_prints_to_pdf_end_to_end(
@@ -288,27 +276,6 @@ async def test_hostile_template_fails_job_with_error(
         assert row["pdf_key"] is None
     finally:
         await admin.close()
-
-
-async def test_event_without_job_id_is_rejected(
-    tenant: dict[str, Any], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv("PRINTING_PDF_BACKEND", "test-double")
-    pool = await get_pool()
-    async with engine_transaction_for_job(tenant_id=tenant["tenant_id"], pool=pool) as tx:
-        ctx = HandlerContext(
-            tenant_id=tenant["tenant_id"], event_id=uuid.uuid4(), connection=tx.connection
-        )
-        bad = WorkerEvent(
-            event_id=uuid.uuid4(),
-            tenant_id=tenant["tenant_id"],
-            event_type="printing.render_requested",
-            entity_key="printing.PrintJob",
-            document_id=None,
-            payload={},
-        )
-        with pytest.raises(RuntimeError, match="no job_id"):
-            await render_pdf(bad, ctx)
 
 
 async def test_worker_single_pdf_uses_the_company_language(

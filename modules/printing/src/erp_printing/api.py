@@ -59,7 +59,7 @@ from erp_printing.access import may_still_see, require_print, shown_fields
 from erp_printing.batches import (
     MAX_BATCH_DOCUMENTS,
     MAX_LIST_ROWS,
-    emit_batch_requested,
+    most_rows_in_time,
 )
 from erp_printing.documents import read_in_pages
 from erp_printing.files import download_url
@@ -75,12 +75,15 @@ from erp_printing.formats import (
 from erp_printing.late import LateResponse
 from erp_printing.links import link_titles
 from erp_printing.prints import (
+    BATCH_JOB,
     PRINT_BATCH,
     PRINT_JOB,
+    RENDER_JOB,
     FailureReason,
     end_overdue,
     hold_off_anonymization,
     keep_input,
+    queue_print,
 )
 from erp_printing.rendering import clean_preview, stopped_problem, waiting_request
 from erp_printing.sandbox import MAX_TEMPLATE_SIZE, PrintTemplateError, TemplateStoppedError
@@ -90,7 +93,6 @@ from erp_printing.service import (
     PRINT_LOG,
     build_template_context,
     check_size,
-    emit_render_requested,
     load_format_for_render,
     load_theme_for_print,
     render_format_page,
@@ -1174,7 +1176,7 @@ async def render_document(
         print_id=row["id"],
         content={"rows": [document], "titles": titles.by_id},
     )
-    await emit_render_requested(tx.connection, tenant_id=tenant_id, job_id=row["id"])
+    await queue_print(tx.connection, RENDER_JOB, print_id=row["id"], tenant_id=tenant_id)
     await _write_print_log(
         tx.connection,
         tenant_id=tenant_id,
@@ -1455,7 +1457,7 @@ async def render_list(
             "links": titles.fields,
         },
     )
-    await emit_batch_requested(tx.connection, tenant_id=tenant_id, batch_id=batch["id"])
+    await queue_print(tx.connection, BATCH_JOB, print_id=batch["id"], tenant_id=tenant_id)
     await _write_print_log(
         tx.connection,
         tenant_id=tenant_id,
@@ -1519,7 +1521,8 @@ async def render_batch(
     snapshots: list[dict[str, Any]] = []
     size = 0
     document_ids = list(dict.fromkeys(body.document_ids))
-    async for page in read_in_pages(engine, body.entity, document_ids):
+    max_rows = most_rows_in_time(len(document_ids))
+    async for page in read_in_pages(engine, body.entity, document_ids, max_rows=max_rows):
         for snapshot in page:
             size = check_size(snapshot, before=size)
         snapshots += page
@@ -1551,7 +1554,7 @@ async def render_batch(
         print_id=batch["id"],
         content={"rows": snapshots, "titles": titles.by_id},
     )
-    await emit_batch_requested(tx.connection, tenant_id=tenant_id, batch_id=batch["id"])
+    await queue_print(tx.connection, BATCH_JOB, print_id=batch["id"], tenant_id=tenant_id)
     log_rows: list[dict[str, Any]] = []
     for snapshot in snapshots:
         snapshot_id = snapshot.get("id")

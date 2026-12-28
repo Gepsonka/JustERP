@@ -62,6 +62,12 @@ findings = 1
 
 [[allow]]
 path = "packages/erp-core/src/erp_core/queue.py"
+scope = "claim_in_turn"
+reason = "Claiming the job whose turn it is orders the waiting messages by what is running and by the last turns, in the one UPDATE that pushes the visibility on the wall clock, which the typed write API cannot express."
+findings = 1
+
+[[allow]]
+path = "packages/erp-core/src/erp_core/queue.py"
 scope = "extend"
 reason = "Renewing a claim is one UPDATE that matches the message against its own claim count and pushes the visibility on the wall clock, which the typed write API cannot express."
 findings = 1
