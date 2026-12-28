@@ -28,6 +28,7 @@ from erp_core.data import upsert
 from erp_core.db import DEFAULT_DATABASE_URL, cut_after
 from erp_core.jobs import ScheduleRegistry, cron_next_after
 from erp_core.kernel.schema.writes import kernel_table
+from erp_core.kernel.tenant_status import TENANT_SUSPENDED
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -70,14 +71,15 @@ async def run_tick(
     interval_seconds: float = 30.0,
     tenant_ids: list[UUID] | None = None,
 ) -> TickResult:
-    """Enqueue every due schedule once per active tenant (advisory-locked).
+    """Enqueue every due schedule once per tenant (advisory-locked).
+
+    A suspended tenant gets only the schedules that run ``while_suspended``.
 
     Takes ``pg_try_advisory_lock``; a lost race returns an empty tick. New
     schedules (no state) look back one interval so only a boundary crossed
     since the last tick fires — never a backfill storm. ``tenant_ids``
     scopes the fan-out (mirrors :func:`dispatch_batch
-    <erp_worker.dispatcher.dispatch_batch>`); ``None`` means all active
-    tenants.
+    <erp_worker.dispatcher.dispatch_batch>`); ``None`` means all of them.
     """
     resolved_now = now if now is not None else utcnow()
     locked = await connection.fetchval("SELECT pg_try_advisory_lock($1)", SCHEDULER_LOCK_KEY)
@@ -89,14 +91,11 @@ async def run_tick(
             return TickResult(enqueued=0, schedules=())
         if tenant_ids is not None:
             tenants = await connection.fetch(
-                "SELECT id FROM core.tenant"
-                " WHERE status = 'active' AND id = ANY($1::uuid[]) ORDER BY id",
+                "SELECT id, status FROM core.tenant WHERE id = ANY($1::uuid[]) ORDER BY id",
                 tenant_ids,
             )
         else:
-            tenants = await connection.fetch(
-                "SELECT id FROM core.tenant WHERE status = 'active' ORDER BY id"
-            )
+            tenants = await connection.fetch("SELECT id, status FROM core.tenant ORDER BY id")
         if not tenants:
             return TickResult(enqueued=0, schedules=())
         fired: list[str] = []
@@ -131,17 +130,22 @@ async def run_tick(
                     last = last_by_tenant.get(tenant_id)
                     if last is not None and last >= fire_time:
                         continue
-                    await enqueue_job(
-                        connection,
-                        queue=spec.queue,
-                        handler=str(spec),
-                        tenant_id=tenant_id,
-                        payload={
-                            "scheduled_at": fire_time.isoformat(),
-                            "tick": fire_time.isoformat(),
-                        },
-                        event_id=scheduled_tick_id(str(spec), tenant_id, fire_time),
-                    )
+                    # A tick a suspended tenant misses counts as done, or all of
+                    # them would run when it is reopened.
+                    runs = spec.while_suspended or tenant_row["status"] != TENANT_SUSPENDED
+                    if runs:
+                        await enqueue_job(
+                            connection,
+                            queue=spec.queue,
+                            handler=str(spec),
+                            tenant_id=tenant_id,
+                            payload={
+                                "scheduled_at": fire_time.isoformat(),
+                                "tick": fire_time.isoformat(),
+                            },
+                            event_id=scheduled_tick_id(str(spec), tenant_id, fire_time),
+                            while_suspended=spec.while_suspended,
+                        )
                     await upsert(
                         connection,
                         SCHEDULE_STATE,
@@ -150,7 +154,7 @@ async def run_tick(
                         update=["last_enqueued_at"],
                         tenant_id=tenant_id,
                     )
-                    enqueued += 1
+                    enqueued += runs
                 fired.append(str(spec))
         if fired:
             logger.info("scheduler enqueued %d job(s): %s", enqueued, ", ".join(fired))

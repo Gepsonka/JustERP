@@ -56,11 +56,16 @@ import type {
  * own explanation in the reader's language, where `message` may only be the
  * title of the error ("Invalid request") or its field errors.
  */
+/** The problem type of every 403 in a suspended tenant. */
+export const TENANT_SUSPENDED = "tenant_suspended";
+
 export class ApiError extends Error {
   readonly status: number;
   readonly fieldErrors: FieldValidationError[];
   readonly details: ConflictDetails | null;
   readonly detail: string | null;
+  /** The stable name of the problem (`type` of the answer), such as `tenant_suspended`. */
+  readonly type: string | null;
 
   constructor(
     status: number,
@@ -69,6 +74,7 @@ export class ApiError extends Error {
       fieldErrors?: FieldValidationError[];
       details?: ConflictDetails | null;
       detail?: string | null;
+      type?: string | null;
     },
   ) {
     super(message);
@@ -77,6 +83,7 @@ export class ApiError extends Error {
     this.fieldErrors = options?.fieldErrors ?? [];
     this.details = options?.details ?? null;
     this.detail = options?.detail ?? null;
+    this.type = options?.type ?? null;
   }
 
   isNotFound(): boolean {
@@ -89,6 +96,10 @@ export class ApiError extends Error {
 
   isValidation(): boolean {
     return this.status === 400;
+  }
+
+  isTenantSuspended(): boolean {
+    return this.type === TENANT_SUSPENDED;
   }
 
   isForbidden(): boolean {
@@ -115,6 +126,17 @@ export interface ApiClientOptions {
    * the request fails with that error, and nobody is signed out.
    */
   renewToken?: (refused: string, isWrite: boolean) => Promise<string | null>;
+  /**
+   * Called when an answer says that the tenant is suspended, whatever was asked,
+   * with the token it was asked with: the session may have moved on since.
+   */
+  onTenantSuspended?: (refused: string) => void;
+  /**
+   * Waits, with the token a read was refused with, until the suspended tenant is
+   * reopened; false when there is nothing to wait for (any more). The read is
+   * then asked again, so a page that stays open never falls into its error view.
+   */
+  whenReopened?: (refused: string) => Promise<boolean>;
   /** Called when the API still answers 401, so the shell can sign out. */
   onUnauthorized?: () => void;
 }
@@ -596,6 +618,12 @@ function detailFrom(body: unknown): string | null {
   return typeof detail === "string" && detail !== "" ? detail : null;
 }
 
+function typeFrom(body: unknown): string | null {
+  if (typeof body !== "object" || body === null) return null;
+  const type = (body as Record<string, unknown>).type;
+  return typeof type === "string" ? type : null;
+}
+
 function detailsFrom(body: unknown): ConflictDetails | null {
   if (typeof body !== "object" || body === null) return null;
   const details = (body as Record<string, unknown>).details;
@@ -643,7 +671,12 @@ export async function moduleRouteError(response: Response): Promise<ApiError> {
     detail !== null && fields !== ""
       ? `${detail} (${fields})`
       : (detail ?? (fields || errorMessage(body, `Request failed: ${status}`)));
-  return new ApiError(status, message, { fieldErrors, details: detailsFrom(body), detail });
+  return new ApiError(status, message, {
+    fieldErrors,
+    details: detailsFrom(body),
+    detail,
+    type: typeFrom(body),
+  });
 }
 
 /** Longest pause before a request that collided with another is sent again. */
@@ -695,6 +728,7 @@ export function createApiClient(opts: ApiClientOptions) {
     path: string,
     init: Omit<RequestInit, "headers"> & { headers: Record<string, string> },
   ): Promise<Response> {
+    const isWrite = init.method !== undefined && init.method !== "GET";
     const attempt = (token: string): Promise<Response> =>
       fetch(`${opts.baseUrl}${path}`, {
         ...init,
@@ -703,14 +737,30 @@ export function createApiClient(opts: ApiClientOptions) {
           ...init.headers,
         },
       });
+    /** Reports a suspended tenant; a write gets the answer as it is. */
+    const noted = async (res: Response, token: string): Promise<Response> => {
+      // A refused switch is about the other tenant, not the caller's own.
+      if (res.status === 403 && !path.endsWith("/switch-tenant")) {
+        const body: unknown = await res
+          .clone()
+          .json()
+          .catch(() => null);
+        if (typeFrom(body) === TENANT_SUSPENDED) {
+          opts.onTenantSuspended?.(token);
+          if (!isWrite && (await opts.whenReopened?.(token)) === true) return send(path, init);
+        }
+      }
+      return res;
+    };
     const token = opts.getToken() ?? "";
     const res = await attemptAgainAfterCollision(() => attempt(token));
-    if (res.status !== 401 || token === "" || opts.renewToken === undefined) return res;
-    const isWrite = init.method !== undefined && init.method !== "GET";
+    if (res.status !== 401 || token === "" || opts.renewToken === undefined) {
+      return noted(res, token);
+    }
     const renewed = await opts.renewToken(token, isWrite);
     return renewed === null || renewed === token
       ? res
-      : attemptAgainAfterCollision(() => attempt(renewed));
+      : noted(await attemptAgainAfterCollision(() => attempt(renewed)), renewed);
   }
 
   async function request<T>(
@@ -749,6 +799,7 @@ export function createApiClient(opts: ApiClientOptions) {
       const body = await readAnswer(res);
       throw new ApiError(403, errorMessage(body, "Request failed: 403"), {
         detail: detailFrom(body),
+        type: typeFrom(body),
       });
     }
     if (res.status === 409) {
@@ -874,12 +925,15 @@ export function createApiClient(opts: ApiClientOptions) {
       tenant_id: string;
       roles: string[];
       platform_admin: boolean;
+      /** The tenant this person last chose and has been put out of since. */
+      left_tenant?: string | null;
     }> =>
       request<{
         user_id: string;
         tenant_id: string;
         roles: string[];
         platform_admin: boolean;
+        left_tenant?: string | null;
       }>("/api/v1/me"),
 
     /**

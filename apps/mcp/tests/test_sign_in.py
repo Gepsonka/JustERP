@@ -436,6 +436,19 @@ async def test_a_person_is_sent_to_their_role() -> None:
         await documents.get_document(api.client(), ENTITY, DOCUMENT_ID)
 
 
+async def test_nobody_looks_for_a_right_in_a_suspended_company(erp: JustErp) -> None:
+    """The token still lives, and neither a role nor a scope would help."""
+    suspended = {"type": "tenant_suspended", "title": "Company suspended"}
+    person = ScriptedApi(lambda _: httpx.Response(403, json=suspended))
+    with pytest.raises(ErpApiError) as failure:
+        await documents.get_document(person.client(), ENTITY, DOCUMENT_ID)
+    for said in (str(failure.value), await refusal(erp, **suspended)):
+        assert "until it is reopened" in said
+        assert "contact the people who run" in said
+        assert "scope" not in said
+        assert "through a role" not in said
+
+
 # --- the secret stays inside -------------------------------------------------
 
 

@@ -26,7 +26,6 @@ from uuid import UUID
 
 import asyncpg
 from erp_core import db, errors
-from erp_core.auth import TokenVerificationError
 from erp_core.data import (
     NOW,
     Excluded,
@@ -43,19 +42,20 @@ from erp_core.deps import (
     CurrentContext,
     TransactionContext,
     bearer_scheme,
-    get_verifier,
     service_account_refused,
+    verified_claims,
 )
 from erp_core.identity import get_identity_directory
 from erp_core.kernel.access_guards import lock_admin_roles
 from erp_core.kernel.audit import audit_actor
-from erp_core.kernel.directory import list_tenant_users
+from erp_core.kernel.directory import is_member, list_tenant_users
 from erp_core.kernel.invitations import (
     check_invitation_acceptance,
     count_pending_invitations,
     pending_invitations,
 )
 from erp_core.kernel.schema.writes import kernel_table
+from erp_core.kernel.session_end import send_end_sessions
 from erp_core.tables import (
     CHANGE_LOG,
     TENANT_MEMBER,
@@ -197,25 +197,7 @@ async def get_verified_claims(
     claim is the acceptor's proof: acceptance only joins the caller when it
     matches the invitation address.
     """
-    if (
-        credentials is None
-        or credentials.scheme.lower() != "bearer"
-        or not credentials.credentials.strip()
-    ):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Missing bearer token",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
-    try:
-        claims = await get_verifier().verify_token(credentials.credentials.strip())
-    except TokenVerificationError as exc:
-        logger.info("rejected bearer token: %s", exc)
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid or expired token",
-            headers={"WWW-Authenticate": "Bearer"},
-        ) from exc
+    claims = await verified_claims(credentials)
     if claims.get("principal_type") == "service":
         raise service_account_refused()
     subject = claims.get("sub")
@@ -437,8 +419,8 @@ def _iso(value: Any) -> str | None:
 
 
 async def _directory(tx: TransactionContext) -> list[dict[str, Any]]:
-    """Every membership in the caller's tenant, with its sign-in facts."""
-    return await list_tenant_users(tx.connection, tx.tenant_id)
+    """Every membership in the caller's tenant, with its sign-in facts if they are to be had."""
+    return await list_tenant_users(tx.connection, tx.tenant_id, need_identity=False)
 
 
 async def _direct_role_ids(tx: TransactionContext, *, tenant_id: UUID, user_id: UUID) -> list[UUID]:
@@ -489,11 +471,19 @@ def _user_out(
     )
 
 
+async def _check_member(tx: TransactionContext, *, tenant_id: UUID, user_id: UUID) -> None:
+    """404 for anybody but a member of the caller's tenant. The sign-in service may be away."""
+    if not await is_member(tx.connection, tenant_id, user_id):
+        raise errors.NotFound(f"Unknown user {user_id} in this tenant")
+
+
 async def _require_member(
-    tx: TransactionContext, *, tenant_id: UUID, user_id: UUID
+    tx: TransactionContext, *, tenant_id: UUID, user_id: UUID, need_identity: bool = True
 ) -> dict[str, Any]:
     """Directory row for a member of the caller's tenant (404 otherwise)."""
-    rows = await list_tenant_users(tx.connection, tenant_id, user_id=user_id)
+    rows = await list_tenant_users(
+        tx.connection, tenant_id, user_id=user_id, need_identity=need_identity
+    )
     if not rows:
         raise errors.NotFound(f"Unknown user {user_id} in this tenant")
     return rows[0]
@@ -728,7 +718,9 @@ async def list_assignables(ctx: CurrentContext, tx: TransactionContext) -> Assig
 async def get_user(user_id: UUID, ctx: CurrentContext, tx: TransactionContext) -> UserOut:
     """Show one member of the caller's tenant."""
     _require_admin(ctx)
-    row = await _require_member(tx, tenant_id=UUID(ctx.tenant_id), user_id=user_id)
+    row = await _require_member(
+        tx, tenant_id=UUID(ctx.tenant_id), user_id=user_id, need_identity=False
+    )
     return _user_out(
         row,
         role_ids=await _direct_role_ids(tx, tenant_id=UUID(ctx.tenant_id), user_id=user_id),
@@ -762,7 +754,7 @@ async def update_user(
     """Edit a member's name, type, roles and profiles."""
     _require_admin(ctx)
     tenant_id = UUID(ctx.tenant_id)
-    await _require_member(tx, tenant_id=tenant_id, user_id=user_id)
+    await _check_member(tx, tenant_id=tenant_id, user_id=user_id)
     if body.user_type is not None and body.user_type not in _USER_TYPES:
         raise errors.ValidationError(
             f"Unknown user type {body.user_type!r}",
@@ -877,8 +869,10 @@ async def _replace_profiles(
     summary="Remove a membership",
     description=(
         "Tenant Admins only. Deletes the member's roles and profile "
-        "assignments, marks the membership inactive (history is kept) and "
-        "revokes sessions. Removing the last administrator fails with 400."
+        "assignments and marks the membership inactive (history is kept). "
+        "The member is out with their next request. Their sessions are ended "
+        "shortly after, unless they still work in another tenant. Removing "
+        "the last administrator fails with 400."
     ),
     responses={
         204: {"description": "Membership removed."},
@@ -891,7 +885,7 @@ async def remove_user(user_id: UUID, ctx: CurrentContext, tx: TransactionContext
     """Remove a member from the caller's tenant (history is kept)."""
     _require_admin(ctx)
     tenant_id = UUID(ctx.tenant_id)
-    await _require_member(tx, tenant_id=tenant_id, user_id=user_id)
+    await _check_member(tx, tenant_id=tenant_id, user_id=user_id)
     if user_id == UUID(ctx.user_id):
         raise errors.ValidationError("You cannot remove your own membership")
     # The administrator lock first, before any row lock (no deadlock with a
@@ -902,7 +896,7 @@ async def remove_user(user_id: UUID, ctx: CurrentContext, tx: TransactionContext
         await delete_where(tx.connection, USER_MODULE_PROFILE, {"user_id": user_id})
         await delete_where(tx.connection, USER_ROLE, {"user_id": user_id})
         await _deactivate_membership(tx, user_id=user_id, actor_id=UUID(ctx.user_id))
-        revoked = await get_identity_directory().revoke_sessions(user_id)
+        await send_end_sessions(tx.connection, tenant_id=tenant_id, user_id=user_id)
     except (errors.NotFound, errors.ValidationError):
         raise
     except BaseException as exc:
@@ -915,7 +909,6 @@ async def remove_user(user_id: UUID, ctx: CurrentContext, tx: TransactionContext
         entity="core.tenant_member",
         action="remove",
         target_user_id=user_id,
-        detail={"revoked_sessions": int(revoked or 0)},
     )
 
 
@@ -942,9 +935,9 @@ async def _deactivate_membership(tx: TransactionContext, *, user_id: UUID, actor
     summary="Deactivate a member",
     description=(
         "Tenant Admins only. The member's token stops working on the next "
-        "request (per-request membership check), their sessions are "
-        "revoked, and history is kept. Deactivating the last "
-        "administrator fails with 400."
+        "request (per-request membership check), and history is kept. Their "
+        "sessions are ended shortly after, unless they still work in another "
+        "tenant. Deactivating the last administrator fails with 400."
     ),
     responses={
         200: {"description": "The deactivated member."},
@@ -957,7 +950,7 @@ async def deactivate_user(user_id: UUID, ctx: CurrentContext, tx: TransactionCon
     """Deactivate a member with immediate effect (reversible)."""
     _require_admin(ctx)
     tenant_id = UUID(ctx.tenant_id)
-    await _require_member(tx, tenant_id=tenant_id, user_id=user_id)
+    await _check_member(tx, tenant_id=tenant_id, user_id=user_id)
     if user_id == UUID(ctx.user_id):
         raise errors.ValidationError("You cannot deactivate your own membership")
     # The administrator lock first, before any row lock (no deadlock with a
@@ -968,7 +961,7 @@ async def deactivate_user(user_id: UUID, ctx: CurrentContext, tx: TransactionCon
         # Upsert (not update): a membership row missing its state row
         # (owner-written grants without a membership row) lands inactive too.
         await _deactivate_membership(tx, user_id=user_id, actor_id=UUID(ctx.user_id))
-        revoked = await get_identity_directory().revoke_sessions(user_id)
+        await send_end_sessions(tx.connection, tenant_id=tenant_id, user_id=user_id)
     except errors.ValidationError:
         raise
     except BaseException as exc:
@@ -981,7 +974,6 @@ async def deactivate_user(user_id: UUID, ctx: CurrentContext, tx: TransactionCon
         entity="core.tenant_member",
         action="deactivate",
         target_user_id=user_id,
-        detail={"revoked_sessions": int(revoked or 0)},
     )
     return await get_user(user_id, ctx, tx)
 
@@ -1001,7 +993,7 @@ async def reactivate_user(user_id: UUID, ctx: CurrentContext, tx: TransactionCon
     """Reactivate a deactivated member."""
     _require_admin(ctx)
     tenant_id = UUID(ctx.tenant_id)
-    await _require_member(tx, tenant_id=tenant_id, user_id=user_id)
+    await _check_member(tx, tenant_id=tenant_id, user_id=user_id)
     try:
         await update(
             tx.connection,
@@ -1086,7 +1078,7 @@ async def sign_out_user(user_id: UUID, ctx: CurrentContext, tx: TransactionConte
     """Sign a member out everywhere (every session)."""
     _require_admin(ctx)
     tenant_id = UUID(ctx.tenant_id)
-    await _require_member(tx, tenant_id=tenant_id, user_id=user_id)
+    await _check_member(tx, tenant_id=tenant_id, user_id=user_id)
     revoked = await get_identity_directory().revoke_sessions(user_id)
     await _audit(
         tx,

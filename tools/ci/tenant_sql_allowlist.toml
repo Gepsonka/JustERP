@@ -126,8 +126,8 @@ findings = 1
 [[allow]]
 path = "packages/erp-core/src/erp_core/kernel/account_admin.py"
 scope = "secret_claims"
-reason = "Sign-in names an account, not a tenant: the tenant is what the token is about to say. Keyed by the account id, joined on the secret's own tenant, and answered only when the secret matches."
-findings = 2
+reason = "Sign-in names an account, not a tenant: the tenant is what the token is about to say. Keyed by the account id, joined on the secret's own tenant, and answered only when the secret matches. That tenant must not be suspended (issue #397)."
+findings = 3
 
 [[allow]]
 path = "packages/erp-core/src/erp_core/store.py"
@@ -194,6 +194,18 @@ path = "packages/erp-core/src/erp_core/db.py"
 scope = "list_user_tenants"
 reason = "Tenant switcher: deliberately cross-tenant, every row keyed by the caller's own user_id (user_role / tenant_member), returns only id, name, slug and the caller's default company."
 findings = 4
+
+[[allow]]
+path = "packages/erp-core/src/erp_core/db.py"
+scope = "left_tenant_name"
+reason = "Keyed by the caller's own user_id: the name of the one tenant they last chose themselves, when it has put them out (issue #397)."
+findings = 3
+
+[[allow]]
+path = "packages/erp-core/src/erp_core/kernel/session_end.py"
+scope = "works_somewhere"
+reason = "A sign-in session is a person's, not a tenant's: whether it may end depends on every tenant they work in. Keyed by the one user_id; only yes or no leaves the query (issue #397)."
+findings = 2
 
 [[allow]]
 path = "packages/erp-core/src/erp_core/kernel/invitations.py"
@@ -312,8 +324,8 @@ findings = 2
 [[allow]]
 path = "apps/worker/src/erp_worker/dispatcher.py"
 scope = "dispatch_batch"
-reason = "Outbox dispatcher (the worker component): moves every tenant's committed events to the queue; each message carries its row's tenant_id and handlers run in that tenant's scoped transaction."
-findings = 2
+reason = "Outbox dispatcher (the worker component): moves every tenant's committed events to the queue; each message carries its row's tenant_id and handlers run in that tenant's scoped transaction. Reads which tenants are suspended, to leave their events (issue #397)."
+findings = 4
 
 [[allow]]
 path = "apps/worker/src/erp_worker/scheduler.py"
@@ -378,14 +390,14 @@ findings = 1
 [[allow]]
 path = "packages/erp-core/src/erp_core/kernel/claims.py"
 scope = "token_claims"
-reason = "Token claims are decided per user across tenants (was core.token_claims, issue #362): which tenant the token names is the question being answered. Keyed by the one user id the sign-in service asks about; only that user's own service account, grants and active tenant are read, and only that tenant's role names are returned."
-findings = 3
+reason = "Token claims are decided per user across tenants (was core.token_claims, issue #362): which tenant the token names is the question being answered. Keyed by the one user id the sign-in service asks about; only that user's own service account, grants and active tenant are read, and only that tenant's role names are returned. Whether that user is active there and the tenant suspended decides too (issue #397)."
+findings = 5
 
 [[allow]]
 path = "packages/erp-core/src/erp_core/kernel/invitations.py"
 scope = "check_invitation_acceptance"
-reason = "Reads one invitation by its id for the invitee, who may belong to no tenant yet (was core.check_invitation_acceptance, issue #362); the invitation is only usable by the address it was issued to and answers its own tenant."
-findings = 1
+reason = "Reads one invitation by its id for the invitee, who may belong to no tenant yet (was core.check_invitation_acceptance, issue #362); the invitation is only usable by the address it was issued to and answers its own tenant. Reads whether that tenant is suspended (issue #397)."
+findings = 2
 
 [[allow]]
 path = "packages/erp-core/src/erp_core/testing/identity.py"
