@@ -110,7 +110,7 @@ async def same_values(
 async def with_values(
     engine: common.EngineHandle, entity_key: str, columns: Collection[str], *, ids: Collection[UUID]
 ) -> int:
-    """How many of ``ids`` have a telling value in one of the columns."""
+    """How many of ``ids`` still show something in one of the columns."""
     if not columns or not ids:
         return 0
     names = ", ".join(map(common.qi, sorted(columns)))
@@ -120,7 +120,7 @@ async def with_values(
         engine.tenant_id,
         list(ids),
     )
-    return sum(any(map(tells, row.values())) for row in rows)
+    return sum(any(map(_shows, row.values())) for row in rows)
 
 
 def tells(value: str | None) -> bool:
@@ -128,6 +128,11 @@ def tells(value: str | None) -> bool:
     letters = "".join(filter(str.isalnum, (value or "").casefold()))
     # One character, also repeated, is a filler too: "0000" or "xxx".
     return len(set(letters)) > 1 and letters not in _FILLERS
+
+
+def _shows(value: str | None) -> bool:
+    """Whether a value may be somebody's: a name can be as short as "Ő", or be "Na"."""
+    return value != common.REDACTED_TEXT and any(map(str.isalnum, value or ""))
 
 
 def _quoted(table: str) -> str:
