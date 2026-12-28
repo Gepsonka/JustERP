@@ -323,7 +323,7 @@ async def test_a_member_is_out_at_once_while_the_sign_in_service_is_away(
         member,
     )
     assert (await world.call(token, "GET", ORDERS)).status_code == 200
-    set_identity_directory(_Away(silent=silent))  # type: ignore[arg-type]
+    set_identity_directory(_Away(silent=silent))
     try:
         method, path = (
             ("POST", f"/api/v1/users/{member}/deactivate")
@@ -357,7 +357,7 @@ async def test_members_are_managed_while_the_sign_in_service_is_away(
     world: AccountWorld, deactivated: None
 ) -> None:
     member = world.user_id("Sales User")
-    set_identity_directory(_Away())  # type: ignore[arg-type]
+    set_identity_directory(_Away())
     try:
         path = f"/api/v1/users/{member}"
         back = await api_request(world.person(), "POST", f"{path}/reactivate")
