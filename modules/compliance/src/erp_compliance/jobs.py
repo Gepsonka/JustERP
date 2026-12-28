@@ -54,6 +54,7 @@ ERASE_CRON: Final = "30 1 * * *"
     queue="default",
     timeout=300.0,
     retries=1,
+    while_suspended=True,
     base_delay_seconds=60.0,
     backoff="constant",
     registry=jobs,

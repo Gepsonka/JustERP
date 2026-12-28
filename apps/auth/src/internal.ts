@@ -393,13 +393,26 @@ export function internalHandler(deps: InternalDependencies) {
     return json(200, { sessions: sessions.map(sessionOut) });
   }
 
-  async function revokeSessions(id: string): Promise<InternalResponse> {
+  /** End the user's sessions; with `before`, only those that began earlier. */
+  async function revokeSessions(id: string, body: unknown): Promise<InternalResponse> {
+    const before = field(body, "before") ?? null;
+    if (before !== null && (typeof before !== "string" || Number.isNaN(Date.parse(before)))) {
+      return problem(422, "invalid_time", "before is not a point in time");
+    }
     const user = await findUser(id);
     if (user === null) return problem(404, "unknown_user", "unknown user");
     const ctx = await auth.$context;
     const sessions = await ctx.internalAdapter.listSessions(id);
-    await ctx.internalAdapter.deleteUserSessions(id);
-    return json(200, { revoked: sessions.length });
+    if (before === null) {
+      await ctx.internalAdapter.deleteUserSessions(id);
+      return json(200, { revoked: sessions.length });
+    }
+    const limit = new Date(before);
+    const older = sessions.filter((session) => session.createdAt < limit);
+    if (older.length > 0) {
+      await ctx.internalAdapter.deleteSessions(older.map((session) => session.token));
+    }
+    return json(200, { revoked: older.length });
   }
 
   /** The kernel revoked the invitation: its set-password link stops working. */
@@ -449,7 +462,7 @@ export function internalHandler(deps: InternalDependencies) {
     }
     if (resource === "users" && id !== undefined && segments.length === 3 && method === "POST") {
       if (action === "recovery") return recover(id);
-      if (action === "revoke-sessions") return revokeSessions(id);
+      if (action === "revoke-sessions") return revokeSessions(id, request.body);
     }
     if (
       resource === "users" &&

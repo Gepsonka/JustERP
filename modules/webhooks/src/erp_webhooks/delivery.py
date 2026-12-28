@@ -438,6 +438,7 @@ async def _record_failure(
     queue="default",
     timeout=300.0,
     retries=1,
+    while_suspended=True,
     base_delay_seconds=60.0,
     backoff="constant",
     registry=jobs,

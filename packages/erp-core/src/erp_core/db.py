@@ -30,6 +30,7 @@ import asyncpg
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from erp_core import errors
 from erp_core.data.checked import CheckedConnection, TransactionRolledBackError
 from erp_core.data.components import Component, acting_as
 from erp_core.data.connection import TenantConnection
@@ -37,6 +38,7 @@ from erp_core.data.publish import PublishScope, commit_and_publish, publishing_t
 from erp_core.data.writes import update
 from erp_core.kernel.audit import audit_actor
 from erp_core.kernel.catalog_hooks import ensure_catalog_hooks
+from erp_core.kernel.tenant_status import TENANT_SUSPENDED
 from erp_core.outbox import emit_event
 from erp_core.tables import USER
 
@@ -380,13 +382,16 @@ async def _enforce_membership(
         raise MembershipRevokedError(f"unusable tenant or user id: {exc}") from exc
     if principal_type == "service":
         row = await connection.fetchrow(
-            "SELECT enabled FROM core.service_account"
-            " WHERE auth_user_id = $1 AND tenant_id = $2 AND deleted_at IS NULL",
+            "SELECT a.enabled, t.status FROM core.service_account a"
+            " JOIN core.tenant t ON t.id = a.tenant_id"
+            " WHERE a.auth_user_id = $1 AND a.tenant_id = $2 AND a.deleted_at IS NULL",
             user_uuid,
             tenant_uuid,
         )
         if row is None or not row["enabled"]:
             raise MembershipRevokedError("service account is disabled or unknown")
+        if row["status"] == TENANT_SUSPENDED:
+            raise errors.TenantSuspendedError
         return
     member = await connection.fetchval(
         "SELECT EXISTS (SELECT 1 FROM core.user_role WHERE tenant_id = $1 AND user_id = $2)",
@@ -395,8 +400,32 @@ async def _enforce_membership(
     )
     if not member:
         raise MembershipRevokedError("user is no longer a member of the tenant")
-    if not await is_member_active(connection, tenant_id=tenant_uuid, user_id=user_uuid):
+    await require_open_membership(connection, tenant_id=tenant_uuid, user_id=user_uuid)
+
+
+async def require_open_membership(
+    connection: EngineConnection, *, tenant_id: UUID, user_id: UUID
+) -> None:
+    """Refuse a person who is deactivated in the tenant, and everybody in a suspended one.
+
+    One query, on every request (§15.1), so both take effect with the next one.
+    Being deactivated comes first: whoever is out learns nothing about the
+    tenant any more. Whether the person holds a role there is not asked here.
+    """
+    row = await connection.fetchrow(
+        "SELECT t.status, COALESCE(m.is_active, TRUE) AS is_active"
+        " FROM core.tenant t"
+        " LEFT JOIN core.tenant_member m ON m.tenant_id = t.id AND m.user_id = $2"
+        " WHERE t.id = $1",
+        tenant_id,
+        user_id,
+    )
+    if row is None:
+        return
+    if not row["is_active"]:
         raise MembershipRevokedError("user is deactivated in this tenant")
+    if row["status"] == TENANT_SUSPENDED:
+        raise errors.TenantSuspendedError
 
 
 async def is_member_active(
@@ -662,15 +691,16 @@ async def list_user_tenants(user_id: UUID) -> list[dict[str, Any]]:
     cross-tenant read of a request: every row is keyed by the caller's own
     ``user_id`` (``core.user_role`` / ``core.tenant_member``), so it reveals
     exactly the caller's own memberships — one row per membership with
-    ``{"id", "name", "slug", "default_company_id"}`` ordered by name. Only
-    id/name/slug and the caller's own default company cross the tenant
+    ``{"id", "name", "slug", "status", "default_company_id"}`` ordered by
+    name. Only these and the caller's own default company cross the tenant
     boundary, never tenant data. Deactivated memberships (issue #215)
-    are hidden, so switching back requires reactivation.
+    are hidden, so switching back requires reactivation. A suspended tenant is
+    listed with its status, though nobody can switch to it.
     """
     pool = await get_pool()
     async with pool.acquire() as connection, connection.transaction():
         rows = await connection.fetch(
-            "SELECT t.id, t.name, t.slug, c.id AS default_company_id"
+            "SELECT t.id, t.name, t.slug, t.status, c.id AS default_company_id"
             " FROM core.tenant t"
             " LEFT JOIN core.tenant_member tm"
             " ON tm.tenant_id = t.id AND tm.user_id = $1"
@@ -690,7 +720,28 @@ async def list_user_tenants(user_id: UUID) -> list[dict[str, Any]]:
             "id": row["id"],
             "name": row["name"],
             "slug": row["slug"],
+            "status": row["status"],
             "default_company_id": row["default_company_id"],
         }
         for row in rows
     ]
+
+
+async def left_tenant_name(user_id: UUID) -> str | None:
+    """The name of the tenant ``user_id`` last chose and has been put out of since.
+
+    ``None`` while they may still work there, or never chose one. The token
+    claims fall back to another tenant then (:mod:`erp_core.kernel.claims`),
+    and the app says so. Outside any tenant scope, keyed by the caller's own
+    id, like :func:`list_user_tenants`.
+    """
+    pool = await get_pool()
+    async with pool.acquire() as connection:
+        name = await connection.fetchval(
+            'SELECT t.name FROM core."user" u JOIN core.tenant t ON t.id = u.active_tenant_id'
+            " LEFT JOIN core.tenant_member m ON m.tenant_id = t.id AND m.user_id = u.id"
+            " WHERE u.id = $1 AND (NOT COALESCE(m.is_active, TRUE) OR NOT EXISTS ("
+            " SELECT 1 FROM core.user_role r WHERE r.tenant_id = t.id AND r.user_id = u.id))",
+            user_id,
+        )
+    return None if name is None else str(name)

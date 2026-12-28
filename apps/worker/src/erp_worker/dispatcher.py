@@ -116,7 +116,8 @@ async def dispatch_batch(
     dispatchers never take the same row: claimed rows stay locked until
     this transaction commits (``SKIP LOCKED`` skips them elsewhere).
     ``tenant_ids`` scopes the batch to those tenants (targeted redelivery);
-    ``None`` dispatches every tenant.
+    ``None`` dispatches every tenant. The rows of a suspended tenant wait here
+    until it is reopened.
     """
     if batch_size < 1:
         raise ValueError(f"batch_size must be positive, got {batch_size}")
@@ -126,7 +127,8 @@ async def dispatch_batch(
             rows = await connection.fetch(
                 "SELECT id, tenant_id, event_type, entity_key, document_id, payload"
                 " FROM events.outbox"
-                " WHERE dispatched_at IS NULL"
+                " WHERE dispatched_at IS NULL AND tenant_id NOT IN"
+                " (SELECT id FROM core.tenant WHERE status = 'suspended')"
                 " ORDER BY created_at, id LIMIT $1 FOR UPDATE SKIP LOCKED",
                 batch_size,
             )
@@ -135,6 +137,7 @@ async def dispatch_batch(
                 "SELECT id, tenant_id, event_type, entity_key, document_id, payload"
                 " FROM events.outbox"
                 " WHERE dispatched_at IS NULL AND tenant_id = ANY($2::uuid[])"
+                " AND tenant_id NOT IN (SELECT id FROM core.tenant WHERE status = 'suspended')"
                 " ORDER BY created_at, id LIMIT $1 FOR UPDATE SKIP LOCKED",
                 batch_size,
                 list(tenant_ids),

@@ -25,6 +25,7 @@ import erp_worker.attachments  # registers the attachment cleanup schedule
 import erp_worker.custom_fields  # registers the jobs of deleted custom fields
 import erp_worker.ledger  # registers the ledger rebuild schedule
 import erp_worker.maintenance  # registers the audit schedule
+import erp_worker.sessions  # registers the job that ends sessions
 import erp_worker.workflow_sla  # noqa: F401  (registers the workflow SLA schedule)
 from erp_worker.database import Database
 from erp_worker.dispatcher import DispatcherSettings, run_forever
@@ -143,7 +144,7 @@ async def run(shutdown: Shutdown | None = None) -> None:
             with watched:
                 await shutdown.drain(loops, listener=listener)
     finally:
-        # Email recipients are read through it.
+        # Jobs ask the sign-in service through it.
         await close_sidecar_client()
 
 

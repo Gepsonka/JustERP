@@ -32,6 +32,7 @@ import hmac
 import os
 from collections.abc import AsyncIterator, Iterable, Mapping
 from contextlib import asynccontextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime
 from http import HTTPStatus
@@ -137,8 +138,8 @@ class IdentityDirectory(Protocol):
         """The user's active sessions, newest first."""
         ...
 
-    async def revoke_sessions(self, user_id: UUID) -> int:
-        """End every session of the user; the number ended (0 for an unknown user)."""
+    async def revoke_sessions(self, user_id: UUID, *, before: datetime | None = None) -> int:
+        """End the user's sessions, only older ones with ``before``; how many (0: unknown user)."""
         ...
 
 
@@ -334,15 +335,21 @@ class SidecarIdentityDirectory:
         sessions = [_session(item) for item in _list(payload, "sessions", "session list")]
         return sorted(sessions, key=lambda session: session.created_at, reverse=True)
 
-    async def revoke_sessions(self, user_id: UUID) -> int:
-        """End every session of the user; the number ended (0 for an unknown user)."""
-        response = await self._client.request("POST", f"/users/{user_id}/revoke-sessions")
+    async def revoke_sessions(self, user_id: UUID, *, before: datetime | None = None) -> int:
+        """End the user's sessions, only older ones with ``before``; how many (0: unknown user)."""
+        body = None if before is None else {"before": before.isoformat()}
+        response = await self._client.request("POST", f"/users/{user_id}/revoke-sessions", body)
         if _is_unknown_user(response):
             return 0
         revoked = self._body(response, "session revocation").get("revoked")
         if not isinstance(revoked, int) or isinstance(revoked, bool):
             raise _malformed("a session revocation answer without a 'revoked' count")
         return revoked
+
+
+#: The sidecar of the running :func:`use_sidecar` block. Every task has its own,
+#: so blocks that overlap in one process don't take each other's.
+_chosen: ContextVar[IdentityDirectory | None] = ContextVar("erp_chosen_sidecar", default=None)
 
 
 class _Slot:
@@ -387,21 +394,24 @@ async def use_sidecar(base_url: str, internal_secret: str) -> AsyncIterator[None
     """Read sign-in data from this sidecar inside the block, whatever the environment says.
 
     For commands that take the sidecar's address as an option: the kernel
-    write hooks then ask the same sidecar as the command itself. The
-    directory in place before is restored, and the pool closed, afterwards.
+    write hooks then ask the same sidecar as the command itself. It holds for
+    the task that enters the block and the ones started inside. The pool is
+    closed afterwards.
     """
-    previous = _Slot.directory
     client = SidecarClient(base_url, internal_secret)
-    _Slot.directory = SidecarIdentityDirectory(client)
+    token = _chosen.set(SidecarIdentityDirectory(client))
     try:
         yield
     finally:
-        _Slot.directory = previous
+        _chosen.reset(token)
         await client.aclose()
 
 
 def get_identity_directory() -> IdentityDirectory:
-    """The installed directory, else the sidecar from ``AUTH_INTERNAL_URL``/``_SECRET``."""
+    """The one of :func:`use_sidecar`, the installed one, or the environment's sidecar."""
+    chosen = _chosen.get()
+    if chosen is not None:
+        return chosen
     if _Slot.directory is not None:
         return _Slot.directory
     client = sidecar_client()
