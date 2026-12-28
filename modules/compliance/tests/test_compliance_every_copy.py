@@ -405,7 +405,7 @@ async def anna(world: World) -> UUID:
         assert made.status_code in {200, 201}, made.text
     await Sent(world.app, PERSON_PATH, BELA).first()
     await Sent(world.app, PERSON_PATH, MARIA).first()
-    before = {"email": "anna.nagy@example.com", "phone": "+36 20 6120-7799", "given": "Nagy Anna"}
+    before = {"email": "anna.nagy@example.com", "phone": "+36 20 6120-7799", "given": "Erdős Anna"}
     made = await Sent(world.app, PERSON_PATH, {**ANNA, **before}).first()
     changed = await request(
         world.app,
@@ -447,9 +447,9 @@ async def anna(world: World) -> UUID:
         # What Anna was called before.
         ("Old mail", where("email", "=", "anna.nagy@example.com"), False),
         ("Old number", where("phone", "like", "%6120-7799"), False),
-        ("Old name", where("given", "=", "Nagy Anna"), False),
-        ("Old beginning", where("given", "like", "Nag%"), False),
-        ("Old, in two", {"and": [where("given", "like", "%Nagy%"), NEW]}, False),
+        ("Old name", where("given", "=", "Erdős Anna"), False),
+        ("Old beginning", where("given", "like", "Erd%"), False),
+        ("Old, in two", {"and": [where("given", "like", "%Erdős%"), NEW]}, False),
         # What leads to others as well, or to nobody.
         ("First name of two", where("given", "=", "Mária"), True),
         ("Someone else", where("given", "=", "Kovács Péter"), True),
@@ -474,7 +474,7 @@ async def anna(world: World) -> UUID:
         ("Over 1250", NEW, False),
         ("+36305550199", NEW, False),
         ("Kovacs Anna", NEW, False),
-        ("Nagy Anna, before the wedding", NEW, False),
+        ("Erdos Anna, before the wedding", NEW, False),
         ("Kovács", NEW, True),
         ("Annual contracts", NEW, True),
         ("Blue ones", NEW, True),
