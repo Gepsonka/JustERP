@@ -42,8 +42,9 @@ class Address(Entity):
   `Computed`. In the data and the API the types keep their names (`long_text`).
 - **Labels** come from the names: `due_date` is "Due date", `SalesInvoice` is
   "Sales Invoice". Write `label=` only where you want another one.
-- **Other entities are named by key**, also those of your own module. Never import them:
-  another module may be missing from the build.
+- **Other entities are named by key**, also those of your own module. Never import those of
+  another module: it may be missing from the build.
+- **The [views](views.md) of the entity** are classes below it, in the same file.
 - **A field that is called like an option** of the class (`description`, `label`)
   or a Python keyword (`from`) gets an underscore at the end:
   `description_ = Text()`. It is still called `description` everywhere else.

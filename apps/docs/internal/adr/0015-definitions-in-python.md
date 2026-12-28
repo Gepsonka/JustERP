@@ -1,8 +1,8 @@
-# ADR-0015: entity and table definitions are written in Python
+# ADR-0015: entities, tables and views are written in Python
 
 - Date: 2026-12-27
 - Status: accepted
-- Deciders: maintainer (epic #567); the model, the loader and the file format, implementation (issue #560)
+- Deciders: maintainer (epic #567); the model, the loader and the file format, implementation (issue #560); views, implementation (issue #562)
 - Supersedes: the YAML files of [ADR 0013](0013-generated-module-schemas.md) (decisions 1 and 2); the rest of it stands
 - Superseded by: none
 
@@ -51,13 +51,56 @@ to exist as data.
    `src/<package>/definitions/*.py`, for the sync, the schema compiler, the
    drift check, `erp build`, the translations, the CI guards and the MCP server. It
    runs the files by path, checked, and does not import the module's package.
-6. **Both formats work until the epic is done.** A module uses Python or YAML
-   for its entities, tables and entity patches, never both. The YAML goes through the same
+6. **Views stand below their entity, in the same file** (issue #562). `class
+SalesOrderForm(FormView)` with `sec_main = Section(SalesOrder.customer, columns=2)`:
+   as in an entity, the attributes are the parts and their order is the order. The name of the
+   attribute is the id of the element, which companies' own layouts refer to. A field is
+   named through the class of its entity, so mypy knows whether it is there; the loader
+   lets a file take nothing else from an entity. The columns that every entity has are named by
+   text, from a fixed list. The sections below a tab are in the tab: nesting them would
+   put every field three brackets deep. A `ViewDefinition` holds the JSON of `meta.view`, with
+   the same guarantees as an entity. This is a real form and list of the masterdata module:
+
+   ```python
+   # modules/masterdata/src/erp_masterdata/definitions/currency_rate.py
+   class CurrencyRateForm(FormView):
+       entity = CurrencyRate
+
+       tab_details = Tab("Details")
+       sec_main = Section(
+           CurrencyRate.from_currency,
+           CurrencyRate.to_currency,
+           CurrencyRate.rate_date,
+           CurrencyRate.rate,
+           CurrencyRate.source,
+           columns=2,
+       )
+
+
+   class CurrencyRateList(ListView):
+       """Rates are append-only history; the default sort shows the newest quote first."""
+
+       entity = CurrencyRate
+
+       tbl_currency_rates = Columns(
+           CurrencyRate.from_currency,
+           CurrencyRate.to_currency,
+           CurrencyRate.rate_date,
+           CurrencyRate.rate,
+           CurrencyRate.source,
+           sort=descending("modified_at"),
+       )
+   ```
+
+7. **Both formats work until the epic is done.** A module uses Python or YAML
+   for its entities, tables and entity patches, and Python or YAML for its views, never both
+   for one of them. The YAML goes through the same
    model. `tools/definitions/convert_definitions.py <module>` converts a
    module with its comments and deletes the YAML after comparing the two.
-   `compare_definitions.py <commit>` beside it compares all modules with a commit:
-   definitions, rows of `meta.*`, statements for the tables and translation keys.
-   YAML is left in crm, invoicing, notifications and purchasing (issue #561).
+   `compare_definitions.py <commit>` beside it compares the kernel, all modules and the
+   examples with a commit: definitions, rows of `meta.*`, statements for the tables and
+   translation keys. YAML is left in crm, invoicing, notifications and purchasing (issue #561),
+   and for permissions, record rules, workflows and patches of views (issue #562).
 
 ## Alternatives considered
 
@@ -75,13 +118,20 @@ to exist as data.
 - **Shared base classes and mixins for fields**: a reader would have to open
   several files to know an entity. A definition class has one base class; two
   files can share a list of choices.
+- **A file of its own for each view**, as in YAML (`sales_order.form.yaml`): whoever adds a field
+  opens three files instead of one. The longest file of an entity with its views has 180
+  lines.
+- **All views of a module in one `views.py`**: short for a small module, but in one with ten
+  entities the form is far from its fields, and every change meets every other in one file.
+- **Views nested as they are in the data** (`layout = [Tab("tab_details", [Section(...)])]`):
+  shows the tree, but doubles the lines and gives ids as text between brackets.
 
 ## Consequences
 
 - An editor completes and mypy checks what an entity can say; a mistake names the
   file, the line and the field.
 - The definitions are in the module's wheel. `metadata/` is not (it still holds
-  views, permissions, workflows and reports, issue #562).
+  permissions, workflows and reports, issue #562).
 - A new option goes into `options.py`, and into the order of the arguments in
   `source.py`.
 - A field that is called like an option of the class, or like a Python keyword,
@@ -95,4 +145,4 @@ to exist as data.
 
 - How definitions made in the app are stored, versioned and applied: issue #564
   (ADR 0016).
-- Views, permissions and workflows in Python: issue #562.
+- Permissions, workflows and patches of views in Python: issue #562.

@@ -179,12 +179,11 @@ its title field. A field is importable when it is writable —
 rejected like any other write. `unique` fields are the natural
 `key_field` for update-mode imports.
 
-## Views (`metadata/views/*.yaml`)
+## Views
 
-View types: `form`, `list`, `kanban`, `calendar`, `report`. A view names
-its entity (`Module.Entity` or short `Entity` for the owning module) and
-carries a `layout` list of elements with stable `id`s — never rename an
-element id in place; views are synced authoritatively like entities.
+Written in Python, below the entity: [Views in Python](views.md) explains the types
+`form`, `list`, `kanban` and `calendar` and their elements. Never rename the id of an element
+that was released; views are synced authoritatively like entities.
 
 ## Permissions (`metadata/permissions.yaml`)
 
