@@ -183,7 +183,10 @@ async def test_a_short_unit_is_not_broken_and_a_long_one_does_not_push_out_the_a
     )
     assert " négyzetméter " in page
     assert page.count("W") == 50
+    assert "W" * 50 not in page
     assert page.count("9 876 543,21 EUR") == 2
+    # Words beside the amounts give way before the name of the item does.
+    assert "alkatrészkészlettel," in page
 
 
 def _untimed(pages: list[str]) -> list[str]:

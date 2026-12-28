@@ -157,7 +157,6 @@ DOCUMENT_CSS: Final = """
 .print-lines .print-value { text-align: right; white-space: nowrap; overflow-wrap: normal; }
 .print-sums { margin-top: 5mm; break-inside: avoid; }
 .print-lines .print-wrap { white-space: normal; }
-.print-lines .print-short { white-space: nowrap; }
 .print-lines .print-long { display: inline-block; width: 26mm; overflow-wrap: anywhere; }
 .print-totals { width: 60%; margin: 4mm 0 0 auto; }
 .print-totals th { padding: 0.8mm 1.5mm; font-weight: normal; text-align: left; }
@@ -290,8 +289,8 @@ _FOREIGN_CURRENCY: Final = (
 )
 #: The words of these may take two lines, to leave room for the first column.
 _WRAPPED: Final = frozenset({"tax_rate"})
-#: Up to this many characters a unit is never broken.
-_SHORT: Final = 16
+#: A unit with more characters than this is broken, or it would push out the amounts.
+_LONG_UNIT: Final = 16
 #: Kinds that stand on the right in a table.
 _ON_THE_RIGHT: Final = frozenset({"money", "number", "percent", "tax_rate"})
 
@@ -434,10 +433,10 @@ def _lines(table: Lines) -> str:
             value = f"{{% if {_has_value(item, 'line')} %}}{value}{{% endif %}}"
         if "unit" in item:
             unit = f"line.{item['unit']}"
-            size = f"'short' if {unit}|length <= {_SHORT} else 'long'"
+            css = f'{{% if {unit}|length > {_LONG_UNIT} %}} class="print-long"{{% endif %}}'
             value += (
                 f"{{% if {unit}|default('', true) %}}"
-                f' <span class="print-{{{{ {size} }}}}">{{{{ {unit} }}}}</span>{{% endif %}}'
+                f" <span{css}>{{{{ {unit} }}}}</span>{{% endif %}}"
             )
         cells.append(f"{{%- if {name} %}}<td{cell_css}>{value}</td>{{% endif %}}\n")
     title = f"<h2>{{{{ {table['title']} }}}}</h2>\n" if "title" in table else ""

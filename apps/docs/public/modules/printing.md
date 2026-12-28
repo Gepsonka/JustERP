@@ -361,7 +361,8 @@ head of the page in place of the name of the workspace, and `payment` under the 
 },
 ```
 
-`party` takes `address` and `contact` as well. An amount in the base currency has the
+`party` takes `address` and `contact` as well. A column with `"unit": "uom"` prints the
+unit of the line beside the number. An amount in the base currency has the
 kind `base_money`; it is printed when `doc.base_currency` is another one than
 `doc.currency_code`.
 

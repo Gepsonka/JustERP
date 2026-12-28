@@ -202,7 +202,7 @@ bank account or name of your company or of the customer does not change it. The 
 the colours are those of today. An invoice that is
 [kept after an anonymization](../administration/compliance.md) prints as it was issued;
 once the personal data is gone from it, the print shows `[redacted]` for the name and
-leaves out the address and the tax number.
+of the customer's details only the country.
 
 A purchase invoice has **Internal Purchase Invoice**, for your own files. It names your
 company as the buyer.
