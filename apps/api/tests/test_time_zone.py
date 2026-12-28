@@ -116,6 +116,15 @@ async def test_the_profile_the_company_the_browser_then_utc(world: AccountWorld)
     assert await zone(world, headers=KOLKATA) == "Europe/Budapest"
 
 
+async def test_another_change_of_the_company_leaves_its_zone(world: AccountWorld) -> None:
+    made = await company(world, time_zone="Europe/Budapest")
+    path = f"{COMPANIES}/{made['id']}"
+    moved = await own(world, "PATCH", path, version=made["version"], city="Szeged")
+    assert (moved.status_code, moved.json()["time_zone"]) == (200, "Europe/Budapest"), moved.text
+    cleared = await own(world, "PATCH", path, version=moved.json()["version"], time_zone="")
+    assert (cleared.status_code, cleared.json()["time_zone"]) == (200, None), cleared.text
+
+
 async def test_the_default_company_comes_before_the_first(world: AccountWorld) -> None:
     await company(world, time_zone="Europe/Budapest")
     second = await company(world, time_zone="Australia/Adelaide")
