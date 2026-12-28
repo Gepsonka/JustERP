@@ -132,12 +132,46 @@ The number of rows you confirm does not include them.
 
 **After that time the copy goes by itself.** A job looks every night at the
 invoices that finished runs left, with the years that are set on that day. It also finds
-invoices that were amended and issued after the run. It leaves drafts alone: a
-draft you make by amending a kept invoice has the old name again, so issue it or
-delete it. If the run was asked to delete attachments, those of the invoice go now
-too. The run's result lists what was done (`erased_later`), and
-`anonymization_log` has a row for it. Like every run, it also deletes the
-export and report files of the tenant.
+invoices that were amended and issued after the run. If the run was asked to delete
+attachments, those of the invoice go now too. The run's result lists what was done
+(`erased_later`), and `anonymization_log` has a row for it. Like every run, the job also
+deletes the export and report files of the tenant.
+
+The job works in portions of 500 invoices and erases roughly 20,000 to 35,000 in one night.
+The next night goes on from there. An invoice that can't be erased holds up no other: the
+job writes its record type and id to the log of the worker, and tries it again the next night.
+
+**Drafts made after the run.** A draft you make by amending a kept invoice has the old name
+again. Erasing is final, so the job only takes a draft that it is sure about. The draft goes
+together with an invoice whose time is over if all of this is true:
+
+- it still names the record of the person,
+- it has the same name, the same tax number or the same first address line as that invoice,
+- none of these is the same as on another invoice of the person that still has to be kept.
+
+What only fills a field, such as `-`, `N/A` or `unknown`, is never the same.
+
+So a draft can keep a name or an address longer:
+
+- one that corrects a kept invoice, until that invoice's own time is over,
+- one that also resembles a newer kept invoice of the person, until the time of that one is over,
+- one where the name is spelled differently and the tax number and street are different or empty:
+  the job can't tell a corrected spelling from another person. A tax number that is written
+  differently, such as `TAX 1` and `TAX-1`, counts as different too. Only the same city,
+  postal code, country or second address line is not enough,
+- one that names no record of the person any more.
+
+The job comes back every night as long as such a draft names the record of the person. If you
+issue the draft, the invoice loses the copy when its own time is over. If you delete the
+draft, its history goes the next night. To erase a draft at once, choose it with the document
+scope. A draft that the run emptied and that you then made out to
+another record is never touched.
+
+:::caution Never use an anonymized customer or supplier record again
+Create a new record for a new customer. Invoices belong to the record they name: whoever turns
+the emptied record into another customer has that customer's invoices erased as well, as soon as
+their time is over.
+:::
 
 **What a kept invoice shows, and where.** The invoice keeps its copy, so its own page,
 the invoice list and the data-subject export show it. The customer record,
