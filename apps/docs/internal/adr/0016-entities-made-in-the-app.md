@@ -138,7 +138,9 @@ Medians of nine runs after a first one, planning included.
   backup locks every table, and the default Postgres has room for 6,400 locks in all.
 
 Sorts were first measured without the records that have no value. The benchmark now runs
-the statement of the application; a test holds the plan of a sorted page to the rows it shows.
+the statement of the application: with 28,571 records in the large entity a page sorted by a
+text, number or date takes under 1 ms and reads 54 to 57 pages, against 11 for the newest
+records. The table above is measured again with the final columns. A test holds the plan of a sorted page to the rows it shows.
 
 ## Alternatives considered
 
