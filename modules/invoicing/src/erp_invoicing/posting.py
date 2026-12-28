@@ -54,6 +54,7 @@ from erp_invoicing.accounts import (
 from erp_invoicing.company_copy import company_copy
 from erp_invoicing.currency import valid_currency_code
 from erp_invoicing.documents import (
+    check_posting_date,
     load_invoice,
     load_lines,
     parent_write_table,
@@ -340,6 +341,7 @@ def _check_dates(header: dict[str, Any], kind: InvoiceKind) -> date:
     about to post.
     """
     posting_date = to_date(header.get("posting_date"), field="posting_date")
+    check_posting_date(posting_date)
     due_date = header.get("due_date")
     if due_date is not None and to_date(due_date, field="due_date") < posting_date:
         raise errors.ValidationError(
