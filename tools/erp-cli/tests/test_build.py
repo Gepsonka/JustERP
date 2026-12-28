@@ -490,6 +490,15 @@ def test_build_is_deterministic(tmp_path: Path, tmp_path_factory: pytest.TempPat
         )
 
 
+def test_the_web_app_finds_every_name_it_imports_from_the_module_list(tmp_path: Path) -> None:
+    """The generated list replaces the committed one, or `tsc` ends the web image's build."""
+    exported = re.compile(r"^export const (\w+: .+?) = ", re.MULTILINE)
+    committed = Path(__file__).parents[3] / "apps/web/src/modules/index.ts"
+    index = run_demo_build(tmp_path)["frontend_index"].read_text(encoding="utf-8")
+    assert exported.findall(index) == exported.findall(committed.read_text(encoding="utf-8"))
+    assert '"gamma": "' in index
+
+
 def test_build_outputs_content(tmp_path: Path) -> None:
     run_demo_build(tmp_path)
     out = tmp_path / "build"
