@@ -6,7 +6,9 @@ sidebar_position: 5
 # Tenant themes
 
 Per-tenant design-token overrides on top of the built-in `justerp` base
-theme (`packages/ui/themes/justerp.theme.json`). The web editor
+theme (`packages/ui/themes/justerp.theme.json`). After a change there, run
+`pnpm --filter @justerp/ui build:theme`: it also writes the copy in `erp-core`,
+which the server uses. The web editor
 (`apps/web/src/theme/ThemeEditorPage.tsx`) validates with the TypeScript
 engine (`resolveTheme` + `checkContrast`); the API re-validates with a
 pure-Python port

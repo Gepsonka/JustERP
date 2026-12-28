@@ -381,9 +381,8 @@ async def load_theme_for_print(
 
     The shared kernel merge (company layer over tenant, graceful
     degradation) plus the effective logo as a data URI for letterheads.
-    Never fails a render for a bad stored row — see
-    :func:`erp_core.metadata.theme.brand_tokens` — but an unreadable
-    base theme still raises, exactly like the theme API.
+    Never fails a render for a bad stored row; see
+    :func:`erp_core.metadata.theme.brand_tokens`.
     """
     from erp_core.metadata.theme import (
         brand_tokens,

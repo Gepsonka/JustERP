@@ -11,9 +11,16 @@ exits are ``ValidationError`` (with field errors) or a resolved theme.
 from __future__ import annotations
 
 import contextlib
+import json
+import os
 import random
+import shutil
+import subprocess
+import sys
+from pathlib import Path
 from typing import Any
 
+import erp_core
 import pytest
 from erp_core import errors
 from erp_core.metadata.theme import load_base_theme, resolve_theme, validate_theme_override
@@ -230,3 +237,30 @@ def test_fuzz_resolve_paths_never_raise_bare() -> None:
 
         with contextlib.suppress(ThemeValidationError):
             resolve_theme(base, payload)
+
+
+def test_the_built_in_theme_is_the_one_of_the_web_app() -> None:
+    source = Path(__file__).resolve().parents[3] / "packages/ui/themes/justerp.theme.json"
+    assert load_base_theme() == json.loads(source.read_text(encoding="utf-8"))
+
+
+def test_the_built_in_theme_is_found_without_the_repository(tmp_path: Path) -> None:
+    """Issue #633: an image has only the installed package. There, no theme could be saved."""
+    package = Path(erp_core.__file__).parent
+    shutil.copytree(package, tmp_path / "erp_core", ignore=shutil.ignore_patterns("__pycache__"))
+    code = (
+        "import erp_core; from erp_core.metadata.theme import brand_tokens;"
+        "print(erp_core.__file__); print(brand_tokens(None, None)['colors']['primary'])"
+    )
+    ran = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=tmp_path,
+        env={**os.environ, "PYTHONPATH": str(tmp_path)},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert ran.returncode == 0, ran.stderr
+    where, primary = ran.stdout.split()
+    assert Path(where).is_relative_to(tmp_path.resolve())
+    assert primary.startswith("#")
