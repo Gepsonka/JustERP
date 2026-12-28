@@ -11,18 +11,18 @@ the code around them.
 
 ## The pieces (`erp_core.custom_entities`)
 
-| Module    | What it does                                                                  |
-| --------- | ----------------------------------------------------------------------------- |
-| `names`   | The namespace `custom`, which no module can take, and the key `custom.<Name>` |
-| `rules`   | Pure: what is wrong with a draft, what a change does, what will be slow       |
-| `option_rules` | For every option: does it decide who sees what, and which changes fit records  |
-| `limits`  | How much a company can define                                                 |
-| `drafts`  | Save, check, apply, older versions. Apply is one transaction                  |
-| `applied` | Reads the entities in use, always for one company                             |
-| `copies`  | Which fields get a typed column, and their values                             |
-| `source`  | The query that stands for the table of an entity                              |
-| `links`   | Whether something without a foreign key links to a record                     |
-| `upkeep`  | Fills copies, finds and repairs differences                                   |
+| Module         | What it does                                                                  |
+| -------------- | ----------------------------------------------------------------------------- |
+| `names`        | The namespace `custom`, which no module can take, and the key `custom.<Name>` |
+| `rules`        | Pure: what is wrong with a draft, what a change does, what will be slow       |
+| `option_rules` | For every option: does it decide who sees what, and which changes fit records |
+| `limits`       | How much a company can define                                                 |
+| `drafts`       | Save, check, apply, older versions. Apply is one transaction                  |
+| `applied`      | Reads the entities in use, always for one company                             |
+| `copies`       | Which fields get a typed column, and their values                             |
+| `source`       | The query that stands for the table of an entity                              |
+| `links`        | Whether something without a foreign key links to a record                     |
+| `upkeep`       | Fills copies, finds and repairs differences                                   |
 
 The definitions are in `meta.custom_entity`, `meta.custom_entity_version` and
 `meta.custom_entity_copy`, not in `meta.entity`. The records are in `core.record`, the
