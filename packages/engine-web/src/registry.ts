@@ -347,6 +347,11 @@ export class FrontendRegistry {
     return this.routeOwners.get(path);
   }
 
+  /** The route paths one module registered. */
+  getRoutePaths(module: string): string[] {
+    return [...this.routeOwners].filter(([, owner]) => owner === module).map(([path]) => path);
+  }
+
   /**
    * Routes of all enabled modules with an available feature, in module
    * registration order. Slot contributions need no feature filter:

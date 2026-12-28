@@ -17,6 +17,8 @@ fields:
     type: data
     label: Name
     required: true
+    # The title of a converted lead is the name of the person or the company.
+    personal_data: true
     in_list_view: true
     in_filter: true
 

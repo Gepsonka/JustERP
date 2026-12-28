@@ -10,7 +10,7 @@ summary: Print labels with text and barcodes from any document or list, as PDF o
 icon: Tag
 provides:
   entities: [LabelStock, LabelTemplate]
-  features: [labels.print]
+  features: [labels.print, labels.end_waiting]
 i18n:
   languages: [hu]
 navigation:
