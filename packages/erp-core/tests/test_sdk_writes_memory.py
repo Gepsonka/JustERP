@@ -73,7 +73,8 @@ def test_sdk_version_announces_the_write_api() -> None:
     # ``erp_core.sdk.language``, 1.18.0 ``http.repeat_safe``, 1.19.0
     # ``sent_fields`` on the hook context, 1.20.0
     # ``query.amount_currency`` and ``query.places_sql``,
-    # 1.21.0 ``read_documents``, 1.22.0 ``documents_of``, 1.25.0
+    # 1.21.0 ``read_documents``, 1.22.0 ``documents_of``, 1.24.0
+    # ``erp_core.sdk.written`` and ``files.plain_cell``, 1.25.0
     # ``erp_core.definitions``, 1.27.0 ``forget_copies``, ``keeps_copies``,
     # ``record_name`` and ``ANY_RECORD``.
     assert sdk.SDK_VERSION == "1.27.0"

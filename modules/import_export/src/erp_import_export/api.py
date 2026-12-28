@@ -6,9 +6,11 @@ it at the stable ``api_prefix`` (``/api/v1/import_export``) plus the
 default module mount (``/api/v1/m/import_export``).
 
 Import is a two-call flow: ``POST /import/{entity}`` stores the upload
-and returns a preview (detected columns, suggested mapping, converted
-sample rows, dry-run validation); ``POST .../{job}/run`` executes the
-confirmed mapping through the single write path. Export is
+and returns a preview (detected columns, suggested mapping, how numbers and
+dates are read, converted sample rows, dry-run validation); ``POST
+.../{job}/preview`` answers it again for another mapping or another way of
+writing, and ``POST .../{job}/run`` executes the confirmed mapping through the
+single write path. Export is
 ``POST /export/{entity}`` (columns, the list's current filters and
 ordering, format, row cap) with a ``.../{job}/download`` finish.
 A job and its files are there for the requester (or a Tenant Admin);
@@ -19,7 +21,8 @@ everyone else, and whoever names another record type, reads the id as 404
 from __future__ import annotations
 
 import json
-from typing import Annotated
+from collections.abc import Mapping
+from typing import Annotated, Any
 from uuid import UUID
 
 from erp_core import errors
@@ -27,11 +30,13 @@ from erp_core.deps import CurrentContext, TransactionContext, allow_service_acco
 from erp_core.sdk import EngineHandle, EngineRegistries, get_engine_registries
 from erp_core.sdk.http import field_labels, json_body
 from erp_core.sdk.language import choice_labels, reader_language
+from erp_core.sdk.written import DATE_ORDERS, DECIMAL_SIGNS
 from fastapi import Depends, File, Request, UploadFile
 from fastapi.responses import JSONResponse, Response
 from fastapi.routing import APIRouter
 
 from erp_import_export import limits, service
+from erp_import_export.cells import Writing
 from erp_import_export.mapping import Reader
 
 #: Module router with paths relative to the mount point (``ARCHITECTURE.md``
@@ -50,7 +55,35 @@ def _engine(
     return EngineHandle.for_request(ctx, tx, registries)
 
 
-async def _reader(request: Request, engine: EngineHandle, entity: str) -> Reader:
+def _writing(body: Mapping[str, Any]) -> Writing:
+    """How the caller says that the numbers and dates of the file are written."""
+    ways: tuple[tuple[str, tuple[str, ...]], ...] = (
+        ("decimal_sign", DECIMAL_SIGNS),
+        ("date_order", DATE_ORDERS),
+    )
+    for name, known in ways:
+        if body.get(name) is not None and body[name] not in known:
+            offered = " or ".join(repr(way) for way in known)
+            raise errors.ValidationError(
+                f"Import '{name}' must be {offered}",
+                field_errors=[{"field": name, "message": f"must be {offered}"}],
+            )
+    return Writing(body.get("decimal_sign"), body.get("date_order"))
+
+
+def _column_mapping(body: Mapping[str, Any]) -> dict[str, str | None]:
+    mapping = body.get("column_mapping")
+    if not isinstance(mapping, dict):
+        raise errors.ValidationError(
+            "Import needs a 'column_mapping' object",
+            field_errors=[{"field": "column_mapping", "message": "this field is required"}],
+        )
+    return {str(k): (str(v) if v is not None else None) for k, v in mapping.items()}
+
+
+async def _reader(
+    request: Request, engine: EngineHandle, entity: str, writing: Writing | None = None
+) -> Reader:
     """The caller, with the words of their screens for ``entity``."""
     language = await reader_language(
         engine.tx.connection,
@@ -62,6 +95,7 @@ async def _reader(request: Request, engine: EngineHandle, entity: str) -> Reader
         language=language,
         labels=await field_labels(request, engine, entity),
         choices=await choice_labels(engine, entity, language=language),
+        writing=writing or Writing(),
     )
 
 
@@ -99,9 +133,48 @@ async def preview_import_file(
 
 
 @router.post(
+    "/import/{entity}/{job_id}/preview",
+    responses={
+        400: {"description": "Bad mapping or way of writing, or the import already ran"},
+        403: {"description": "The caller may not create these records"},
+        404: {"description": "Unknown import"},
+    },
+)
+async def preview_import_again(
+    entity: str,
+    job_id: UUID,
+    request: Request,
+    ctx: CurrentContext,
+    tx: TransactionContext,
+    registries: RegistriesContext,
+) -> JSONResponse:
+    """Read the stored upload again, with another mapping or way of writing.
+
+    Takes ``column_mapping``, ``decimal_sign`` and ``date_order`` as the run does.
+    A way that is left out is suggested, from the file or from the caller's
+    language. Nothing is written.
+    """
+    body = await json_body(request)
+    column_mapping = _column_mapping(body)
+    engine = _engine(ctx, tx, registries)
+    return JSONResponse(
+        content=await service.preview_again(
+            engine,
+            entity,
+            job_id,
+            reader=await _reader(request, engine, entity, _writing(body)),
+            column_mapping=column_mapping,
+        )
+    )
+
+
+@router.post(
     "/import/{entity}/{job_id}/run",
     responses={
-        400: {"description": "Bad mapping, options, or the import already ran"},
+        400: {
+            "description": "Bad mapping or options, the file contradicts itself,"
+            " or the import already ran"
+        },
         403: {"description": "The caller may no longer create or change these records"},
         404: {"description": "Unknown import"},
         409: {
@@ -118,14 +191,14 @@ async def run_import_job(
     tx: TransactionContext,
     registries: RegistriesContext,
 ) -> JSONResponse:
-    """Run the confirmed import through the single write path (§20)."""
+    """Run the confirmed import through the single write path (§20).
+
+    ``decimal_sign`` (``,`` or ``.``) and ``date_order`` (``ymd``, ``dmy`` or
+    ``mdy``) say how the file is written. Without them only ``1234.56`` and ISO
+    dates are read, and any other number or date is an error of its row.
+    """
     body = await json_body(request)
-    column_mapping = body.get("column_mapping")
-    if not isinstance(column_mapping, dict):
-        raise errors.ValidationError(
-            "Import needs a 'column_mapping' object",
-            field_errors=[{"field": "column_mapping", "message": "this field is required"}],
-        )
+    column_mapping = _column_mapping(body)
     key_field = body.get("key_field")
     if key_field is not None and not isinstance(key_field, str):
         raise errors.ValidationError(
@@ -137,10 +210,8 @@ async def run_import_job(
         engine,
         entity,
         job_id,
-        reader=await _reader(request, engine, entity),
-        column_mapping={
-            str(k): (str(v) if v is not None else None) for k, v in column_mapping.items()
-        },
+        reader=await _reader(request, engine, entity, _writing(body)),
+        column_mapping=column_mapping,
         mode=str(body.get("mode", "create")),
         key_field=key_field,
         on_missing=str(body.get("on_missing", "error")),

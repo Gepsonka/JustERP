@@ -92,15 +92,16 @@ export function useUnreadCount() {
     refetchInterval: UNREAD_POLL_MS,
     queryFn: ({ signal }) => getUnreadCount({ signal }),
   });
-  const count = unread.data?.count;
-  const before = useRef(count);
+  // Not the count: it stays the same when another notice was read meanwhile.
+  const newest = unread.data?.newest_id;
+  const before = useRef(newest);
   useEffect(() => {
     // The new notice may be about a finished file, and the page may be open.
-    if (count !== undefined && before.current !== undefined && count > before.current) {
+    if (newest && before.current !== undefined && newest !== before.current) {
       void queryClient.invalidateQueries({ queryKey: MY_FILES_KEY });
     }
-    before.current = count;
-  }, [count, queryClient]);
+    before.current = newest;
+  }, [newest, queryClient]);
   return unread;
 }
 

@@ -3,7 +3,7 @@ title: Payments
 sidebar_position: 6
 ---
 
-The Payments module (`payments`, version 0.1.0) records money moving in
+The Payments module (`payments`, version 0.2.0) records money moving in
 and out and closes the loop with invoicing: a **Payment Entry** settles
 Sales or Purchase Invoices, moves their outstanding amount, and posts a
 balanced voucher to the general ledger. **Bank statements** can be
@@ -68,7 +68,7 @@ for the CSV column that holds each canonical field:
 
 | Field         | Required | Notes                                         |
 | ------------- | -------- | --------------------------------------------- |
-| `date`        | yes      | `YYYY-MM-DD` by default, or a chosen format   |
+| `date`        | yes      | in the order that you choose                  |
 | `description` | yes      | free text                                     |
 | `amount`      | yes      | signed: deposit positive, withdrawal negative |
 | `reference`   | no       | cheque/transfer reference                     |
@@ -82,9 +82,24 @@ error. The parser is a module-local seam, so MT940/CAMT.053/OFX can be
 added later without changing the matching tables. Manual statement lines
 can also be created through the generic API.
 
-The import dialog takes explicit decimal and thousands separators
-(`.`/`,` by default, `,`/`.` or `,`/space for European files), an optional
-opening balance and the bank's closing balance.
+How the file **writes numbers** (`1234,56` or `1234.56`) and **dates** (year, day
+or month first) is taken from the file, if a value in it can be read in one way
+only, such as `5,00` or `31.12.2026`. If the file leaves it open, as `03.04.2026`
+does, nothing is imported, and the dialog asks you to choose. A value that does
+not fit refuses the whole file and names the row, so no amount or date is ever
+read as another one. The rules are those of
+[every import](./import-export.md#how-numbers-and-dates-are-read), but an amount
+with a currency is refused. Commas, semicolons and tabs between the cells are
+recognized. The dialog also takes an optional opening balance and the bank's
+closing balance, written as in your language.
+
+Over the API these are `decimal_sign` and `date_order`. If you leave them out, the
+same rule applies.
+
+Importing the same file again changes nothing, and the dialog says so (`created`
+is `false` over the API). A statement that was imported in the wrong way can't be
+corrected in the app yet. Over the API it can, as long as no line of it is
+matched: delete its lines, then the statement, and import the file again.
 
 ## Reconciliation
 
