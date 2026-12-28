@@ -13,6 +13,7 @@ data:
   JWT_AUD: {{ .Values.auth.jwtAudience | quote }}
   AUTH_INTERNAL_URL: {{ include "justerp.authInternalService" . | quote }}
   S3_ENDPOINT_URL: {{ include "justerp.s3endpoint" . | quote }}
+  S3_PUBLIC_URL: {{ .Values.s3.publicUrl | quote }}
   S3_BUCKET: {{ .Values.s3.bucket | quote }}
   S3_REGION: {{ .Values.s3.region | quote }}
   LOG_LEVEL: {{ .Values.logLevel | quote }}

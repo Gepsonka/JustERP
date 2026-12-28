@@ -51,6 +51,17 @@ def test_a_lost_name_lookup_does_not_outlast_the_services_patience() -> None:
         assert services[name]["dns_opt"] == ["timeout:1", "attempts:5"], name
 
 
+def test_browsers_reach_the_storage() -> None:
+    """Issue #608: links named `rustfs`, and an upload from the web app was refused."""
+    services = _compose()["services"]
+    assert "127.0.0.1:${RUSTFS_PORT:-9000}:9000" in services["rustfs"]["ports"]
+    for name in ("api", "worker"):
+        public = services[name]["environment"]["S3_PUBLIC_URL"]
+        assert public == "${S3_PUBLIC_URL:-http://127.0.0.1:${RUSTFS_PORT:-9000}}"
+    origins = services["rustfs"]["environment"]["RUSTFS_CORS_ALLOWED_ORIGINS"]
+    assert origins == services["auth"]["environment"]["AUTH_WEB_URL"]
+
+
 def test_no_health_check_is_a_list_that_podman_would_split() -> None:
     """Podman 4 splits the arguments of a list at their spaces (issue #487).
 
@@ -61,3 +72,11 @@ def test_no_health_check_is_a_list_that_podman_would_split() -> None:
         kind, *arguments = service.get("healthcheck", {}).get("test", ["NONE"])
         split = kind == "CMD" and any(" " in argument for argument in arguments)
         assert not split, f"write the health check of {name} as CMD-SHELL"
+
+
+def test_no_database_password_is_a_fixed_value() -> None:
+    """Issue #608: the start names example passwords, and an operator must be able to act."""
+    for name, service in _compose()["services"].items():
+        for variable, value in (service.get("environment") or {}).items():
+            if variable.endswith("DATABASE_URL"):
+                assert "PASSWORD:-postgres}@" in value, f"{name}.{variable}"

@@ -8,10 +8,11 @@ private, reserved and multicast ranges are refused. Delivery connects to
 the validated IP while keeping the original ``Host`` header and TLS SNI,
 never follows redirects, and has one deadline for the whole attempt.
 
-A setting lists private targets allowed for development
-(``JUSTERP_WEBHOOK_ALLOW_HOSTS``): entries are exact hostnames or
-IP/CIDR strings; anything matching bypasses the range block but still
-needs ``http(s)`` with no credentials.
+A setting lists receivers in the operator's own network
+(``JUSTERP_WEBHOOK_ALLOW_HOSTS``). An IP or CIDR opens those addresses. A
+hostname opens the private and loopback addresses that this name resolves to,
+for this name only, and never an address where a cloud hands out credentials.
+The URL still needs ``http(s)`` with no credentials.
 """
 
 from __future__ import annotations
@@ -57,6 +58,22 @@ _THREAD_SECONDS: Final[float] = DEFAULT_TIMEOUT_SECONDS + 2.0
 #: Bytes of response body kept in the delivery log; no more than that is read.
 MAX_RESPONSE_LOG_BYTES: Final[int] = 4000
 
+#: Where clouds hand out credentials to whoever asks, outside the link-local
+#: range that is refused as a whole (AWS and Google over IPv6, Alibaba, Oracle, Azure).
+#: AWS has several services in its range; ``::23`` hands out those of a pod.
+_METADATA: Final = tuple(
+    ipaddress.ip_network(text)
+    for text in (
+        "fd00:ec2::/32",
+        "fd20:ce::254",
+        "100.100.100.200",
+        "192.0.0.192",
+        "168.63.129.16",
+    )
+)
+#: What :func:`check_ip_allowed` refuses but an allowed name may resolve to.
+_OPENED_BY_NAME: Final = frozenset({"loopback", "private"})
+
 #: Webhooks have threads of their own: a receiver, which a customer chooses,
 #: must not take those of mail, prints and storage. Three deliveries run at
 #: once. The others are spare, because a name lookup can outlast its delivery:
@@ -92,10 +109,9 @@ class CheckedTarget:
 
 
 def normalize_allowed_hosts(raw: str | None) -> frozenset[str]:
-    """Parse the dev-allowance setting into matchable entries."""
-    if not raw:
-        return frozenset()
-    return frozenset(entry.strip().lower() for entry in raw.split(",") if entry.strip())
+    """Parse the setting into entries that match a checked host or an address."""
+    entries = (entry.strip().lower().rstrip(".") for entry in (raw or "").split(","))
+    return frozenset(entry for entry in entries if entry)
 
 
 def validate_target_url(
@@ -164,6 +180,8 @@ def check_ip_allowed(ip_text: str, allowed: frozenset[str]) -> str | None:
         address = address.ipv4_mapped
     if _matches_allowed_ip(address, allowed):
         return None
+    if any(address in network for network in _METADATA):
+        return "metadata"
     if address.is_unspecified:
         return "unspecified"
     if address.is_loopback:
@@ -197,6 +215,7 @@ def resolve_and_check(
 
     Fail-closed: resolution failure, an empty answer, or *any* blocked
     address refuses the delivery, even when sibling answers look safe.
+    A name in ``allowed`` may resolve to private and loopback addresses.
     Returns the validated IP strings in resolver order.
     """
     if _is_ip_literal(host):
@@ -211,9 +230,10 @@ def resolve_and_check(
     ips = sorted({_sockaddr_host(info[4][0]) for info in infos})
     if not ips:
         raise SSRFError("target host does not resolve")
+    opened = _OPENED_BY_NAME if host in allowed else frozenset()
     for ip in ips:
         reason = check_ip_allowed(ip, allowed)
-        if reason is not None:
+        if reason is not None and reason not in opened:
             raise SSRFError(f"target resolves to a blocked address ({reason})")
     return ips
 
