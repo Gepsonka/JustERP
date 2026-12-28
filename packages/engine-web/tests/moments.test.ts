@@ -1,7 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  dateOfDay,
   dayOf,
+  dayOfDate,
   fromLocalInput,
+  hasSeconds,
   isSkipped,
   offsetNote,
   parseMoment,
@@ -78,6 +81,30 @@ describe("a typed time", () => {
     ]) {
       expect(shown(before ?? "")).toBe("2026-10-25T02:30");
       expect(fromLocalInput("2026-10-25T02:45", before)).toBe(after);
+    }
+  });
+
+  it("is the first of the two when the value before was on another day", () => {
+    inZone("Europe/Budapest");
+    const winter = "2026-01-15T01:30:00+00:00";
+    expect(fromLocalInput("2026-10-25T02:30", winter)).toBe("2026-10-25T00:30:00+00:00");
+    // From later on the same day it is the second: that is how one asks for it.
+    const later = "2026-10-25T02:30:00+00:00";
+    expect(shown(later)).toBe("2026-10-25T03:30");
+    expect(fromLocalInput("2026-10-25T02:30", later)).toBe("2026-10-25T01:30:00+00:00");
+    // The box was empty for a moment: the value before that still counts.
+    expect(fromLocalInput("2026-10-25T02:50", null, later)).toBe("2026-10-25T01:50:00+00:00");
+    expect(fromLocalInput("2026-10-25T02:50", winter, later)).toBe("2026-10-25T01:50:00+00:00");
+  });
+
+  it("has seconds where the person's clock shows some, whatever the device says", () => {
+    // In the year 2 Budapest was 1:16:20 ahead, and Kolkata 5:53:28.
+    setTimeZone("Europe/Budapest");
+    const typed = parseMoment(fromLocalInput("0002-03-15T14:30"));
+    for (const device of ["Europe/Budapest", "Asia/Kolkata", "America/New_York", "UTC"]) {
+      inZone(device);
+      expect(typed && hasSeconds(typed)).toBe(false);
+      expect(hasSeconds(new Date("2026-01-01T10:00:30Z"))).toBe(true);
     }
   });
 
@@ -167,4 +194,21 @@ describe("when the clocks change", () => {
     expect(offsetNote(new Date(moment.getTime() - 3_600_000))).toBeNull();
     expect(offsetNote(new Date(moment.getTime() + 7_200_000))).toBeNull();
   });
+});
+
+describe("the days of a calendar", () => {
+  it.each(["Europe/Budapest", "Africa/Cairo", "Pacific/Apia", "Pacific/Kiritimati"])(
+    "are the same on every device: %s",
+    (zone) => {
+      inZone(zone);
+      for (const day of ["2026-03-29", "2026-04-24", "2011-12-30", "0027-01-05"]) {
+        const date = dateOfDay(day);
+        expect(date && dayOfDate(date)).toBe(day);
+      }
+      const last = dateOfDay("2026-12-31");
+      expect(last && dayOfDate(last, 1)).toBe("2027-01-01");
+      expect(dateOfDay("2026-12-31T10:00")).toBeNull();
+      expect(dateOfDay("")).toBeNull();
+    },
+  );
 });

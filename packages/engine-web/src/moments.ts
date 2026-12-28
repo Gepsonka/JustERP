@@ -6,6 +6,9 @@
  * The zone is the one the server found for the person (their profile, else their
  * company), else the device's. When the clocks change an hour is missing or
  * comes twice; `erp_core/time_zones.py` decides those the same way.
+ *
+ * ESLint refuses the methods of `Date` that go by the device's zone everywhere
+ * else. A day of a calendar is a `Date` at its midnight in UTC (`dateOfDay`).
  */
 import { useSyncExternalStore } from "react";
 
@@ -129,6 +132,11 @@ export function toLocalInput(moment: Date): string {
   return text.endsWith(":00") ? text.slice(0, 16) : text;
 }
 
+/** Whether the person's clock shows seconds then; old offsets have some of their own. */
+export function hasSeconds(moment: Date): boolean {
+  return wallAt(moment.getTime()) % 60_000 !== 0;
+}
+
 /** What a `datetime-local` input says, as if it were UTC; `NaN` if it is no time. */
 const wallOf = (text: string): number =>
   WITHOUT_ZONE.test(text) ? Date.parse(text.length > 10 ? `${text}Z` : text) : Number.NaN;
@@ -136,16 +144,18 @@ const wallOf = (text: string): number =>
 /**
  * What a `datetime-local` input says, as the API writes a moment.
  *
- * An hour that comes twice is the first one, unless `previous`, the value so
- * far, was in the second: a change of the minutes must not move it by an hour.
+ * An hour that comes twice is the first one, unless a value from before was on
+ * the same day after the change: editing the minutes must not move it by an hour.
+ * `previous` are those values, the latest first.
  */
-export function fromLocalInput(text: string, previous?: unknown): string | null {
+export function fromLocalInput(text: string, ...previous: unknown[]): string | null {
   const wall = wallOf(text);
   if (Number.isNaN(wall)) return null;
   const { times } = timesOf(wall);
-  const before = parseMoment(previous);
-  const kept =
-    before === null ? undefined : times.find((at) => offsetAt(at) === offsetAt(before.getTime()));
+  const before = previous
+    .map(parseMoment)
+    .find((moment) => moment !== null && dayOf(moment) === text.slice(0, 10));
+  const kept = before && times.find((at) => offsetAt(at) === offsetAt(before.getTime()));
   const at = kept ?? times[0] ?? wall;
   return new Date(at).toISOString().replace(/\.\d+Z$/, "+00:00");
 }
@@ -188,6 +198,16 @@ export function dayOf(moment: Date): string {
 /** The day it is where the person is, for defaults and comparisons. */
 export function today(): string {
   return dayOf(new Date());
+}
+
+/** A day (`YYYY-MM-DD`) for a calendar: midnight in UTC, whatever the zone. */
+export function dateOfDay(day: string): Date | null {
+  return isDay(day) ? parseMoment(day) : null;
+}
+
+/** The day (`YYYY-MM-DD`) that `dateOfDay` made a `Date` of, `days` later. */
+export function dayOfDate(date: Date, days = 0): string {
+  return new Date(date.getTime() + days * DAY_MS).toISOString().slice(0, 10);
 }
 
 /** Whether a text is a day without a time, which no zone moves. */

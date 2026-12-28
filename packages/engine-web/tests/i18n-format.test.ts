@@ -4,17 +4,39 @@
  * vectors; these cover locales and styles whose CLDR spellings drift
  * between ICU and Babel revisions (documented per case).
  */
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import {
   firstWeekday,
   formatCurrency,
   formatDate,
   formatInteger,
   formatList,
+  formatMessage,
   formatNumber,
   formatPercent,
   formatRelativeTime,
 } from "../src/i18n/format.js";
+import { setTimeZone } from "../src/moments.js";
+
+afterEach(() => setTimeZone(null));
+
+describe("dates in a message", () => {
+  it.each(["America/New_York", "Pacific/Pago_Pago", "Pacific/Kiritimati", "Europe/Budapest"])(
+    "a day without a time stays that day in %s",
+    (zone) => {
+      setTimeZone(zone);
+      expect(formatMessage("Due {day, date}", "en", { day: "2026-07-01" })).toBe("Due Jul 1, 2026");
+    },
+  );
+
+  it("a moment is on the day where the reader is", () => {
+    const at = { at: "2026-07-01T02:00:00Z" };
+    setTimeZone("America/New_York");
+    expect(formatMessage("{at, date}", "en", at)).toBe("Jun 30, 2026");
+    setTimeZone("Europe/Budapest");
+    expect(formatMessage("{at, date}", "en", at)).toBe("Jul 1, 2026");
+  });
+});
 
 describe("locale formatting", () => {
   it("formats grouped decimals per locale", () => {

@@ -218,6 +218,94 @@ describe("DateTimeWidget", () => {
   });
 });
 
+/** The mistakes of this kind show only where the device is elsewhere (review of #609). */
+describe.each(["Asia/Kolkata", "America/New_York", "UTC", "Africa/Cairo", "Europe/Budapest"])(
+  "a person of Budapest with a device in %s",
+  (device) => {
+    beforeEach(() => {
+      vi.stubEnv("TZ", device);
+      setTimeZone("Europe/Budapest");
+    });
+    afterEach(() => {
+      vi.unstubAllEnvs();
+      setTimeZone(null);
+    });
+    const at: FieldDef = { name: "at", type: "datetime", label: "At" };
+
+    function Field({ start }: { start: unknown }) {
+      const [value, setValue] = useState(start);
+      return (
+        <>
+          <DateTimeWidget def={at} value={value} onChange={setValue} />
+          <output data-testid="stored">{String(value)}</output>
+        </>
+      );
+    }
+    const box = () => screen.getByLabelText("At");
+    const type = (value: string) => fireEvent.change(box(), { target: { value } });
+    const stored = () => screen.getByTestId("stored").textContent;
+
+    it("keeps the box as it is while a year is typed", () => {
+      render(<Field start="2026-03-15T13:30:00+00:00" />);
+      for (const year of ["0002", "0020", "0202", "2027"]) {
+        type(`${year}-03-15T14:30`);
+        expect(box()).toHaveValue(`${year}-03-15T14:30`);
+        // With seconds in the box, Chrome forgets the digits typed so far.
+        expect(box()).not.toHaveAttribute("step");
+      }
+      expect(stored()).toBe("2027-03-15T13:30:00+00:00");
+    });
+
+    it("takes the first of a doubled hour when it comes from another day", () => {
+      render(<Field start="2026-01-15T01:30:00+00:00" />);
+      type("2026-10-25T02:30");
+      expect(stored()).toBe("2026-10-25T00:30:00+00:00");
+    });
+
+    it("stays in the second of a doubled hour while the minutes are typed again", () => {
+      render(<Field start="2026-10-25T01:30:00+00:00" />);
+      expect(box()).toHaveValue("2026-10-25T02:30");
+      type("");
+      expect(stored()).toBe("null");
+      type("2026-10-25T02:05");
+      type("2026-10-25T02:50");
+      expect(stored()).toBe("2026-10-25T01:50:00+00:00");
+    });
+
+    it("forgets the time that the person cleared", async () => {
+      render(<Field start="2026-10-25T01:30:00+00:00" />);
+      await userEvent.click(screen.getByRole("button", { name: /At/ }));
+      expect(stored()).toBe("null");
+      type("2026-10-25T02:50");
+      expect(stored()).toBe("2026-10-25T00:50:00+00:00");
+    });
+
+    it("shows and picks the same day in the calendar", async () => {
+      const onChange = vi.fn();
+      const day: FieldDef = { name: "day", type: "date", label: "Day" };
+      // Cairo has no midnight on this day.
+      render(<DateWidget def={day} value="2026-04-24" onChange={onChange} locale="en" />);
+      const button = screen.getByLabelText("Day");
+      expect(button).toHaveTextContent("04/24/2026");
+      await userEvent.click(button);
+      expect(document.querySelector("[data-selected]")).toHaveAttribute("data-day", "2026-04-24");
+      const next = document.querySelector("[data-day='2026-04-25'] button");
+      if (next === null) throw new Error("the calendar has no 25 April");
+      await userEvent.click(next);
+      expect(onChange).toHaveBeenLastCalledWith("2026-04-25");
+    });
+
+    it("leaves a time of day alone", () => {
+      const onChange = vi.fn();
+      const slot: FieldDef = { name: "slot", type: "time", label: "Slot" };
+      render(<TimeWidget def={slot} value="09:00" onChange={onChange} />);
+      expect(screen.getByLabelText("Slot")).toHaveValue("09:00");
+      fireEvent.change(screen.getByLabelText("Slot"), { target: { value: "10:30" } });
+      expect(onChange).toHaveBeenLastCalledWith("10:30");
+    });
+  },
+);
+
 describe("DateWidget in another zone", () => {
   afterEach(() => {
     vi.useRealTimers();

@@ -151,3 +151,60 @@ for (const language of ["en", "hu"] as const) {
     });
   });
 }
+
+test.describe("typing on the keys, with the device in another zone", () => {
+  test.use({ timezoneId: "Asia/Kolkata", locale: "en-US" });
+
+  const open = async (page: Page, shippedAt: string) => {
+    const { backend, id } = await installTimes(page, shippedAt);
+    await page.route("**/api/v1/session/tenants", (route) =>
+      route.fulfill({
+        json: [
+          {
+            id: "tenant-1",
+            name: "Acme",
+            slug: "acme",
+            current: true,
+            time_zone: "Europe/Budapest",
+          },
+        ],
+      }),
+    );
+    await signInTo(page, `/app/${ORDER}/${id}`);
+    return () => Date.parse(String(backend.orders[0]?.shipped_at));
+  };
+  /** The first three parts are the date, in the order of the browser; then hour and minute. */
+  const goTo = async (page: Page, part: number) => {
+    await shipped(page).focus();
+    for (let index = 0; index < part; index += 1) await page.keyboard.press("ArrowRight");
+  };
+
+  test("a year typed again arrives as it was typed", async ({ page }) => {
+    const stored = await open(page, "2026-03-15T13:30:00+00:00");
+    await expect(shipped(page)).toHaveValue("2026-03-15T14:30");
+    for (let part = 0; part < 3; part += 1) {
+      await goTo(page, part);
+      await page.keyboard.press("ArrowUp");
+      const isYear = (await shipped(page).inputValue()).startsWith("2027");
+      await page.keyboard.press("ArrowDown");
+      if (isYear) break;
+    }
+    await expect(shipped(page)).toHaveValue("2026-03-15T14:30");
+    await page.keyboard.type("2027", { delay: 50 });
+    await expect(shipped(page)).toHaveValue("2027-03-15T14:30");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect.poll(stored).toBe(Date.UTC(2027, 2, 15, 13, 30));
+  });
+
+  test("minutes typed again stay in the second of a doubled hour", async ({ page }) => {
+    const stored = await open(page, "2026-10-25T01:30:00+00:00");
+    await expect(shipped(page)).toHaveValue("2026-10-25T02:30");
+    await goTo(page, 4);
+    await page.keyboard.press("Backspace");
+    await expect(shipped(page)).toHaveValue("");
+    await page.keyboard.type("50");
+    await expect(shipped(page)).toHaveValue("2026-10-25T02:50");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect.poll(stored).toBe(Date.UTC(2026, 9, 25, 1, 50));
+  });
+});

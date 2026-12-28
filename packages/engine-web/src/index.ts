@@ -223,9 +223,12 @@ export {
   withReadOnlyFields,
 } from "./schema.js";
 export {
+  dateOfDay,
   dayOf,
+  dayOfDate,
   deviceTimeZone,
   fromLocalInput,
+  hasSeconds,
   isSkipped,
   isTimeZone,
   offsetNote,

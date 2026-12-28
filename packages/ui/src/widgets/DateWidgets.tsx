@@ -1,7 +1,10 @@
 import {
   type WidgetProps,
+  dateOfDay,
+  dayOfDate,
   fieldLabel,
   fromLocalInput,
+  hasSeconds,
   isSkipped,
   needsValue,
   offsetNote,
@@ -30,12 +33,13 @@ function asText(value: unknown): string {
 
 /** Format an ISO date for read-only display in the caller's locale. */
 export function formatDate(value: string, locale?: string): string {
-  const parsed = new Date(`${value}T00:00:00`);
-  if (Number.isNaN(parsed.getTime())) return value;
+  const parsed = dateOfDay(value);
+  if (parsed === null) return value;
   return new Intl.DateTimeFormat(locale, {
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
+    timeZone: "UTC",
   }).format(parsed);
 }
 
@@ -88,21 +92,6 @@ function BreakableDate({ text }: { text: string }): JSX.Element {
   );
 }
 
-/** Parse an ISO date (`YYYY-MM-DD`) into a local Date, or null when invalid. */
-function parseIsoDate(text: string): Date | null {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
-  if (match === null) return null;
-  const parsed = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
-  return Number.isNaN(parsed.getTime()) ? null : parsed;
-}
-
-/** Format a Date back to ISO (`YYYY-MM-DD`) in local time. */
-function toIsoDate(day: Date): string {
-  const month = String(day.getMonth() + 1).padStart(2, "0");
-  const date = String(day.getDate()).padStart(2, "0");
-  return `${day.getFullYear()}-${month}-${date}`;
-}
-
 /**
  * `date` field default: a button trigger shows the locale-formatted date and
  * a popover holds a Calendar. The stored value stays ISO (`YYYY-MM-DD`).
@@ -112,7 +101,8 @@ export function DateWidget(props: WidgetProps & { locale?: string }): JSX.Elemen
   const { def, value, onChange, error } = props;
   const locked = isLocked(def, props);
   const text = asText(value);
-  const selected = parseIsoDate(text);
+  const selected = dateOfDay(text);
+  const now = dateOfDay(today()) ?? undefined;
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const clearable = text !== "" && !locked && !needsValue(def);
@@ -166,15 +156,17 @@ export function DateWidget(props: WidgetProps & { locale?: string }): JSX.Elemen
               <PopoverContent className="w-auto p-0" align="start">
                 <Calendar
                   mode="single"
+                  // Its days are those of `dateOfDay`; the device's zone has no say.
+                  timeZone="UTC"
                   // On the chosen day or today: arrows and Enter pick a date.
                   // eslint-disable-next-line jsx-a11y/no-autofocus -- the person just opened it
                   autoFocus
                   selected={selected ?? undefined}
-                  today={parseIsoDate(today()) ?? undefined}
-                  defaultMonth={selected ?? parseIsoDate(today()) ?? undefined}
+                  today={now}
+                  defaultMonth={selected ?? now}
                   onSelect={(day) => {
                     // Nothing comes for the day that is chosen already: it stays.
-                    if (day !== undefined) onChange(toIsoDate(day));
+                    if (day !== undefined) onChange(dayOfDate(day));
                     setOpen(false);
                   }}
                 />
@@ -206,6 +198,8 @@ export function DateTimeBase(
     locale?: string;
     parts: DateTimeParts;
     onBlur?: () => void;
+    /** After the button that empties the field. */
+    onClear?: () => void;
     /** What the person should know about the time they typed. */
     note?: string | null;
   },
@@ -255,6 +249,7 @@ export function DateTimeBase(
                 label={fieldLabel(def)}
                 onClear={() => {
                   onChange(null);
+                  props.onClear?.();
                   input.current?.focus();
                 }}
               />
@@ -284,6 +279,16 @@ function clockNote(t: UiText["t"], moment: Date, typed: string | undefined): str
   return offset === null ? null : t("ui.datetime.twice", { time: shown, offset });
 }
 
+/** What stands in the box since the person began to edit it. */
+interface Typed {
+  text: string;
+  /** What was made of it. */
+  value: unknown;
+  /** The value when they began. */
+  before: unknown;
+  zone: string;
+}
+
 /**
  * `datetime` field default. The value is the moment as the API stores it; the
  * input shows and takes the person's time. Only an edit writes a value back.
@@ -300,8 +305,8 @@ export function DateTimeWidget(props: WidgetProps & { locale?: string }): JSX.El
   const moment = parseMoment(value);
   // They stay on screen once there were any, or they would vanish while typing.
   const [seconds, setSeconds] = useState(false);
-  if (!seconds && moment !== null && moment.getSeconds() !== 0) setSeconds(true);
-  const [typed, setTyped] = useState<{ text: string; value: unknown; zone: string } | null>(null);
+  if (!seconds && moment !== null && hasSeconds(moment)) setSeconds(true);
+  const [typed, setTyped] = useState<Typed | null>(null);
   const [left, setLeft] = useState(false);
   // Unless the value was changed from outside meanwhile (discard, reload).
   const own = typed !== null && typed.value === value && typed.zone === zone ? typed : null;
@@ -313,12 +318,16 @@ export function DateTimeWidget(props: WidgetProps & { locale?: string }): JSX.El
         moment === null || asText ? value : own !== null && !left ? own.text : toLocalInput(moment)
       }
       onChange={(text: unknown) => {
-        const next = typeof text === "string" ? fromLocalInput(text, value) : null;
-        setTyped(typeof text === "string" ? { text, value: next, zone } : null);
+        const shown = typeof text === "string" ? text : "";
+        // While a part is missing there is no value, but there was one.
+        const before = own !== null && !left ? own.before : value;
+        const next = fromLocalInput(shown, value, before);
+        setTyped({ text: shown, value: next, before, zone });
         setLeft(false);
         onChange(next);
       }}
       onBlur={() => setLeft(true)}
+      onClear={() => setTyped(null)}
       note={moment === null ? null : clockNote(t, moment, own?.text)}
       parts={{ type: "datetime-local", format: formatDateTime, ...(seconds ? { step: 1 } : {}) }}
     />
