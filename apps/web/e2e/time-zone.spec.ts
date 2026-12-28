@@ -176,6 +176,8 @@ test.describe("typing on the keys, with the device in another zone", () => {
   /** The first three parts are the date, in the order of the browser; then hour and minute. */
   const goTo = async (page: Page, part: number) => {
     await shipped(page).focus();
+    // Focusing a field that has the focus leaves the keys where they were.
+    for (let index = 0; index < 6; index += 1) await page.keyboard.press("ArrowLeft");
     for (let index = 0; index < part; index += 1) await page.keyboard.press("ArrowRight");
   };
 

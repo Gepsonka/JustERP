@@ -1931,7 +1931,7 @@ async def test_a_message_whose_next_attempt_cannot_be_queued_stays_queued(
     async def unreachable(*args: Any, **kwargs: Any) -> int:
         raise OSError("connection lost")
 
-    monkeypatch.setattr(job_queue, "send", unreachable)
+    monkeypatch.setattr(job_queue, "send_again", unreachable)
     with pytest.raises(OSError, match="connection lost"):
         await _process_msg(
             worker, engine_pool, "default", msg_id, body, EventHandlerRegistry(), jobs
