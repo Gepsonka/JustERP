@@ -204,11 +204,7 @@ async def build_frontend_modules(
         enabled,
     )
     named = sorted(
-        {
-            name
-            for row in rows
-            for name in _strings(_manifest_dict(row["manifest"]).get("depends"))
-        }
+        {name for row in rows for name in _strings(_manifest_dict(row["manifest"]).get("depends"))}
     )
     installed = {
         str(row["name"])
