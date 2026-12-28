@@ -1,4 +1,10 @@
-"""The settings that the program reads, found in its code."""
+"""The settings that the program reads, found in its code.
+
+Seen are the fields of settings classes and names given to ``os.environ`` (also
+imported as ``environ``), ``os.getenv`` or a function with ``env`` in its name, as
+text or as a constant of the same file. Not seen are names that are put together
+at run time, passed on through other functions, or constants of another file.
+"""
 
 from __future__ import annotations
 
@@ -14,9 +20,14 @@ from types import ModuleType
 
 from erp_cli.common import repo_root
 from erp_core.modules.discovery import discover_modules
+from pydantic import SecretStr
 from pydantic_settings import BaseSettings
 
 _NAME = re.compile(r"[A-Z][A-Z0-9]*(_[A-Z0-9]+)+")
+_ENVIRON = {"os.environ", "environ"}
+_ASK_PLAINLY = {"os.environ.get", "environ.get", "os.getenv", "getenv"}
+#: What stands for "not set" as a fallback or default.
+_NOTHING = (None, "", SecretStr(""))
 
 
 def python_modules(package: ModuleType) -> Iterator[ModuleType]:
@@ -43,46 +54,68 @@ def settings_classes(module: ModuleType) -> Iterator[type[BaseSettings]]:
             yield found
 
 
-def variable(settings: type[BaseSettings], name: str) -> str:
-    """The environment variable of the field ``name``."""
+def _fields(settings: type[BaseSettings]) -> Iterator[tuple[str, bool]]:
+    """The variable of each field, and whether it has a default that is something."""
     prefix = settings.model_config.get("env_prefix", "")
-    return str(settings.model_fields[name].validation_alias or f"{prefix}{name}").upper()
+    for name, field in settings.model_fields.items():
+        variable = str(field.validation_alias or f"{prefix}{name}").upper()
+        yield variable, not field.is_required() and field.default not in _NOTHING
 
 
-def _read(source: str) -> Iterator[str]:
-    """Names given to ``os.environ`` or a function around it, or kept as ``…ENV… = "X"``."""
-    for node in ast.walk(ast.parse(source)):
-        if isinstance(node, ast.Subscript) and ast.unparse(node.value) == "os.environ":
+def names_in(source: str) -> Iterator[tuple[str, bool]]:
+    """Each variable the source reads, and whether it has a fallback that is something."""
+    tree = ast.parse(source)
+    constants = {
+        target.id: node.value.value
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Assign | ast.AnnAssign) and isinstance(node.value, ast.Constant)
+        for target in (node.targets if isinstance(node, ast.Assign) else [node.target])
+        if isinstance(target, ast.Name)
+    }
+    for node in ast.walk(tree):
+        fallback = True
+        if isinstance(node, ast.Subscript) and ast.unparse(node.value) in _ENVIRON:
             name: ast.expr = node.slice
+            fallback = False
         elif isinstance(node, ast.Call) and node.args and "env" in ast.unparse(node.func):
             name = node.args[0]
-        elif isinstance(node, ast.Assign) and "ENV" in ast.unparse(node.targets[0]):
-            name = node.value
+            if ast.unparse(node.func) in _ASK_PLAINLY:
+                default = node.args[1] if len(node.args) > 1 else ast.Constant(None)
+                fallback = not (isinstance(default, ast.Constant) and default.value in (None, ""))
         else:
             continue
-        if isinstance(name, ast.Constant) and _NAME.fullmatch(str(name.value)):
-            yield str(name.value)
+        value = name.value if isinstance(name, ast.Constant) else None
+        if isinstance(name, ast.Name):
+            value = constants.get(name.id)
+        if isinstance(value, str) and _NAME.fullmatch(value):
+            yield value, fallback
 
 
 @cache
-def read_by(package_name: str) -> frozenset[str]:
-    """Every environment variable that a Python package reads."""
-    names: set[str] = set()
+def read_by(package_name: str) -> dict[str, bool]:
+    """Every variable a Python package reads; ``False`` when it has no default anywhere."""
+    found: dict[str, bool] = {}
     for module in python_modules(importlib.import_module(package_name)):
-        names.update(_read(Path(str(module.__file__)).read_text(encoding="utf-8")))
+        source = Path(str(module.__file__)).read_text(encoding="utf-8")
+        for name, default in names_in(source):
+            found[name] = found.get(name, True) and default
         for settings in settings_classes(module):
-            names.update(variable(settings, name) for name in settings.model_fields)
-    return frozenset(names)
+            for name, default in _fields(settings):
+                found[name] = found.get(name, True) and default
+    return found
 
 
-def read_by_modules() -> frozenset[str]:
-    """Every environment variable that a module other than the kernel reads."""
-    return frozenset().union(*(read_by(found.__name__) for found in module_packages().values()))
+def read_by_modules() -> dict[str, bool]:
+    """The same for all modules but the kernel."""
+    found: dict[str, bool] = {}
+    for package in module_packages().values():
+        for name, default in read_by(package.__name__).items():
+            found[name] = found.get(name, True) and default
+    return found
 
 
-def read_by_sidecar() -> frozenset[str]:
-    """Every environment variable that the sign-in service reads."""
+def read_by_sidecar() -> set[str]:
+    """Every variable that the sign-in service reads."""
     source = (repo_root() / "apps/auth/src/config.ts").read_text(encoding="utf-8")
     code = re.sub(r"/\*.*?\*/|//[^\n]*", "", source, flags=re.DOTALL)
-    found = re.findall(r'\benv(?:\.|,\s*")([A-Z][A-Z0-9_]+)', code)
-    return frozenset(found)
+    return set(re.findall(r'\benv(?:\.|,\s*")([A-Z][A-Z0-9_]+)', code))

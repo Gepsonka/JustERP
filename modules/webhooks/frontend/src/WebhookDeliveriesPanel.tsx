@@ -53,7 +53,6 @@ function SubscriptionDeliveries({ subscriptionId }: { subscriptionId: string }):
   const [deliveries, setDeliveries] = useState<DeliveryEntry[] | null>(null);
   const [secretConfigured, setSecretConfigured] = useState(false);
   const [keyProblem, setKeyProblem] = useState<KeyProblem | null>(null);
-  // The notice on a missing key stands above, by the event types.
   const serverHasKey = keyProblem === null || keyProblem === "secret_unreadable";
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -160,7 +159,8 @@ function SubscriptionDeliveries({ subscriptionId }: { subscriptionId: string }):
             </span>
           )}
         </div>
-        {keyProblem === "secret_unreadable" && <KeyNotice problem={keyProblem} />}
+        {/* Also by the event types, but those fill a screen of their own. */}
+        {keyProblem !== null && <KeyNotice problem={keyProblem} />}
         {shownSecret !== null && (
           <div
             role="alert"

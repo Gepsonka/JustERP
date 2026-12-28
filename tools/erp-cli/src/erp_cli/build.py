@@ -1812,6 +1812,7 @@ _BACKEND_SETTINGS: Final = (
     "TRANSFER_MAX_XLSX_UNCOMPRESSED_BYTES",
     "TRANSFER_PREVIEW_ROWS",
     "TRANSFER_RESULT_TTL_DAYS",
+    "TRANSFER_SAMPLE_VALUES",
 )
 _API_SETTINGS: Final = (
     "CORS_ALLOW_ORIGINS",
@@ -2007,11 +2008,10 @@ services:
     restart: on-failure
     # Unhealthy while the database is away; nothing restarts it for that.
     healthcheck:
+      # CMD-SHELL, not a list: podman 4 splits the arguments of a list at their spaces.
       test:
-        - CMD
-        - python
-        - -c
-        - "import urllib.request as r; r.urlopen('http://127.0.0.1:8004/ready', timeout=4)"
+        - CMD-SHELL
+        - python -c "import urllib.request as r; r.urlopen('http://127.0.0.1:8004/ready', None, 4)"
       interval: 30s
       timeout: 5s
       retries: 3
@@ -2059,6 +2059,8 @@ services:
       ERP_ROLE: migrate
       DATABASE_URL: ${{DATABASE_URL:-{admin_default}}}
       IDENTITY_DATABASE_URL: ${{IDENTITY_DATABASE_URL:-}}
+      # For `erp config apply`, which stores the signing secrets of webhooks.
+      JUSTERP_WEBHOOK_SECRET_KEY: ${{JUSTERP_WEBHOOK_SECRET_KEY:-}}
     restart: "no"
     depends_on:
       db:

@@ -45,10 +45,12 @@ and the worker alike (see
 openssl rand -base64 32 | tr '+/' '-_'
 ```
 
-- **No key, or one that is not valid:** the subscription form says so. Secrets can't
-  be provisioned or rotated, and the API refuses a new subscription with a `503`
-  (`feature_unavailable`). The API and the worker name the variable in their log when
-  they start. Everything else works.
+- **No key, or one that is not valid:** the subscription form says so. You can save
+  the subscription, but only without a signing secret, so it sends nothing until the
+  key is set and you choose **Provision secret**. Secrets can't be provisioned or
+  rotated; `POST /api/v1/webhooks/subscriptions`, which makes a secret at once, answers
+  with a `503` (`feature_unavailable`). The worker names the variable in its log when it
+  starts. Everything else works.
 - **The key was changed or lost:** the stored secrets can't be read any more, and
   nothing can bring them back but the old key. The subscription form says so. Choose
   **Rotate secret** on each subscription and give the new secret to its receiver.

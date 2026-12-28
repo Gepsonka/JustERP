@@ -77,6 +77,24 @@ python3 tools/ci/openapi_diff.py \
   --require-version-bump-on-breaking
 ```
 
+The merged document contains the modules' paths and schemas but has the
+kernel's version, which a module change must not raise. So its check also gets
+the snapshots of both states (`/tmp/base` is laid out like `apps/api/openapi`):
+
+```bash
+python3 tools/ci/openapi_diff.py \
+  --base /tmp/base/openapi.v1.json \
+  --head apps/api/openapi/openapi.v1.json \
+  --base-snapshots /tmp/base \
+  --head-snapshots apps/api/openapi \
+  --require-version-bump-on-breaking
+```
+
+It accepts a break in a path or schema that exactly one module has, in both
+states together, when that module's version was raised. It still fails for a
+break in a kernel path or schema, in a schema that a second module or the
+kernel has too, and in a module whose version stayed the same.
+
 Breaking (fails without a version bump): removed path or method, removed
 schema or field, a field that became required, a type change, a removed
 enum value, a removed response status, a new required parameter (or a

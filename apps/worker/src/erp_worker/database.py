@@ -152,6 +152,15 @@ class Database:
         """Whether every loop got through the last time it tried."""
         return bool(self._links) and all(link.is_reached for link in self._links)
 
+    @property
+    def why_not_reached(self) -> str:
+        """Which loops did not get through, and what each was told; empty when all did."""
+        if not self._links:
+            return "no loop has started yet"
+        return "; ".join(
+            f"{link.name}: {link.problem}" for link in self._links if not link.is_reached
+        )
+
     def note(self, link: Link, exc: BaseException | None) -> None:
         """Log when the database goes away and when it is back for all loops."""
         if exc is not None and self._away_since is None:
@@ -173,6 +182,8 @@ class Link:
         self.name = name
         self.is_reached = False
         self.is_lost = False
+        #: What stands between this loop and the database, for the log.
+        self.problem = "has not asked the database yet"
         self._database = database
         self._stop_event = stop_event
         self._pauses = pauses()
@@ -195,6 +206,7 @@ class Link:
         """It did not, because of ``exc``: the next try has to :meth:`wait`."""
         self.is_reached = False
         self.is_lost = True
+        self.problem = error_text(exc)
         self._again_at = time.monotonic() + next(self._pauses)
         self._database.note(self, exc)
 

@@ -29,12 +29,21 @@ import { Download, Loader2, Upload } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type JSX } from "react";
 import {
   applyMappingOverrides,
+  isUnderstood,
   missingRequiredFields,
   unmappedColumns,
   validationSummary,
 } from "./mapping.js";
-import { downloadImportErrors, isAnonymizing, usePreviewImport, useRunImport } from "./transfer.js";
-import type { ImportPreview } from "./transferApi.js";
+import { ReadingSettings } from "./ReadingSettings.js";
+import {
+  downloadImportErrors,
+  downloadProblem,
+  isAnonymizing,
+  useMappedPreview,
+  usePreviewImport,
+  useRunImport,
+} from "./transfer.js";
+import type { ChosenWriting, ImportPreview } from "./transferApi.js";
 
 export interface ImportDialogProps {
   entity: string;
@@ -45,13 +54,21 @@ export interface ImportDialogProps {
 
 type Step = "file" | "mapping" | "options" | "result";
 
+const AS_SUGGESTED: ChosenWriting = { decimalSign: null, dateOrder: null };
+
 const STEPS: Step[] = ["file", "mapping", "options", "result"];
 
 function errorMessage(error: unknown, t: I18nContextValue["t"]): string {
   if (error instanceof ApiError && error.isForbidden()) return t("import_export.import.forbidden");
   if (error instanceof ApiError && error.status === 404) return t("import_export.import.gone");
   if (isAnonymizing(error)) return t("import_export.anonymizing");
-  return error instanceof Error ? error.message : t("import_export.import.failed");
+  if (!(error instanceof ApiError)) return t("files.request_failed");
+  return error.status >= 500 ? t("import_export.import.failed") : error.message;
+}
+
+/** Whether the same request may work the next time. */
+function isPassing(error: unknown): boolean {
+  return !(error instanceof ApiError) || error.status >= 500;
 }
 
 export function ImportDialog({
@@ -66,6 +83,7 @@ export function ImportDialog({
   const [noFile, setNoFile] = useState(false);
   const [preview, setPreview] = useState<ImportPreview | null>(null);
   const [overrides, setOverrides] = useState<Record<string, string | null>>({});
+  const [writing, setWriting] = useState<ChosenWriting>(AS_SUGGESTED);
   const [mode, setMode] = useState<"create" | "update">("create");
   const [keyField, setKeyField] = useState<string>("name");
   const [onMissing, setOnMissing] = useState<"create" | "error">("error");
@@ -85,6 +103,7 @@ export function ImportDialog({
       setNoFile(false);
       setPreview(null);
       setOverrides({});
+      setWriting(AS_SUGGESTED);
       setMode("create");
       setKeyField("name");
       setOnMissing("error");
@@ -108,7 +127,11 @@ export function ImportDialog({
     () => (preview === null ? [] : missingRequiredFields(mapping, preview.fields)),
     [preview, mapping],
   );
-  const canRun = preview !== null && missing.length === 0;
+  const mapped = useMappedPreview(entity, preview, mapping, writing);
+  const understood = mapped.settled && mapped.data !== null && isUnderstood(mapped.data.reading);
+  /** Then nothing on this page helps but another file, or leaving a column out. */
+  const contradicts = (mapped.data?.reading.contradictions.length ?? 0) > 0;
+  const canRun = preview !== null && missing.length === 0 && understood;
 
   function handleUpload(): void {
     const file = fileInput.current?.files?.[0];
@@ -123,17 +146,21 @@ export function ImportDialog({
       onSuccess: (result) => {
         setPreview(result);
         setOverrides({});
+        setWriting(AS_SUGGESTED);
         setStep("mapping");
       },
     });
   }
 
   function handleRun(): void {
-    if (preview === null) return;
+    if (preview === null || mapped.data === null) return;
+    const { decimal_sign, date_order } = mapped.data.reading;
     run.mutate(
       {
         jobId: preview.job.id,
         columnMapping: mapping,
+        decimalSign: decimal_sign.value,
+        dateOrder: date_order.value,
         mode,
         keyField: mode === "update" ? keyField : "name",
         onMissing,
@@ -152,7 +179,7 @@ export function ImportDialog({
       const file = await downloadImportErrors(entity, preview.job.id);
       saveFile(file.blob, file.filename);
     } catch (error) {
-      setDownloadError(errorMessage(error, t));
+      setDownloadError(downloadProblem(error, t, (caught) => errorMessage(caught, t)));
     } finally {
       setDownloading(false);
     }
@@ -214,14 +241,14 @@ export function ImportDialog({
           </div>
         ) : null}
 
-        {step === "mapping" && preview !== null ? (
-          <div className="flex flex-col gap-3">
+        {step === "mapping" && preview !== null && mapped.data !== null ? (
+          <div className="flex min-w-0 flex-col gap-3 [overflow-wrap:anywhere]">
             <p className="text-sm text-muted-foreground" aria-live="polite">
               {t("import_export.import.read", {
                 file: fileName,
                 count: preview.columns.length,
               })}{" "}
-              {validationSummary(preview, t)}
+              {contradicts || !mapped.settled ? null : validationSummary(mapped.data, t)}
             </p>
             {missing.length > 0 ? (
               <p role="alert" className="text-sm text-destructive">
@@ -266,11 +293,33 @@ export function ImportDialog({
                 </div>
               ))}
             </div>
-            {preview.rows.some((row) => row.errors.length > 0) ? (
+            {mapped.error !== null ? (
+              <div className="flex flex-col items-start gap-2">
+                <p role="alert" className="text-sm text-destructive">
+                  {isPassing(mapped.error)
+                    ? t("import_export.import.reading.failed")
+                    : errorMessage(mapped.error, t)}
+                </p>
+                {isPassing(mapped.error) ? (
+                  <Button type="button" variant="outline" size="sm" onClick={mapped.retry}>
+                    {t("import_export.import.reading.again")}
+                  </Button>
+                ) : null}
+              </div>
+            ) : null}
+            <ReadingSettings
+              reading={mapped.data.reading}
+              chosen={writing}
+              state={mapped.settled ? "read" : mapped.error === null ? "loading" : "failed"}
+              onChoose={(chosen) => setWriting((previous) => ({ ...previous, ...chosen }))}
+            />
+            {!contradicts &&
+            mapped.settled &&
+            mapped.data.rows.some((row) => row.errors.length > 0) ? (
               <div className="flex flex-col gap-1">
                 <h3 className="text-sm font-medium">{t("import_export.import.problems")}</h3>
                 <ul className="max-h-32 overflow-auto text-sm">
-                  {preview.rows
+                  {mapped.data.rows
                     .filter((row) => row.errors.length > 0)
                     .slice(0, 5)
                     .map((row) => (
@@ -285,7 +334,7 @@ export function ImportDialog({
           </div>
         ) : null}
 
-        {step === "options" && preview !== null ? (
+        {step === "options" && preview !== null && mapped.data !== null ? (
           <div className="flex flex-col gap-3">
             <fieldset className="flex flex-col gap-2">
               <legend className="text-sm font-medium">{t("import_export.import.mode")}</legend>
@@ -370,7 +419,7 @@ export function ImportDialog({
             </div>
 
             <p className="text-sm text-muted-foreground" aria-live="polite">
-              {validationSummary(preview, t)}
+              {validationSummary(mapped.data, t)}
             </p>
             {run.isError ? (
               <p role="alert" className="text-sm text-destructive">
@@ -446,7 +495,7 @@ export function ImportDialog({
               <Button type="button" variant="outline" onClick={() => setStep("file")}>
                 {t("import_export.import.back")}
               </Button>
-              <Button type="button" onClick={() => setStep("options")}>
+              <Button type="button" onClick={() => setStep("options")} disabled={!understood}>
                 {t("import_export.import.continue")}
               </Button>
             </>

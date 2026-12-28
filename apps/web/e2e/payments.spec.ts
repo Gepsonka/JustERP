@@ -345,5 +345,8 @@ test.describe("payments", () => {
     await page.getByRole("button", { name: "Import" }).click();
     await expect.poll(() => importBody).not.toBeNull();
     expect(importBody).toMatchObject({ opening_balance: "0" });
+    // Not what is usual in the person's language: the server asks if the file leaves it open.
+    expect(importBody).not.toHaveProperty("date_order");
+    expect(importBody).not.toHaveProperty("decimal_sign");
   });
 });
