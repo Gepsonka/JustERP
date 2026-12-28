@@ -132,6 +132,15 @@
       },
       "required": ["accessKey", "secretKey"]
     },
+    "webhooks": {
+      "type": "object",
+      "properties": {
+        "secretKey": {
+          "$ref": "#/$defs/existingSecretRef"
+        }
+      },
+      "required": ["secretKey"]
+    },
     "workerShutdownGraceSeconds": {
       "type": "integer",
       "minimum": 0,

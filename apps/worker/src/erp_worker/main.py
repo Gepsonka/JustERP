@@ -10,6 +10,7 @@ import asyncio
 import contextlib
 
 from erp_core.data import Component, acting_as
+from erp_core.example_secrets import warn_about_example_secrets
 from erp_core.identity import close_sidecar_client
 from erp_core.jobs import get_jobs, get_schedules
 from erp_core.kernel.access_guards import register_kernel_guards
@@ -156,6 +157,7 @@ def main() -> None:
     business data; job and handler transactions switch to the engine.
     """
     configure_logging()
+    warn_about_example_secrets()
     # This function owns the process, so it may end it by force (shutdown.py).
     shutdown = Shutdown(ShutdownSettings().shutdown_grace_seconds, force_exit=True)
     with acting_as(Component.WORKER):
