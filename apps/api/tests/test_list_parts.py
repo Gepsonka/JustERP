@@ -13,7 +13,8 @@ import random
 import uuid
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, field
+from copy import copy
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -22,6 +23,8 @@ import asyncpg
 import pytest
 import pytest_asyncio
 from erp_api.resource import parts, read
+from erp_api.resource.compiled import _bundle_for, _read_spec
+from erp_api.resource.filters import _resolve_sort
 from erp_api.resource.read import list_documents
 from erp_core.controllers import ControllerRegistry
 from erp_core.data.pages import PagePart
@@ -31,6 +34,7 @@ from erp_core.hooks import HookRegistry
 from erp_core.metadata.compiler import invalidate_all_cached
 from erp_core.registries import EngineRegistries
 from erp_core.services import get_service_registry
+from erp_core.testing import index_plan, logged_queries
 from scratch import drop_widget, ensure_widget
 
 ADMIN_DSN = os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55433/justerp")
@@ -377,6 +381,67 @@ async def test_what_a_list_is_divided_by(tenant_id: UUID, divided: list[int]) ->
             await _page(engine, node, 5, **more)
     expected = [count for *_, count in DIVISIONS]
     assert divided == expected
+
+
+@pytest.mark.parametrize(
+    ("caller", "node", "indexes"),
+    [
+        ("own, shares", None, ["owner_id", "id"]),
+        ("all", _where("status", "!=", "Lead"), ["status"]),
+        ("all", _where("status", "in", ["Lead", "Old"]), ["status", "status"]),
+    ],
+)
+async def test_each_part_reads_its_own_index(
+    admin: asyncpg.Connection,
+    tenant_id: UUID,
+    caller: str,
+    node: dict[str, Any] | None,
+    indexes: list[str],
+) -> None:
+    # With so few documents Postgres would read them all from the newest on.
+    await admin.execute("drop index t99.ix_widget_tenant_id_modified")
+    async with _engine(tenant_id, _named(caller)) as engine:
+        async with logged_queries(engine.tx.connection) as queries:
+            await _page(engine, node, 5)
+        [query] = [one for one in queries if " LIMIT $" in one.sql]
+        plan = await index_plan(engine.tx.connection.unscoped, query)
+    read_from = [step["Index Name"] for step in plan if step["Node Type"] == "Index Scan"]
+    assert len(read_from) == len(indexes)
+    for name, column in zip(read_from, indexes, strict=True):
+        assert column in name
+
+
+async def test_a_list_of_all_but_some_is_not_compiled(tenant_id: UUID) -> None:
+    """Postgres expects so many values that it would, for longer than the list takes."""
+    async with _engine(tenant_id, _named("all")) as engine:
+        await engine.tx.connection.execute("set local jit = on")
+        await _page(engine, _where("status", "!=", "Lead"), 5)
+        assert await engine.tx.connection.fetchval("select current_setting('jit')") == "off"
+
+
+async def test_rows_of_a_child_type_are_never_divided(tenant_id: UUID) -> None:
+    """Their parent decides who sees them; grants and shares of their own type would not."""
+    async with _engine(tenant_id, _named("own, shares")) as engine:
+        bundle, _ = await _read_spec(engine.tx, tenant_id, WIDGET)
+        grants = await _bundle_for(engine, WIDGET)
+        sort = await _resolve_sort(engine, bundle=bundle, grants=grants, order_by=None)
+
+        async def divide(spec: Any) -> int:
+            return len(
+                await parts.list_parts(
+                    engine,
+                    bundle=replace(bundle, spec=spec),
+                    grants=grants,
+                    sort=sort,
+                    filter_node=None,
+                    limit=20,
+                    params=[tenant_id],
+                )
+            )
+
+        child = copy(bundle.spec)
+        child.is_child = True
+        assert (await divide(bundle.spec), await divide(child)) == (2, 0)
 
 
 async def test_a_list_for_an_export_is_read_as_one(tenant_id: UUID, divided: list[int]) -> None:

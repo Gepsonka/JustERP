@@ -464,12 +464,22 @@ async def list_documents(
     if filter_sql is not None:
         clauses.append(f"({_offset_placeholders(filter_sql, len(params))})")
         params.extend(filter_params)
-    record_clause, record_params = await _record_clause(
-        engine, grants, spec, entity_key, "read", offset=len(params)
+    parts = await list_parts(
+        engine,
+        bundle=bundle,
+        grants=grants,
+        sort=sort,
+        filter_node=None if filters is None else _parse_json_object(filters, what="filters"),
+        limit=limit,
+        params=params,
     )
-    if record_clause is not None:
-        params.extend(record_params)
-        clauses.append(record_clause)
+    if not parts:  # each of them has its share of the record clause
+        record_clause, record_params = await _record_clause(
+            engine, grants, spec, entity_key, "read", offset=len(params)
+        )
+        if record_clause is not None:
+            params.extend(record_params)
+            clauses.append(record_clause)
     if sort.is_dot:
         select_list += f', ({_offset_placeholders(sort.expr_sql, len(params))}) AS "__sort"'
         params.extend(sort.expr_params)
@@ -530,15 +540,10 @@ async def list_documents(
                     f"({quoted} < {value_sql} OR {quoted} IS NULL"
                     f' OR ({quoted} = {value_sql} AND "id" > ${id_pos}))'
                 )
-    parts = await list_parts(
-        engine,
-        bundle=bundle,
-        grants=grants,
-        sort=sort,
-        filter_node=None if filters is None else _parse_json_object(filters, what="filters"),
-        limit=limit,
-        params=params,
-    )
+    if any(part.each is not None for part in parts):
+        # Postgres expects a hundred values and would compile the statement for them,
+        # which takes longer than all the rest.
+        await engine.tx.connection.execute("SET LOCAL jit = off")
     params.append(limit + 1)
     limit_pos = len(params)
     order_clause = _offset_placeholders(sort.order_sql, len(params))
