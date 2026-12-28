@@ -16,9 +16,11 @@ import httpx
 import pytest
 import pytest_asyncio
 from erp_core.metadata.compiler import invalidate_all_cached
+from erp_core.time_zones import use_time_zone
 from erp_reporting import query_reports
 from fastapi import FastAPI
 from reporting_helpers import ADMIN_DSN, WIDGET, app_for, make_widget, write_query_repo
+from test_reporting_query import run_report_direct
 from test_reporting_runs import _run_handler
 
 pytestmark = pytest.mark.db
@@ -116,6 +118,27 @@ async def test_current_date_is_the_day_of_who_runs_it(widgets: dict[str, Any]) -
         before = _today(zone)
         answer = await _in(zone, app, "POST", QUERY, {"params": {"since": "2020-01-01T00:00Z"}})
         assert answer.json()["rows"][0]["today"] in {before, _today(zone)}
+
+
+async def test_a_query_report_leaves_no_zone_behind(widgets: dict[str, Any]) -> None:
+    """What comes after it in the same transaction counts days as before."""
+    report = query_reports.load_query_report("t99.widgets_by_status")
+    connection = await asyncpg.connect(ADMIN_DSN)
+    try:
+        async with connection.transaction():
+            await connection.execute("SET LOCAL TimeZone = 'Asia/Tokyo'")
+            with use_time_zone(BUDAPEST):
+                answer = await run_report_direct(
+                    connection,
+                    report,
+                    {"since": "2020-01-01"},
+                    tenant_id=widgets["tenant_id"],
+                    user_id=widgets["user_id"],
+                )
+            assert len(answer["rows"]) == 2
+            assert await connection.fetchval("SELECT current_setting('TimeZone')") == "Asia/Tokyo"
+    finally:
+        await connection.close()
 
 
 def _today(zone: str) -> str:
