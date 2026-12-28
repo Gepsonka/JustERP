@@ -63,7 +63,12 @@ class TryLaterError(Exception):
 
 @dataclass(frozen=True, slots=True)
 class WorkerEvent:
-    """One queue message on the ``events`` / ``default`` queue, parsed."""
+    """One event as a handler gets it.
+
+    The payload comes from ``events.outbox`` when the handler starts; the queue
+    carries none. After an anonymization of the record it is gone: ``emptied`` is
+    set and ``payload`` is empty. ``event_type`` and ``document_id`` stay.
+    """
 
     event_id: UUID
     tenant_id: UUID
@@ -72,6 +77,9 @@ class WorkerEvent:
     document_id: UUID | None
     payload: Mapping[str, Any]
     attempts: int = 0
+    #: The names of the records whose values are, or were, in the payload.
+    records: tuple[str, ...] = ()
+    emptied: bool = False
 
 
 @dataclass(frozen=True, slots=True)

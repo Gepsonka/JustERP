@@ -475,6 +475,11 @@ describe("afterLoginPath", () => {
     expect(afterLoginPath(null, "/app/test.Customer/new")).toBe("/app/test.Customer/new");
     expect(afterLoginPath(null, "https://evil.example/phish")).toBe("/app/core.Company");
     expect(afterLoginPath(null, "//evil.example/phish")).toBe("/app/core.Company");
+    // The guard's path is the address as it was typed, two slashes and all.
+    expect(afterLoginPath({ from: "//app/crm.Customer" }, null)).toBe("/app/core.Company");
+    expect(afterLoginPath({ from: "//app/crm.Customer" }, "/app/test.Customer")).toBe(
+      "/app/test.Customer",
+    );
     expect(afterLoginPath(null, null)).toBe("/app/core.Company");
   });
 });

@@ -25,7 +25,7 @@ from uuid import UUID
 
 from erp_core import errors
 from erp_core.engine import EngineHandle
-from erp_core.kernel.stored_answers import ANY_RECORD, record_name
+from erp_core.kernel.erasures import ANY_RECORD, record_name
 
 from erp_api.idempotency import StoredReplay
 from erp_api.resource.children import _child_request, _readable_row_names

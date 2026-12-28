@@ -43,8 +43,9 @@ export const runtimeBundleFileSchema = z.object({
 
 export type RuntimeBundleFile = z.infer<typeof runtimeBundleFileSchema>;
 
+// The list's field names, not those of `bundle.json` (`keyId`).
 const runtimeBundleSignatureSchema = z.object({
-  keyId: z.string().min(1),
+  key_id: z.string().min(1),
   value: z.string().min(1),
 });
 
@@ -61,6 +62,8 @@ export const runtimeModuleInfoSchema = z.object({
   depends: z.array(z.string()).default([]),
   signature: runtimeBundleSignatureSchema.nullable().default(null),
   files: z.array(runtimeBundleFileSchema).default([]),
+  /** Paths of the module's menu entries: its pages, known without its code. */
+  pages: z.array(z.string()).default([]),
 });
 
 export type RuntimeModuleInfo = z.infer<typeof runtimeModuleInfoSchema>;

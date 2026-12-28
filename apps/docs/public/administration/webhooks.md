@@ -33,6 +33,50 @@ secret immediately, so update the receiver first when a zero-downtime
 rotation matters. Disabling or deleting a subscription parks its
 pending deliveries as dead — a disabled subscription delivers nothing.
 
+A subscription belongs to the company, not to the person who made it: it keeps
+sending after that person has left. Disable or delete it if it is no longer wanted.
+
+## What is sent
+
+The body of every POST is a JSON object:
+
+```json
+{
+  "delivery_id": "0b8f6c1e-…",
+  "event_id": "5d1f0a77-…",
+  "event_type": "crm.Customer.updated",
+  "entity_key": "crm.Customer",
+  "document_id": "9c2e4b10-…",
+  "occurred_at": "2026-12-28 09:30:00.123456+00:00",
+  "payload": {
+    "values": { "email": "anna@example.com" },
+    "docstatus": 0,
+    "actor": "71aa3c52-…",
+    "version": 4
+  }
+}
+```
+
+| Key           | Content                                                        |
+| ------------- | -------------------------------------------------------------- |
+| `entity_key`  | the record type, `null` for events that are not about a record |
+| `document_id` | the record                                                     |
+| `values`      | a new record's values, or the values that a change replaced    |
+| `docstatus`   | `0` draft, `1` submitted, `2` cancelled                        |
+| `actor`       | the user who made the change                                   |
+| `version`     | the version of the record after it                             |
+
+`occurred_at` is when the delivery was created. Some events have more keys in
+`payload`, such as `amended_from` for an amended document. An event that a module sends with
+`ctx.emit` has the payload that the module gives it, and the test event has a `message`.
+Ignore keys that you do not know.
+
+:::warning
+A subscription sends **all** values that changed, personal ones too, whatever the
+[permission levels](permissions.md) of the fields are. Only subscribe receivers that may
+have this data.
+:::
+
 ## The server's key
 
 Webhooks need a key on the server, `JUSTERP_WEBHOOK_SECRET_KEY`: it encrypts the
@@ -54,7 +98,7 @@ openssl rand -base64 32 | tr '+/' '-_'
 - **The key was changed or lost:** the stored secrets can't be read any more, and
   nothing can bring them back but the old key. The subscription form says so. Choose
   **Rotate secret** on each subscription and give the new secret to its receiver.
-- **Deliveries in the meantime** count as failed attempts, with the reason in the
+- **Deliveries in the meantime** count as failed attempts although nothing was sent, with the reason in the
   delivery log. They are tried again on the usual schedule, so those of the last
   hours still arrive once the key is back or the secret is rotated.
 
@@ -122,6 +166,15 @@ attempts, response code and the truncated error; **Send test event**
 posts a `webhooks.test` delivery to prove the receiver works, and
 **Redeliver** resets a failed or dead delivery to pending under the same
 delivery id. Terminal rows are retained for 90 days.
+
+When a record is [anonymized](compliance.md#anonymization), or the values of a deleted
+custom field are cleared, the content of its deliveries goes, and so does what the
+receiver answered. The panel says so. Such a delivery cannot be repeated: a
+redelivery is refused with a `409` whose `details.reason` is `content_gone`, and one that was still waiting
+ends as `dead` instead of sending an empty message.
+
+A delivery that ends without being sent, for this reason, because the subscription was
+disabled or because it is too old (see below), does not count as an attempt. The panel keeps the HTTP status of the last one.
 
 A delivery that could not be made within 24 hours of its time, for example
 because the worker was not running, is not sent any more. It is `dead`, and its

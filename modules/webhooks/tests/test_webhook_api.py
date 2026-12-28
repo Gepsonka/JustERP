@@ -10,9 +10,11 @@ scenarios live in ``test_isolation.py``.
 
 from __future__ import annotations
 
+import json
 import os
 import uuid
 from collections.abc import AsyncIterator
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
@@ -21,7 +23,8 @@ import httpx
 import pytest
 import pytest_asyncio
 from cryptography.fernet import Fernet
-from erp_core.db import close_pool
+from erp_core import sdk
+from erp_core.db import close_pool, engine_transaction_for_job
 from erp_core.deps import RequestContext, get_request_context
 from erp_core.metadata.compiler import invalidate_all_cached
 from erp_core.testing import (
@@ -30,6 +33,7 @@ from erp_core.testing import (
     create_identity_user,
     delete_identity_user,
 )
+from erp_webhooks import delivery, service
 from erp_webhooks.config import get_webhook_settings
 from fastapi import FastAPI
 
@@ -351,6 +355,66 @@ async def test_rotate_test_and_redeliver_flow(seed: dict[str, Any]) -> None:
         redelivered = await client.post(f"/api/v1/webhooks/deliveries/{delivery_id}/redeliver")
         assert redelivered.status_code == 202, redelivered.text
         assert redelivered.json()["status"] == "pending"
+
+
+async def test_the_test_event_arrives_with_its_message(
+    seed: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sent: list[dict[str, Any]] = []
+
+    def receive(target: Any, body: bytes, *args: Any, **kwargs: Any) -> tuple[int, bytes]:
+        sent.append(json.loads(body))
+        return 200, b""
+
+    monkeypatch.setattr(delivery, "deliver_checked", receive)
+    tenant_id = seed["tenant_a"]["tenant_id"]
+    transport = _transport_for(seed["tenant_a"])
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        created = await client.post(
+            "/api/v1/webhooks/subscriptions",
+            json={"title": "t", "target_url": "http://127.0.0.1:9/hook", "event_types": ["*"]},
+        )
+        assert created.status_code == 201, created.text
+        tested = await client.post(f"/api/v1/webhooks/subscriptions/{created.json()['id']}/test")
+        assert tested.status_code == 202, tested.text
+        delivery_id = tested.json()["delivery_id"]
+        async with engine_transaction_for_job(tenant_id=tenant_id) as tx:
+            await delivery.deliver(
+                SimpleNamespace(connection=tx.connection, tenant_id=tenant_id), delivery_id
+            )
+    assert [(body["event_type"], body["payload"]) for body in sent] == [
+        ("webhooks.test", {"message": "test delivery from the subscription form"})
+    ]
+
+
+async def test_a_delivery_without_its_content_is_refused_with_the_reason(
+    seed: dict[str, Any],
+) -> None:
+    tenant_id = seed["tenant_a"]["tenant_id"]
+    transport = _transport_for(seed["tenant_a"])
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        created = await client.post(
+            "/api/v1/webhooks/subscriptions",
+            json={"title": "t", "target_url": "http://127.0.0.1:9/hook", "event_types": ["*"]},
+        )
+        assert created.status_code == 201, created.text
+        record, delivery_id = uuid.uuid4(), uuid.uuid4()
+        async with engine_transaction_for_job(tenant_id=tenant_id) as tx:
+            await service.create_delivery(
+                tx.connection,
+                tenant_id=tenant_id,
+                subscription_id=UUID(created.json()["id"]),
+                event_id=uuid.uuid4(),
+                event_type="crm.Customer.created",
+                delivery_id=delivery_id,
+                records=[sdk.record_name("crm.Customer", record)],
+            )
+            await sdk.forget_copies(
+                tx.connection, tenant_id=tenant_id, records={"crm.Customer": [record]}
+            )
+        refused = await client.post(f"/api/v1/webhooks/deliveries/{delivery_id}/redeliver")
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["details"]["reason"] == "content_gone"
 
 
 async def test_test_requires_secret(seed: dict[str, Any]) -> None:

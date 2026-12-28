@@ -26,6 +26,8 @@ export interface NotificationItem {
   link_page?: string | null;
   read_at: string | null;
   created_at: string;
+  /** Since when its texts are gone, because a record they quoted was anonymized. */
+  emptied_at: string | null;
 }
 
 /** Keyset page of inbox rows; `next_cursor` ends the feed. */

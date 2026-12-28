@@ -15,12 +15,14 @@ import asyncio
 import json
 import os
 import uuid
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
 import asyncpg
 import pytest
 from compliance_testkit import ADMIN_DSN, FakeS3, _enable, app_for, request, storage_key_for
+from erp_compliance import jobs as compliance_jobs
 from erp_compliance import tables as compliance_tables
 from erp_compliance.anonymize import placeholder_for
 from erp_compliance.tables import ANONYMIZATION_LOG, ANONYMIZATION_RUN
@@ -221,10 +223,11 @@ async def test_preview_changes_nothing(seed: dict[str, Any]) -> None:
         assert status == 201
         assert run["status"] == "preview"
         preview = run["preview"]
-        assert preview["total_rows"] == 1
+        assert preview["total_rows"] == 2
         assert preview["entities"]["t71.Person"]["rows"] == 1
+        assert preview["entities"]["t71.Line"]["fields"] == {"ssn": 1}
         assert preview["entities"]["t71.Person"]["fields"] == {"email": 1, "phone": 1}
-        assert run["confirmation"] == "ANONYMIZE 1 ROW"
+        assert run["confirmation"] == "ANONYMIZE 2 ROWS"
         assert run["preview_hash"]
         # Nothing changed: no row writes, no audit rows, no log rows.
         assert await _person(admin, person_id) == before
@@ -520,6 +523,48 @@ async def test_subject_scope_covers_graph(seed: dict[str, Any]) -> None:
         await admin.close()
 
 
+@pytest.mark.parametrize("kind", ["document", "entity", "subject"])
+async def test_the_rows_of_a_document_belong_to_every_run(seed: dict[str, Any], kind: str) -> None:
+    """In the preview, the confirmation, the record, its history and the copies (issue #599)."""
+    admin = await _admin()
+    try:
+        app = app_for(seed["tenant_a"], FakeS3())
+        lines = [{"label": "a", "ssn": "111-22-3333"}, {"label": "b", "ssn": "removed-1"}]
+        person = await _new_person(app, email="rows@example.com", lines=lines)
+        kept = person["lines"][0]
+        saved = await _save(app, person["id"], lines=[{"id": kept["id"], "label": "a"}])
+        assert saved.status_code == 200, saved.text
+        scope = {"kind": kind, "entity": "t71.Person"}
+        if kind != "entity":
+            other = await _new_person(app, lines=[{"label": "c", "ssn": "somebody-else"}])
+            scope["document_id"] = person["id"]
+
+        _, run = await _preview(app, scope)
+        assert run["preview"]["entities"]["t71.Line"]["rows"] == 1
+        assert run["preview"]["entities"]["t71.Line"]["fields"] == {"ssn": 1}
+        assert run["confirmation"] == "ANONYMIZE 2 ROWS"
+        executed = await _execute(app, run["id"], run["confirmation"])
+        assert executed.status_code == 200, executed.text
+        assert executed.json()["result"]["entities"]["t71.Line"]["rows"] == 1
+        assert executed.json()["result"]["removed_rows_scrubbed"] == 2
+
+        shown = await request(app, "GET", "/api/v1/resource/t71.Person/" + person["id"])
+        assert [(row["label"], row["ssn"]) for row in shown.json()["lines"]] == [("a", None)]
+        for table in ("audit.change_log", "events.outbox"):
+            rows = await admin.fetch(
+                f"SELECT t::text AS row FROM {table} AS t WHERE tenant_id = $1",  # noqa: S608
+                seed["tenant_a"]["tenant_id"],
+            )
+            texts = " ".join(row["row"] for row in rows)
+            assert "111-22-3333" not in texts and "removed-1" not in texts
+            assert kind == "entity" or "somebody-else" in texts
+        if kind != "entity":
+            shown = await request(app, "GET", "/api/v1/resource/t71.Person/" + other["id"])
+            assert shown.json()["lines"][0]["ssn"] == "somebody-else"
+    finally:
+        await admin.close()
+
+
 async def test_stale_preview_fails_closed(seed: dict[str, Any]) -> None:
     """Data created after the preview aborts the execute with 409."""
     admin = await _admin()
@@ -545,6 +590,41 @@ async def test_stale_preview_fails_closed(seed: dict[str, Any]) -> None:
             )
             == 2
         )
+    finally:
+        await admin.close()
+
+
+async def test_a_run_whose_process_was_killed_ends_as_failed(
+    seed: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    admin, tenant_a = await _admin(), seed["tenant_a"]
+    monkeypatch.setattr(compliance_jobs, "get_s3_client", lambda _settings: FakeS3())
+    try:
+        app = app_for(tenant_a, FakeS3())
+        runs = []
+        for hours in (23, 25):
+            _, run = await _preview(app, {"kind": "entity", "entity": "t71.Person"})
+            await admin.execute(
+                "UPDATE compliance.anonymization_run SET status = 'running',"
+                " updated_at = now() - make_interval(hours => $2) WHERE id = $1",
+                UUID(run["id"]),
+                hours,
+            )
+            runs.append(run["id"])
+        context = SimpleNamespace(connection=admin, tenant_id=str(tenant_a["tenant_id"]))
+        assert (await compliance_jobs.purge_expired(context))["runs_lost"] == 1
+        ended = []
+        for run_id in runs:
+            shown = await request(app, "GET", f"/api/v1/compliance/anonymizations/{run_id}")
+            ended.append((shown.json()["status"], shown.json()["error"]))
+        # The first one may still be at work.
+        assert ended == [("running", None), ("failed", "interrupted")]
+        # It was at work after all.
+        await compliance_tables.finish_run(
+            admin, tenant_id=tenant_a["tenant_id"], run_id=UUID(runs[1]), result={}
+        )
+        shown = await request(app, "GET", f"/api/v1/compliance/anonymizations/{runs[1]}")
+        assert (shown.json()["status"], shown.json()["error"]) == ("done", None)
     finally:
         await admin.close()
 
@@ -1180,7 +1260,8 @@ async def test_log_records_only_committed_erasures(seed: dict[str, Any]) -> None
         # no audit rows were written, and the error is recorded.
         status = await request(app, "GET", "/api/v1/compliance/anonymizations/" + run["id"])
         assert status.json()["status"] == "failed"
-        assert "injected failure" in status.json()["error"]
+        # Only what kind of error it was: the message could quote a record (#568).
+        assert status.json()["error"] == "RuntimeError"
     finally:
         await admin.close()
 

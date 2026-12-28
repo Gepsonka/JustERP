@@ -22,6 +22,9 @@ uses:
   - feature: printing.end_waiting
     fallback: skip
     reason: Prints that still wait would show the old values of an anonymized person when printing is enabled
+  - feature: labels.end_waiting
+    fallback: skip
+    reason: Label prints that still wait hold the old values of an anonymized person when labels is enabled
   - feature: import_export.forget_files
     fallback: skip
     reason: Finished exports and uploads can show an anonymized person when import_export is enabled

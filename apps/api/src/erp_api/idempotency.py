@@ -42,7 +42,8 @@ from uuid import UUID
 from erp_core import errors
 from erp_core.data import update, upsert
 from erp_core.deps import RequestContext
-from erp_core.kernel.stored_answers import erasures_so_far, may_keep_answer
+from erp_core.kernel.erasures import erasures_so_far
+from erp_core.kernel.stored_answers import may_keep_answer
 from erp_core.tables import IDEMPOTENCY_KEY
 from fastapi import Request
 from fastapi.responses import JSONResponse
