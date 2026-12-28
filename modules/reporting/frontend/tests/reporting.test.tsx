@@ -216,8 +216,9 @@ describe("ReportChart", () => {
     const chart = await screen.findByRole("img", { name: "By month" });
     await waitFor(() => expect(chart).toHaveTextContent("Jan 2026"));
     expect(chart.textContent.includes("Not set")).toBe(drawn);
-    const said = screen.queryByText(/Records without a date are not in the chart\./);
-    expect(said === null).toBe(drawn);
+    // The sentence is there once the texts have loaded, which may be after the chart.
+    const said = () => screen.queryByText(/Records without a date are not in the chart\./);
+    await waitFor(() => expect(said() === null).toBe(drawn));
     await userEvent.click(screen.getByRole("button", { name: "Show data" }));
     expect(screen.getByRole("row", { name: "Not set 7" })).toBeInTheDocument();
   });
