@@ -279,3 +279,46 @@ async def test_a_report_has_only_the_chosen_fields(company: Company, admin: Any)
         )
         assert [row["title"] for row in found["rows"]] == expected
         assert {name for row in found["rows"] for name in row} == {"id", "title"}
+
+
+async def test_a_field_stays_while_there_are_records(company: Company) -> None:
+    await make_vehicles(company)
+    van = await company.create(KEY, {"title": "Van"})
+    less = changed(VEHICLE, fields=[f for f in VEHICLE["fields"] if f["name"] != "seats"])
+    message = "'seats' cannot be removed yet while there are records"
+    assert await _problems(company, less) == [("fields", message)]
+    refused = await company.send(
+        "POST", f"{PATH}/apply", json={"version": (await company.ok("GET", PATH))["version"]}
+    )
+    assert refused.status_code == 400
+
+    deleted = await company.send(
+        "DELETE", f"{VEHICLES}/{van['id']}", json={"version": van["version"]}
+    )
+    assert deleted.status_code in (200, 204), deleted.text
+    assert await _problems(company, less) == []
+
+
+async def test_the_check_says_when_a_new_link_hides_the_records(
+    company: Company, admin: asyncpg.Connection
+) -> None:
+    await make_vehicles(company)
+    await company.create(KEY, {"title": "Van"})
+    path = f"{PATH}/check"
+
+    async def remarks(**options: Any) -> list[str]:
+        link = {"name": "buyer", "type": "link", "label": "Buyer", "target": "crm.Customer"}
+        await _draft(company, with_field(VEHICLE, **link, **options))
+        return [item["message"] for item in (await company.ok("POST", path))["remarks"]]
+
+    assert await remarks() == []
+    await admin.execute(
+        "INSERT INTO core.user_permission (tenant_id, user_id, entity_key, value, apply_to_all)"
+        " VALUES ($1, $2, 'crm.Customer', $3, true)",
+        company.tenant_id,
+        company.user_id,
+        "0190a000-0000-7000-8000-000000000000",
+    )
+    [remark] = await remarks()
+    assert "'buyer' is filled in" in remark
+    assert await remarks(ignore_user_permissions=True) == []

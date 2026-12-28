@@ -847,6 +847,10 @@ ENTITY_NAMED.append(f"SELECT seats FROM {_FIELDS} WHERE record.tenant_id = $1 AN
 ENTITY_MISSING = [
     "SELECT * FROM core.record WHERE tenant_id = $1 AND id = $2",
     "SELECT * FROM core.record_row WHERE tenant_id = $1 AND parent_id = $2",
+    "SELECT * FROM core.record_p00 WHERE tenant_id = $1",
+    "SELECT * FROM record_p00 WHERE tenant_id = $1",
+    "SELECT * FROM record_row_p31 WHERE tenant_id = $1",
+    "INSERT INTO record_p00 (tenant_id, name) VALUES ($1, $3)",
     "SELECT * FROM core.record WHERE tenant_id = $1 AND (entity_id = $2 OR id = $3)",
     "SELECT * FROM core.record WHERE tenant_id = $1 AND entity_id <> $2",
     "SELECT * FROM core.record WHERE tenant_id = $1 AND entity_id = parent_id",

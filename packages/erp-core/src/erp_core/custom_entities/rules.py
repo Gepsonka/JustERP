@@ -10,7 +10,7 @@ the :class:`Surroundings`.
 from __future__ import annotations
 
 from collections.abc import Collection, Iterator, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Final
 
 from erp_core import errors
@@ -25,6 +25,8 @@ from erp_core.custom_entities.option_rules import (
     Access,
     OptionRule,
     changed_options,
+    decided_options,
+    is_off,
     rule_of,
 )
 from erp_core.custom_entities.source import HIDDEN_COLUMNS
@@ -59,8 +61,12 @@ class Surroundings:
     #: The definition in use, if there is one.
     applied: Mapping[str, Any] | None = None
     applied_permissions: Sequence[Mapping[str, Any]] = ()
+    #: Fields that are not in use but were, as the last version with them had them, by name.
+    former: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
     #: How many records there are, trash included.
     records: int = 0
+    #: Entities of which some people may see only certain records, where that counts here.
+    narrowed: Collection[str] = frozenset()
     #: Whether whoever applies administers the company.
     by_admin: bool = True
     #: The column of every copy in use, with its field.
@@ -386,7 +392,12 @@ def changes(
 
 def _different(before: Mapping[str, Any], after: Mapping[str, Any]) -> tuple[str, ...]:
     keys = sorted({*before, *after})
-    return tuple(key for key in keys if before.get(key) != after.get(key))
+    return tuple(
+        key
+        for key in keys
+        if before.get(key) != after.get(key)
+        and not (is_off(key, before.get(key)) and is_off(key, after.get(key)))
+    )
 
 
 _NOT_YET: Final = "cannot be changed yet while there are records"
@@ -403,17 +414,35 @@ def _impossible_changes(
     hidden = {item["name"] for item in data["fields"] if item.get("permlevel", 0) > 0}
     yield from _refused_changes((), ENTITY_RULES, (applied, data), around, hidden)
     before = {item["name"]: item for item in applied["fields"]}
-    names = {item["name"] for item in data["fields"]}
-    for name in before if around.records else ():
-        if name not in names:
-            yield Problem(("fields",), f"{name!r} cannot be removed yet while there are records")
+    yield from _refused_removals(before, {item["name"] for item in data["fields"]}, around)
     for index, item in enumerate(data["fields"]):
         if item["name"] in before:
             old = before[item["name"]]
             yield from _refused_changes(("fields", index), FIELD_RULES, (old, item), around, hidden)
-        elif item.get("required") and around.records:
+            continue
+        if item.get("required") and around.records:
             message = "is not possible yet for a new field: the records there have no value"
             yield Problem(("fields", index, "required"), message)
+        if former := around.former.get(item["name"]):
+            # Otherwise removing a field and adding it again would lift its limits. Its
+            # values are gone, so nothing has to fit.
+            empty = replace(around, records=0)
+            yield from _refused_changes(
+                ("fields", index), FIELD_RULES, (former, item), empty, hidden
+            )
+
+
+def _refused_removals(
+    before: Mapping[str, Mapping[str, Any]], names: Collection[str], around: Surroundings
+) -> Iterator[Problem]:
+    for name, old in before.items():
+        if name in names:
+            continue
+        if around.records:
+            yield Problem(("fields",), f"{name!r} cannot be removed yet while there are records")
+        elif not around.by_admin and (decided := decided_options(old)):
+            message = f"only an administrator can remove {name!r}: its {decided[0]!r} decides"
+            yield Problem(("fields",), f"{message} who sees what")
 
 
 def _refused_changes(
@@ -445,7 +474,7 @@ def _named_fields(naming: Mapping[str, Any] | None) -> set[str]:
 def remarks(data: Mapping[str, Any], around: Surroundings) -> list[Problem]:
     """What does not stop a draft but is worth knowing before it is applied."""
     positions = {item["name"]: index for index, item in enumerate(data["fields"])}
-    return [
+    return [*_hiding_links(data, around)] + [
         Problem(
             ("definition", "fields", positions[wish.field]),
             f"lists will filter and sort slowly by {wish.field!r}: the first"
@@ -454,3 +483,19 @@ def remarks(data: Mapping[str, Any], around: Surroundings) -> list[Problem]:
         for wish in _without_copy(wanted_copies(data), data, around)
         if wish.kind in _KIND_NAMES
     ]
+
+
+def _hiding_links(data: Mapping[str, Any], around: Surroundings) -> Iterator[Problem]:
+    """New links that are empty in the records there, which some people then see no more."""
+    if around.applied is None or not around.records:
+        return
+    before = {item["name"] for item in around.applied["fields"]}
+    for index, item in enumerate(data["fields"]):
+        if item["name"] in before or item["type"] != "link" or item.get("ignore_user_permissions"):
+            continue
+        if item["target"] in around.narrowed:
+            yield Problem(
+                ("definition", "fields", index),
+                f"people who may see only certain records of {item['target']} will not see the"
+                f" records there until {item['name']!r} is filled in",
+            )

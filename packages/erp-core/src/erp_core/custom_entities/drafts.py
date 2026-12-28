@@ -203,6 +203,10 @@ async def create_draft(
 
 async def _ensure_room(connection: Any, tenant_id: UUID) -> None:
     most = DefinitionLimits.from_env().entities
+    # One at a time per company, or several would find the last place free.
+    await connection.fetchval(
+        "SELECT 1 FROM core.tenant WHERE id = $1 FOR NO KEY UPDATE", tenant_id
+    )
     count = await connection.fetchval(
         "SELECT count(*) FROM meta.custom_entity WHERE tenant_id = $1", tenant_id
     )
@@ -338,7 +342,7 @@ def _version(row: Any) -> AppliedVersion:
 async def check_draft(connection: Any, *, tenant_id: UUID, key: str, by_admin: bool) -> Checked:
     """Every problem of a draft, and what applying it would change."""
     draft = await read_draft(connection, tenant_id=tenant_id, key=key)
-    around = await _surroundings(connection, tenant_id, key, by_admin=by_admin)
+    around = await _surroundings(connection, tenant_id, draft, by_admin=by_admin)
     return _check(draft, around)
 
 
@@ -374,7 +378,7 @@ async def apply_draft(
         raise errors.ConflictError(
             f"{key} has no draft to apply", code="custom_entity_no_draft", params={"entity": key}
         )
-    around = await _surroundings(connection, tenant_id, key, by_admin=by_admin)
+    around = await _surroundings(connection, tenant_id, draft, by_admin=by_admin)
     checked = _check(draft, around)
     if checked.problems:
         raise _problems_error(key, checked.problems)
@@ -441,8 +445,9 @@ async def _arrange_copies(
 
 
 async def _surroundings(
-    connection: Any, tenant_id: UUID, key: str, *, by_admin: bool
+    connection: Any, tenant_id: UUID, draft: Draft, *, by_admin: bool
 ) -> Surroundings:
+    key = draft.key
     made = await applied_entities(connection, tenant_id=tenant_id)
     shipped = await connection.fetch(
         "SELECT e.key, e.is_child,"
@@ -456,6 +461,12 @@ async def _surroundings(
         KERNEL_NAME,
     )
     roles = await connection.fetch("SELECT name FROM core.role WHERE tenant_id = $1", tenant_id)
+    narrowed = await connection.fetch(
+        "SELECT DISTINCT entity_key FROM core.user_permission"
+        " WHERE tenant_id = $1 AND (apply_to_all OR $2 = ANY(entities))",
+        tenant_id,
+        key,
+    )
     own = made.get(key)
     others = {name: entity for name, entity in made.items() if name != key}
     return Surroundings(
@@ -469,6 +480,8 @@ async def _surroundings(
         roles=frozenset(str(row["name"]) for row in roles),
         applied=None if own is None else own.definition,
         applied_permissions=() if own is None else own.permissions,
+        former={} if own is None else await _former_fields(connection, draft, own),
+        narrowed=frozenset(str(row["entity_key"]) for row in narrowed),
         records=0 if own is None else await _count(connection, own),
         by_admin=by_admin,
         copies={copy.column: copy.field for copy in (() if own is None else own.copies)},
@@ -477,6 +490,31 @@ async def _surroundings(
         | {name: entity.series for name, entity in others.items() if entity.series is not None},
         limits=DefinitionLimits.from_env(),
     )
+
+
+async def _former_fields(
+    connection: Any, draft: Draft, own: CustomEntity
+) -> dict[str, dict[str, Any]]:
+    """The draft's fields that are not in use but were, from the last version with each."""
+    fields = draft.definition.get("fields")
+    names = {item.get("name") for item in _dicts(fields)} - {
+        item["name"] for item in own.definition["fields"]
+    }
+    rows = await connection.fetch(
+        "SELECT DISTINCT ON (item ->> 'name') item FROM meta.custom_entity_version v"
+        " CROSS JOIN LATERAL jsonb_array_elements(v.definition -> 'fields') AS item"
+        " WHERE v.tenant_id = $1 AND v.entity_id = $2 AND item ->> 'name' = ANY($3::text[])"
+        " ORDER BY item ->> 'name', v.version DESC",
+        own.tenant_id,
+        own.id,
+        sorted(name for name in names if isinstance(name, str)),
+    )
+    return {item["name"]: item for item in (_json(row["item"]) for row in rows)}
+
+
+def _dicts(values: Any) -> list[dict[str, Any]]:
+    """What a draft, which may be unfinished, has in a list of objects."""
+    return [item for item in values if isinstance(item, dict)] if isinstance(values, list) else []
 
 
 def _counts(series: str | None) -> bool:

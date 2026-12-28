@@ -76,6 +76,11 @@ A record that something links to cannot be deleted.
   name other roles. After the first apply only an administrator can change what decides
   who sees what: the permissions, `people_only`, the permission level of a field,
   `ignore_user_permissions` of a link, and a series that shows a field with a permission level.
+  Nor can anybody else remove a field that has such a setting, or add a removed one
+  again with another.
+- **Before the first apply** whoever may make entities decides all of this, also in a
+  draft that an administrator prepared. If a setting has to stay as it is, apply the
+  entity yourself.
   A service account never counts as an administrator here.
 
 ## Changing one that is in use
@@ -84,7 +89,8 @@ A record that something links to cannot be deleted.
 New fields, texts and options that fit all records can be applied at any time.
 What the records would not survive waits until there are none: removing a field,
 another type or target, making a field required or unique, fewer choices, a shorter length,
-another currency field. The check says so. Somebody who saves a record in the
+another currency field. The check says so. It also says when a new link would hide the
+existing records from people who may see only certain records of its target. Somebody who saves a record in the
 moment of an apply gets a 409 and saves again.
 
 `GET /api/v1/entity-definitions/{key}/versions` lists what was in use,

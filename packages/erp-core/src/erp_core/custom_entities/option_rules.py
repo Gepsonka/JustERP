@@ -27,6 +27,8 @@ __all__ = [
     "Access",
     "OptionRule",
     "changed_options",
+    "decided_options",
+    "is_off",
     "rule_of",
 ]
 
@@ -151,6 +153,16 @@ def rule_of(rules: Mapping[str, OptionRule], option: str) -> OptionRule:
     return rules.get(option, _STRICTEST)
 
 
+def is_off(option: str, value: Any) -> bool:
+    """Whether a value says the same as leaving the option out."""
+    return value is None or value is False or (option == "permlevel" and value == 0)
+
+
+def decided_options(field: Mapping[str, Any]) -> list[str]:
+    """The options of a field that are set and that only an administrator may change."""
+    return [name for name in _flat(field) if rule_of(FIELD_RULES, name).access is Access.DECIDES]
+
+
 def changed_options(before: Mapping[str, Any], after: Mapping[str, Any]) -> dict[str, Any]:
     """The options that are different, as ``name: (old, new)``; ``options.help`` for a nested one.
 
@@ -167,4 +179,4 @@ def changed_options(before: Mapping[str, Any], after: Mapping[str, Any]) -> dict
 def _flat(item: Mapping[str, Any]) -> dict[str, Any]:
     nested = {f"options.{name}": value for name, value in item.get("options", {}).items()}
     own = {name: value for name, value in item.items() if name not in ("name", "options", "fields")}
-    return {name: value for name, value in {**own, **nested}.items() if value is not False}
+    return {name: value for name, value in {**own, **nested}.items() if not is_off(name, value)}

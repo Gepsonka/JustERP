@@ -166,8 +166,10 @@ ENTITY_COLUMNS: dict[str, str] = {"core.record": "entity_id", "core.record_row":
 #: The partitions of those tables and the names without a schema: nothing reads or
 #: writes them so, but a statement that does is held to the same rule.
 _ENTITY_ALIASES: frozenset[str] = frozenset(
-    {name.partition(".")[2] for name in ENTITY_COLUMNS}
-    | {f"{name}_p{number:02}" for name in ENTITY_COLUMNS for number in range(32)}
+    spelled
+    for table in ENTITY_COLUMNS
+    for name in (table, *(f"{table}_p{number:02}" for number in range(32)))
+    for spelled in (name, name.partition(".")[2])
 )
 
 
@@ -904,10 +906,10 @@ class _Checker:
                 f"{key}: ON CONFLICT ... DO UPDATE must name its conflict columns, "
                 f"including {tenant_column}, or update only WHERE {tenant_column} = $n"
             )
-        entity_column = ENTITY_COLUMNS.get(key)
-        if entity_column is not None and entity_column not in conflict_columns:
+        of_entity = entity_column(key)
+        if of_entity is not None and of_entity not in conflict_columns:
             self.violations.append(
-                f"{key}: ON CONFLICT ... DO UPDATE must have {entity_column} among its"
+                f"{key}: ON CONFLICT ... DO UPDATE must have {of_entity} among its"
                 " conflict columns, or it can change a record of another entity"
             )
         self._check_set(None, conflict.expressions, key=key)

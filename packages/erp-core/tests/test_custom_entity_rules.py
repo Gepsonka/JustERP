@@ -14,7 +14,10 @@ from erp_core.custom_entities.option_rules import (
     FIELD_RULES,
     REFUSED,
     REFUSED_IN_FIELDS,
+    Access,
     changed_options,
+    decided_options,
+    rule_of,
 )
 from erp_core.custom_entities.rules import completed
 from erp_core.data.tenant_sql import entity_column
@@ -61,12 +64,29 @@ def test_every_option_of_a_field_says_who_may_change_it() -> None:
 
 
 def test_an_option_that_is_off_is_as_if_it_was_left_out() -> None:
-    before = {"unique": False, "options": {"help": "a"}, "fields": []}
+    before = {"unique": False, "permlevel": 0, "options": {"help": "a"}, "fields": []}
     after = {"required": True, "options": {}, "fields": [1]}
     assert changed_options(before, after) == {
         "options.help": ("a", None),
         "required": (None, True),
     }
+
+
+@pytest.mark.parametrize("rules", [ENTITY_RULES, FIELD_RULES])
+def test_an_option_that_nobody_listed_has_the_strictest_rule(rules: Any) -> None:
+    rule = rule_of(rules, "brand_new")
+    assert rule.access is Access.DECIDES
+    assert not rule.fits(None, "a")
+    assert not rule.fits("a", None)
+
+
+def test_options_that_decide_who_sees_what_count_only_when_they_are_set() -> None:
+    field = {"name": "a", "type": "link", "label": "A", "required": True, "permlevel": 0}
+    assert decided_options({**field, "ignore_user_permissions": False}) == []
+    assert decided_options({**field, "ignore_user_permissions": True, "permlevel": 2}) == [
+        "permlevel",
+        "ignore_user_permissions",
+    ]
 
 
 # ---------------------------------------------------------------------------
@@ -127,7 +147,7 @@ def test_operators_change_the_limits() -> None:
 def test_the_guard_knows_every_partition() -> None:
     assert PARTITIONS == 32
     for table in SHARED_TABLES:
-        names = [table, table.partition(".")[2]]
-        names += [f"{table}_p{number:02}" for number in range(PARTITIONS)]
+        names = [table, *(f"{table}_p{number:02}" for number in range(PARTITIONS))]
+        names += [name.partition(".")[2] for name in names]
         assert {entity_column(name) for name in names} == {"entity_id"}
     assert entity_column("sales.record") is None

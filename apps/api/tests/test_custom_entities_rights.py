@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import io
 import os
 import zipfile
@@ -97,6 +98,45 @@ async def test_only_administrators_change_what_decides_who_sees_what(company: Co
     assert await _problems(clerk, changed(VEHICLE, naming={"series": "V-{kind}-.####"})) == []
 
 
+def _without(definition: dict[str, Any], name: str) -> dict[str, Any]:
+    kept = [field for field in definition["fields"] if field["name"] != name]
+    return changed(definition, fields=kept)
+
+
+@pytest.mark.parametrize(
+    ("option", "limited", "wider"),
+    [("permlevel", 1, 0), ("ignore_user_permissions", False, True)],
+)
+async def test_removing_a_field_and_adding_it_again_lifts_no_limit(
+    company: Company, option: str, limited: Any, wider: Any
+) -> None:
+    await company.ok("PUT", f"{DEFINITIONS}/access", json={"roles": ["Director"]})
+    await apply(company, TRIP)
+    boss = {"name": "boss", "type": "link", "label": "Boss", "target": "crm.Customer"}
+    first = with_field(VEHICLE, **boss, **{option: limited})
+    await apply(company, first, READ)
+    clerk, gone = _clerk(company), _without(first, "boss")
+    assert await _problems(clerk, gone) == (["fields"] if limited else [])
+    # An administrator may, and a later version without the field does not make it a new one.
+    await apply(company, gone, READ)
+    await apply(company, changed(gone, label="Car"), READ)
+
+    index = len(gone["fields"])
+    again = with_field(gone, **boss, **{option: wider})
+    assert await _problems(clerk, again) == [f"fields.{index}.{option}"]
+    assert await _problems(company, again) == []
+    assert await _problems(clerk, with_field(gone, **boss, **{option: limited})) == []
+
+
+async def test_a_level_of_zero_is_no_change(company: Company) -> None:
+    await company.ok("PUT", f"{DEFINITIONS}/access", json={"roles": ["Director"]})
+    await apply(company, TRIP)
+    await apply(company, VEHICLE, READ)
+    clerk = _clerk(company)
+    assert await _problems(clerk, with_field(VEHICLE, name="title", permlevel=0)) == []
+    assert (await clerk.ok("POST", f"{PATH}/check"))["changes"] == []
+
+
 async def test_an_entity_for_people_is_closed_to_accounts() -> None:
     with pytest.MonkeyPatch.context() as patched:
         async with account_world(patched) as world:
@@ -176,6 +216,20 @@ async def test_a_company_has_limits(company: Company, monkeypatch: pytest.Monkey
     refused = await company.send("PUT", PATH, json=large)
     assert refused.status_code == 400
     assert "too large" in refused.text
+
+
+async def test_the_last_place_is_given_once(
+    company: Company, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("CUSTOM_ENTITY_MAX_COUNT", "2")
+    bodies = [
+        {"definition": changed(TRIP, entity=f"Trip{number}"), "permissions": []}
+        for number in range(6)
+    ]
+    answers = await asyncio.gather(
+        *(company.send("POST", DEFINITIONS, json=body) for body in bodies)
+    )
+    assert sorted(answer.status_code for answer in answers) == [201, 201, 400, 400, 400, 400]
 
 
 async def test_the_list_has_no_contents(company: Company) -> None:
