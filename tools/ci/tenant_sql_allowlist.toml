@@ -16,6 +16,30 @@
 # --- Kernel ------------------------------------------------------------------
 
 [[allow]]
+path = "packages/erp-core/src/erp_core/data/pages.py"
+scope = "page_sql"
+reason = "It puts together a list page from the caller's table and conditions, the tenant condition among them in every part; packages/erp-core/tests/test_pages.py proves the finished statements tenant-scoped, and the runtime guard checks them."
+findings = 2
+
+[[allow]]
+path = "packages/erp-core/src/erp_core/data/pages.py"
+scope = "page_sql.first_of"
+reason = "It puts together a list page from the caller's table and conditions, the tenant condition among them in every part; packages/erp-core/tests/test_pages.py proves the finished statements tenant-scoped, and the runtime guard checks them."
+findings = 1
+
+[[allow]]
+path = "packages/erp-core/src/erp_core/data/pages.py"
+scope = "page_sql.read"
+reason = "It puts together a list page from the caller's table and conditions, the tenant condition among them in every part; packages/erp-core/tests/test_pages.py proves the finished statements tenant-scoped, and the runtime guard checks them."
+findings = 3
+
+[[allow]]
+path = "packages/erp-core/src/erp_core/data/pages.py"
+scope = "values_sql"
+reason = "It reads the values of one column of the caller's table under the caller's tenant condition (the `where` every part gets too); packages/erp-core/tests/test_pages.py proves the finished statements tenant-scoped, and the runtime guard checks them."
+findings = 1
+
+[[allow]]
 path = "packages/erp-core/src/erp_core/queue.py"
 scope = "archive"
 reason = "Job queue tables (queue.q_<name>, queue.a_<name>) are global transport, not tenant tables: the table name comes from a checked queue name, and each message carries its own tenant_id for the handler's scoped transaction."
@@ -127,12 +151,6 @@ findings = 1
 path = "packages/erp-core/src/erp_core/store.py"
 scope = "TableStore.find_many"
 reason = "Dynamic module table and filter; the clause list starts with tenant_id = $1 bound to the store's tenant."
-findings = 1
-
-[[allow]]
-path = "apps/api/src/erp_api/resource/read.py"
-scope = "list_documents"
-reason = "Generic list over a dynamic entity table; the clause list starts with tenant_id = $1 (engine.tenant_id), filters and dot sorts carry their own tenant predicates."
 findings = 1
 
 [[allow]]
