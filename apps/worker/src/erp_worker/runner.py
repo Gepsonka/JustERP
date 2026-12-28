@@ -99,7 +99,7 @@ from erp_core.jobs import (
     retry_delay_seconds,
 )
 from erp_core.kernel.catalog_hooks import ensure_catalog_hooks
-from erp_core.kernel.erasures import ANY_RECORD, no_erasure_since
+from erp_core.kernel.erasures import ANY_RECORD, erasures_so_far, no_erasure_since
 from erp_core.kernel.record_copies import ERROR_REMOVED
 from erp_core.kernel.schema.writes import kernel_table
 from erp_core.tables import DEAD_LETTERS
@@ -268,6 +268,8 @@ class HandlerOutcome:
     disposition: Literal["ok", "skipped_done", "skipped_inflight", "retry", "later", "dead"]
     delay_seconds: float = 0.0
     last_error: str = ""
+    #: The tenant's anonymizations when a failed handler started; ``None`` if it never did.
+    erasures_before: int | None = None
 
 
 async def enqueue_job(
@@ -343,17 +345,17 @@ async def _file_dead_letter(
     message: Mapping[str, Any],
     attempts: int,
     last_error: str,
+    erasures_before: int | None,
 ) -> None:
     """Record an exhausted message for ops triage (``events.dead_letters``).
 
-    The error may quote what the message was about, so the letter names the same
-    records as the event, and any record for a job.
+    The error may quote any record the handler read, so the next anonymization
+    empties it, and after one that came since the handler started it is not stored.
     """
-    records: Sequence[str] = [ANY_RECORD]
-    if event_id is not None and "event_type" in message:
-        records, emptied = await _held_by_event(connection, tenant_id, event_id)
-        if emptied:
-            last_error = ERROR_REMOVED
+    if erasures_before is not None and not await no_erasure_since(
+        connection, tenant_id=tenant_id, before=erasures_before
+    ):
+        last_error = ERROR_REMOVED
     await insert(
         connection,
         DEAD_LETTERS,
@@ -364,27 +366,10 @@ async def _file_dead_letter(
             "message": json.dumps(dict(message)),
             "attempts": attempts,
             "last_error": last_error[:5000],
-            "records": list(records),
+            "records": [ANY_RECORD],
         },
         tenant_id=tenant_id,
     )
-
-
-async def _held_by_event(
-    connection: asyncpg.Connection, tenant_id: UUID, event_id: UUID
-) -> tuple[Sequence[str], bool]:
-    """The records in an event's payload, and whether their values are gone, or going now."""
-    which = " FROM events.outbox WHERE tenant_id = $1 AND id = $2"
-    records = await connection.fetchval(f"SELECT records{which}", tenant_id, event_id)
-    if records is None:
-        return [ANY_RECORD], False
-    # An anonymization that holds the event would not see this letter any more.
-    held = await connection.fetchrow(
-        f"SELECT emptied_at{which} FOR SHARE SKIP LOCKED",
-        tenant_id,
-        event_id,
-    )
-    return records, held is None or held["emptied_at"] is not None
 
 
 async def _with_payload(
@@ -505,7 +490,12 @@ def _retry_or_dead(
 
 
 def _failed_attempt(
-    name: str, exc: BaseException, policy: RetryPolicy, failed_attempt: int
+    name: str,
+    exc: BaseException,
+    policy: RetryPolicy,
+    failed_attempt: int,
+    *,
+    erasures_before: int | None,
 ) -> HandlerOutcome:
     """Log a failed attempt and decide what follows, both without row values.
 
@@ -521,7 +511,8 @@ def _failed_attempt(
     else:
         text = error_text(exc)
         logger.warning("%s failed: %s\n%s", name, text, error_traceback(exc))
-    return _retry_or_dead(policy, failed_attempt, text)
+    outcome = _retry_or_dead(policy, failed_attempt, text)
+    return replace(outcome, erasures_before=erasures_before)
 
 
 async def _undo_after_erasure(
@@ -570,6 +561,7 @@ async def run_event_handler(
             on_abandon=lambda: _close([tx.connection]),
         )
 
+    erasures: int | None = None
     try:
         async with engine_transaction_for_job(
             tenant_id=event.tenant_id, pool=engine_pool, acquire_timeout=ACQUIRE_SECONDS
@@ -585,9 +577,10 @@ async def run_event_handler(
                 return HandlerOutcome(disposition="skipped_done")
             if claim == "inflight":
                 return HandlerOutcome(disposition="skipped_inflight")
-            erasures = 0
             if from_outbox:
                 event, erasures = await _with_payload(tx.connection, event)
+            else:
+                erasures = await erasures_so_far(tx.connection, tenant_id=event.tenant_id)
             await _invoke(tx, event)
             await update(
                 tx.connection,
@@ -602,7 +595,7 @@ async def run_event_handler(
     except (Exception, asyncio.CancelledError) as exc:
         if isinstance(exc, asyncio.CancelledError) and cancel_requested():
             raise
-        return _failed_attempt(name, exc, policy, event.attempts + 1)
+        return _failed_attempt(name, exc, policy, event.attempts + 1, erasures_before=erasures)
     return HandlerOutcome(disposition="ok")
 
 
@@ -638,10 +631,10 @@ async def _run_detached(
     return HandlerOutcome(disposition="ok")
 
 
-async def _is_delivered(ctx: DetachedContext, handler_name: str) -> bool:
-    if ctx.event_id is None:
-        return False
+async def _before_detached(ctx: DetachedContext, handler_name: str) -> tuple[bool, int]:
+    """Whether the job is done already, and how many anonymizations there were so far."""
     async with ctx.transaction() as tx:
+        erasures = await erasures_so_far(tx.connection, tenant_id=ctx.tenant_id)
         finished = await tx.connection.fetchval(
             "SELECT finished_at FROM events.handler_deliveries"
             " WHERE tenant_id = $1 AND handler = $2 AND event_id = $3",
@@ -649,7 +642,7 @@ async def _is_delivered(ctx: DetachedContext, handler_name: str) -> bool:
             handler_name,
             ctx.event_id,
         )
-    return finished is not None
+    return finished is not None, erasures
 
 
 def _is_no_attempt(exc: BaseException, *, started: bool) -> bool:
@@ -685,7 +678,11 @@ async def run_job_handler(
 
     name = f"job {handler_name} for tenant {tenant_id}"
 
+    erasures: int | None = None
+
     async def _in_transaction(tx: EngineTransaction) -> HandlerOutcome:
+        nonlocal erasures
+        erasures = await erasures_so_far(tx.connection, tenant_id=tenant_id)
         if event_id is not None:
             claim = await _claim_delivery(
                 tx.connection,
@@ -726,7 +723,8 @@ async def run_job_handler(
             detached = DetachedContext(
                 tenant_id=tenant_id, event_id=event_id, engine_pool=engine_pool
             )
-            if await _is_delivered(detached, handler_name):
+            delivered, erasures = await _before_detached(detached, handler_name)
+            if delivered:
                 return HandlerOutcome(disposition="skipped_done")
             started = True
             return await _run_detached(
@@ -749,7 +747,7 @@ async def run_job_handler(
                 # caller archives the message, or the job would run again.
                 return HandlerOutcome(disposition="ok")
             raise
-        return _failed_attempt(name, exc, policy, attempts_made + 1)
+        return _failed_attempt(name, exc, policy, attempts_made + 1, erasures_before=erasures)
     return outcome
 
 
@@ -957,6 +955,7 @@ class _DeadLetter:
     event_id: UUID | None
     attempts: int
     last_error: str
+    erasures_before: int | None
 
 
 async def _archive(connection: QueueConnection, queue: str, queue_msg_id: int) -> None:
@@ -1009,6 +1008,7 @@ async def _settle(
                     message=body,
                     attempts=letter.attempts,
                     last_error=letter.last_error,
+                    erasures_before=letter.erasures_before,
                 )
             if retry_body is not None:
                 await job_queue.send(current, queue, retry_body, delay_seconds=int(retry_delay))
@@ -1095,6 +1095,7 @@ async def _process_event_message(
                         event_id=event.event_id,
                         attempts=event_attempts + 1,
                         last_error=outcome.last_error,
+                        erasures_before=outcome.erasures_before,
                     )
                 )
     new_body: dict[str, Any] | None = None
@@ -1163,6 +1164,7 @@ async def _process_job_message(
                 event_id=event_id,
                 attempts=attempts_made + 1,
                 last_error=outcome.last_error,
+                erasures_before=outcome.erasures_before,
             )
         )
     await _settle(
