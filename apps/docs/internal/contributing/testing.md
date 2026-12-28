@@ -49,6 +49,14 @@ directories, so a test must not rely on another one having run before it:
   service registries, and rows that belong to installed modules (use scratch
   module names).
 
+The unit tests of the form talk to a stub of the API. What it answers after a
+save got lost or a right went is recorded in
+`apps/web/src/test/serverAnswers.json`, and
+`apps/api/tests/test_form_answers.py` compares that with the real API. If you
+change such an answer on purpose, record it anew with
+`UPDATE_SERVER_ANSWERS=1 uv run pytest apps/api/tests/test_form_answers.py`,
+and format the file with Prettier.
+
 A full green run is: `erp db test`, both pytest invocations, `pnpm
 test:unit`, `pnpm e2e`. **(Not run here end to end**: this guide's environment
 had no live database; `pnpm typecheck` was run and passes. Say which suites

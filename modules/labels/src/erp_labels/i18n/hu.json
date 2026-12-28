@@ -234,5 +234,11 @@
   "labels.templates.shipped": "Gyári",
   "labels.templates.title": "Címkesablonok",
   "labels.value.no": "Nem",
-  "labels.value.yes": "Igen"
+  "labels.value.yes": "Igen",
+  "labels.roles.Purchase Manager": "Beszerzési vezető",
+  "labels.roles.Purchase User": "Beszerző",
+  "labels.roles.Sales Manager": "Értékesítési vezető",
+  "labels.roles.Sales User": "Értékesítő",
+  "labels.roles.Stock Manager": "Raktárvezető",
+  "labels.roles.Stock User": "Raktáros"
 }

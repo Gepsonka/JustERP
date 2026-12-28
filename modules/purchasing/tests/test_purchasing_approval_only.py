@@ -179,3 +179,31 @@ async def test_receipts_post_stock_under_a_stock_entry_workflow(
     finally:
         await admin.execute("DELETE FROM meta.customization WHERE tenant_id = $1", tenant_id)
         await admin.close()
+
+
+async def test_people_read_states_steps_and_roles_in_their_language(
+    purchasing_tenants: dict[str, Any],
+) -> None:
+    """Only what is shown changes: the names stay what documents store (#538)."""
+    app = app_for(purchasing_tenants["users"]["manager"], ("Purchase Manager",))
+    seen: dict[str, tuple[Any, Any]] = {}
+    for language in ("en", "hu"):
+        headers = {"Accept-Language": language}
+        meta = await api_request(app, "GET", f"/api/v1/meta/{ORDER}", headers=headers)
+        workflow = meta.json()["workflow"]
+        texts = await api_request(app, "GET", f"/api/v1/meta/strings?language={language}")
+        seen[language] = (
+            {
+                item["name"]: item.get("label")
+                for item in workflow["states"] + workflow["transitions"]
+            },
+            texts.json()["strings"].get("roles.Stock Manager"),
+        )
+    names = seen["en"][0]
+    assert set(names.values()) == {None}
+    # ``inventory`` has no frontend, so the browser has only this.
+    assert seen["en"][1] == "Stock Manager"
+    assert seen["hu"][1] == "Raktárvezető"
+    assert seen["hu"][0].keys() == names.keys()
+    assert seen["hu"][0]["Pending Approval"] == "Jóváhagyásra vár"
+    assert seen["hu"][0]["Submit for Approval"] == "Beküldés jóváhagyásra"

@@ -8,7 +8,7 @@ import {
   SelectValue,
 } from "../components/ui/select.js";
 import { useUiText } from "../text.js";
-import { FieldShell, errorClass, isLocked } from "./field.js";
+import { FieldShell, errorClass, isLocked, isReadOnly } from "./field.js";
 import { type LinkOption, LinkCombobox, useLinkError } from "./LinkWidget.js";
 import { PendingLinksScope, usePendingLink, usePendingLinks } from "./PendingLinksScope.js";
 
@@ -78,6 +78,7 @@ function DynamicLinkField(props: WidgetProps & DynamicLinkWidgetExtra): JSX.Elem
   const { place } = usePendingLink(def.name);
   const error = useLinkError(def.name, props.error);
   const locked = isLocked(def, props);
+  const readOnly = isReadOnly(def, props);
   const current = asValue(value);
   const targets = targetList(def, props);
   const selectedTarget =
@@ -95,36 +96,42 @@ function DynamicLinkField(props: WidgetProps & DynamicLinkWidgetExtra): JSX.Elem
     <FieldShell def={def} error={error}>
       {(controlId, describedBy) => (
         <div className="flex w-full flex-col gap-1">
-          <Select
-            value={selectedTarget}
-            disabled={locked || targets.length === 0}
-            onValueChange={(next) => {
-              // Typed for the other entity.
-              links.cancel(place);
-              onChange(next.length > 0 ? { target: next, id: "" } : null);
-            }}
-          >
-            <SelectTrigger
-              aria-label={`Entity for ${fieldLabel(def)}`}
-              aria-invalid={error !== undefined}
-              aria-describedby={describedBy}
-              className={errorClass(error)}
+          {readOnly ? (
+            <p className="text-sm text-muted-foreground">
+              {targets.find((target) => target.key === current?.target)?.label ?? current?.target}
+            </p>
+          ) : (
+            <Select
+              value={selectedTarget}
+              disabled={locked || targets.length === 0}
+              onValueChange={(next) => {
+                // Typed for the other entity.
+                links.cancel(place);
+                onChange(next.length > 0 ? { target: next, id: "" } : null);
+              }}
             >
-              <SelectValue placeholder="No entities" />
-            </SelectTrigger>
-            <SelectContent>
-              {targets.length === 0 ? (
-                <SelectItem value="__none" disabled>
-                  No entities
-                </SelectItem>
-              ) : null}
-              {targets.map((target) => (
-                <SelectItem key={target.key} value={target.key}>
-                  {target.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+              <SelectTrigger
+                aria-label={`Entity for ${fieldLabel(def)}`}
+                aria-invalid={error !== undefined}
+                aria-describedby={describedBy}
+                className={errorClass(error)}
+              >
+                <SelectValue placeholder="No entities" />
+              </SelectTrigger>
+              <SelectContent>
+                {targets.length === 0 ? (
+                  <SelectItem value="__none" disabled>
+                    No entities
+                  </SelectItem>
+                ) : null}
+                {targets.map((target) => (
+                  <SelectItem key={target.key} value={target.key}>
+                    {target.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
           <LinkCombobox
             controlId={controlId}
             describedBy={describedBy}
@@ -132,7 +139,7 @@ function DynamicLinkField(props: WidgetProps & DynamicLinkWidgetExtra): JSX.Elem
             fieldLabel={fieldLabel(def)}
             required={needsValue(def)}
             locked={locked || selectedTarget === ""}
-            readOnly={props.readOnly}
+            readOnly={readOnly}
             disabled={props.disabled}
             error={error}
             placeholder={def.options?.placeholder ?? t("ui.link.search")}
