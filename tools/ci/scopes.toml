@@ -146,8 +146,9 @@ paths = [
 [scopes.bench]
 kind = "python"
 # Scratch-database benchmarks (issue #14); the benchmark run itself is
-# never CI, only these unit tests. The one database test (the index
-# experiment still runs on a few rows) is in the kernel shard below.
+# never CI, only these unit tests. The database tests (the index
+# experiment still runs on a few rows, the lists of old documents read few
+# pages) are in the kernel shard below.
 paths = ["tools/bench/**"]
 deps = ["erp-core", "api"]
 src = "tools/bench"

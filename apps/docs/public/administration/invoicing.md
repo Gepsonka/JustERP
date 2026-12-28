@@ -14,15 +14,16 @@ Open **Accounting → Invoice Settings** (a per-tenant singleton). The
 tenant admin, or an Invoicing Manager holding an accounting read role
 to pick accounts, fills the posting defaults:
 
-| Setting                | Used by           | Fallback when empty                            |
-| ---------------------- | ----------------- | ---------------------------------------------- |
-| Base currency          | Both              | Company currency, country pack, then `USD`     |
-| Receivable account     | Sales invoices    | First enabled leaf with type `receivable`      |
-| Income account         | Sales lines       | First enabled leaf with root type `Income`     |
-| Tax payable account    | Sales tax         | First enabled leaf, type `tax`, root Liability |
-| Payable account        | Purchase invoices | First enabled leaf with type `payable`         |
-| Expense account        | Purchase lines    | First enabled leaf with root type `Expense`    |
-| Tax receivable account | Purchase tax      | First enabled leaf, type `tax`, root Asset     |
+| Setting                       | Used by           | Fallback when empty                            |
+| ----------------------------- | ----------------- | ---------------------------------------------- |
+| Base currency                 | Both              | Company currency, country pack, then `USD`     |
+| Receivable account            | Sales invoices    | First enabled leaf with type `receivable`      |
+| Income account                | Sales lines       | First enabled leaf with root type `Income`     |
+| Tax payable account           | Sales tax         | First enabled leaf, type `tax`, root Liability |
+| Payable account               | Purchase invoices | First enabled leaf with type `payable`         |
+| Expense account               | Purchase lines    | First enabled leaf with root type `Expense`    |
+| Tax receivable account        | Purchase tax      | First enabled leaf, type `tax`, root Asset     |
+| Years to keep issued invoices | Compliance        | 10 years                                       |
 
 A line may override the income/expense account, and an invoice may
 override the tax account; those overrides must still be live, enabled
@@ -50,6 +51,24 @@ The base currency is described in [the next section](#choosing-the-base-currency
 The Payments module reads it as the ledger base for payment postings; its
 advance account is configured separately in [Payment
 Settings](./payments.md).
+
+## Keeping issued invoices
+
+The law makes a company keep the invoices it issued and received. If the
+[Compliance](./compliance.md#invoices-that-the-law-makes-you-keep) module
+anonymizes a customer or supplier, their issued invoices therefore keep the
+name, address and tax number until the time is over. Then these go by themselves.
+
+**Years to keep issued invoices** in Invoice Settings says how long. The years
+count from the end of the year of the posting date: with 8 years, an invoice of
+March 2026 is kept through 31 December 2034.
+
+The default is **10 years**. That is on the safe side for most countries, but it is
+not a rule for you: Hungary, for example, asks for 8 years. Too few
+years break the accounting law, and too many break the data protection law, so
+ask your accountant. Add a year if your period starts later than the
+end of the calendar year, for example with a business year that ends in June. A
+change applies to all invoices, also to those kept by earlier runs.
 
 ## Choosing the base currency
 

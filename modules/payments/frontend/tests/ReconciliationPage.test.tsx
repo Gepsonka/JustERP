@@ -1,7 +1,7 @@
 import { I18nProvider } from "@justerp/engine";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
+import userEvent, { type UserEvent } from "@testing-library/user-event";
 import type { ReactElement, ReactNode } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -350,9 +350,10 @@ describe("ReconciliationPage", () => {
     expect(second).toHaveAttribute("aria-selected", "true");
   });
 
-  it("submits the import dialog separators and opening balance", async () => {
+  /** The import dialog with a file and a date; `answers` are for one import each. */
+  async function openImport(...answers: Response[]) {
     const user = userEvent.setup();
-    const bodies: unknown[] = [];
+    const bodies: Record<string, unknown>[] = [];
     vi.stubGlobal(
       "fetch",
       vi.fn().mockImplementation((url: string, init?: RequestInit) => {
@@ -364,10 +365,8 @@ describe("ReconciliationPage", () => {
         }
         if (url.includes("/statements/import") && init?.method === "POST") {
           // eslint-disable-next-line @typescript-eslint/no-base-to-string -- the value is a JSON scalar at runtime; String() is the intended conversion
-          bodies.push(JSON.parse(String(init.body)));
-          return Promise.resolve(
-            Response.json({ statement: {}, created: true, line_count: 1 }, { status: 200 }),
-          );
+          bodies.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+          return Promise.resolve(answers[bodies.length - 1]);
         }
         return Promise.resolve(Response.json({}, { status: 200 }));
       }),
@@ -375,8 +374,13 @@ describe("ReconciliationPage", () => {
     render(wrap(<ReconciliationPage />));
     await screen.findByText("ACME transfer");
     await user.click(screen.getByRole("button", { name: "Import CSV" }));
+    for (const label of ["Numbers are written", "Dates are written"]) {
+      expect(screen.getByRole("combobox", { name: label })).toHaveTextContent(
+        "As the file shows it",
+      );
+    }
     const file = new File(
-      ["Date,Description,Amount,Reference\n2026-02-15,One,1.234,56,REF\n"],
+      ["Date;Description;Amount;Reference\n15.02.2026;One;1.234,56;REF\n"],
       "statement.csv",
       {
         type: "text/csv",
@@ -386,18 +390,118 @@ describe("ReconciliationPage", () => {
     fireEvent.change(screen.getByLabelText("Statement date"), {
       target: { value: "2026-02-28" },
     });
-    fireEvent.change(screen.getByLabelText("Decimal separator"), {
-      target: { value: "," },
+    return { user, bodies };
+  }
+
+  const imported = (created: boolean, count = 1) =>
+    Response.json({ statement: {}, created, line_count: count }, { status: 200 });
+
+  async function choose(user: UserEvent, label: string, option: string) {
+    await user.click(screen.getByRole("combobox", { name: label }));
+    await user.click(screen.getByRole("option", { name: option }));
+  }
+
+  it("leaves to the file how it is written, and never takes what is usual", async () => {
+    const refusal =
+      "Nothing was imported. “03.04.2026” in row 2 can be read as more than one date.";
+    const { user, bodies } = await openImport(
+      Response.json({ detail: refusal }, { status: 400 }),
+      imported(true, 2),
+    );
+    for (const label of ["Numbers are written", "Dates are written"]) {
+      expect(screen.getByRole("combobox", { name: label })).toHaveTextContent(
+        "As the file shows it",
+      );
+    }
+    await user.click(screen.getByRole("button", { name: "Import" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(refusal);
+    expect(bodies[0]).not.toHaveProperty("date_order");
+    expect(bodies[0]).not.toHaveProperty("decimal_sign");
+    await choose(user, "Dates are written", "Day first (31.01.2026)");
+    await user.click(screen.getByRole("button", { name: "Import" }));
+    expect(await screen.findByText("Imported 2 statement lines.")).toBeVisible();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(bodies[1]).toMatchObject({ date_order: "dmy" });
+    expect(bodies[1]).not.toHaveProperty("decimal_sign");
+  });
+
+  it("says that a file was imported before, and drops the last result", async () => {
+    const { user } = await openImport(
+      imported(true),
+      Response.json({ detail: "Nothing was imported." }, { status: 400 }),
+      imported(false),
+    );
+    const submit = screen.getByRole("button", { name: "Import" });
+    await user.click(submit);
+    expect(await screen.findByText("Imported 1 statement line.")).toBeVisible();
+    await user.click(submit);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Nothing was imported.");
+    expect(screen.queryByText(/Imported 1/)).not.toBeInTheDocument();
+    await user.click(submit);
+    expect(
+      await screen.findByText(
+        /This file was imported before, and nothing changed\. A statement can't/,
+      ),
+    ).toBeVisible();
+    expect(screen.queryByText(/Imported 1/)).not.toBeInTheDocument();
+  });
+
+  it("does not take the choices for the next file", async () => {
+    const { user } = await openImport();
+    await choose(user, "Dates are written", "Day first (31.01.2026)");
+    await user.upload(screen.getByLabelText("CSV file"), new File(["Date"], "next.csv"));
+    await waitFor(() =>
+      expect(screen.getByRole("combobox", { name: "Dates are written" })).toHaveTextContent(
+        "As the file shows it",
+      ),
+    );
+  });
+
+  it("takes the reference column only from a file that has it", async () => {
+    const { user, bodies } = await openImport(imported(true), imported(true));
+    const reference = screen.getByLabelText("Reference column");
+    const choose = (text: string) =>
+      user.upload(screen.getByLabelText("CSV file"), new File([text], "next.csv"));
+    await waitFor(() => expect(reference).toHaveValue("Reference"));
+    await choose("Date,Description,Amount\n2026-02-15,Reference,10.00\n");
+    await waitFor(() => expect(reference).toHaveValue(""));
+    await user.click(screen.getByRole("button", { name: "Import" }));
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0]?.mapping).toEqual({
+      date: "Date",
+      description: "Description",
+      amount: "Amount",
     });
-    fireEvent.change(screen.getByLabelText("Thousands separator"), {
-      target: { value: "." },
+
+    await choose('\n"Date";"Reference"\n');
+    await waitFor(() => expect(reference).toHaveValue("Reference"));
+    await user.clear(reference);
+    await user.type(reference, "Note");
+    await choose("Date,Amount,Reference,Note\n");
+    await waitFor(async () => {
+      await user.click(screen.getByRole("button", { name: "Import" }));
+      expect(bodies.at(-1)?.csv_text).toBe("Date,Amount,Reference,Note\n");
     });
+    expect(reference).toHaveValue("Note");
+  });
+
+  it("submits how the file writes numbers and dates, and the opening balance", async () => {
+    const { user, bodies } = await openImport(imported(true));
+    await user.type(screen.getByLabelText("Opening balance (optional)"), "nothing");
+    await user.click(screen.getByRole("button", { name: "Import" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Enter the opening and closing");
+    await user.clear(screen.getByLabelText("Opening balance (optional)"));
+    await user.clear(screen.getByLabelText("Closing balance"));
+    await user.type(screen.getByLabelText("Closing balance"), "1.234,50");
+    await choose(user, "Numbers are written", "With a decimal comma (1234,56)");
+    await choose(user, "Dates are written", "Day first (31.01.2026)");
     await user.click(screen.getByRole("button", { name: "Import" }));
     await waitFor(() => expect(bodies).toHaveLength(1));
     expect(bodies[0]).toMatchObject({
       opening_balance: "0",
-      decimal_separator: ",",
-      thousands_separator: ".",
+      closing_balance: "1234.50",
+      decimal_sign: ",",
+      date_order: "dmy",
       mapping: {
         date: "Date",
         description: "Description",

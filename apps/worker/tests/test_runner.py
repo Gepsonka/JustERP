@@ -1372,7 +1372,9 @@ async def test_a_lost_queue_connection_costs_neither_the_lease_nor_the_outcome(
     assert "runner bug" not in caplog.text
 
 
-async def test_a_queue_connection_that_never_answers_is_replaced() -> None:
+async def test_a_queue_connection_that_never_answers_is_replaced(
+    admin: asyncpg.Connection,
+) -> None:
     tried: list[int] = []
 
     async def step(connection: asyncpg.Connection) -> int:
@@ -1388,6 +1390,9 @@ async def test_a_queue_connection_that_never_answers_is_replaced() -> None:
                 assert await connection.run(step) == 2
         finally:
             await pool.release(connection.current)
+            # Postgres does not notice that nobody waits for the answer. The query would
+            # go on, and every CREATE INDEX CONCURRENTLY of a later test waits for it.
+            assert await admin.fetchval("SELECT pg_terminate_backend($1, 10000)", tried[0])
 
     assert len(set(tried)) == 2
 

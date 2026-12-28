@@ -220,6 +220,12 @@ request: there was no answer, or it broke off. For a write that must not happen
 twice use `postOnce` (see [the SDK](../authoring/sdk.md)), and `RepeatSafeUpdate`
 for changes of a record, which `updateDocument` sends with a key.
 
+If the record was anonymized before a lost answer was asked for, the API no
+longer keeps that answer. `RepeatSafeUpdate.wasErased` is true then: what your
+page still shows may be what was erased, and the record can look as it did
+before the change, so its version does not tell. Send nothing more of it until
+you have loaded the record again, and then call `forget()`.
+
 A string `body` is sent as `application/json` unless you set another
 type; `FormData` keeps the browser's multipart header. `path` must be on
 the app's own origin (it starts with `/`), so the token cannot reach
