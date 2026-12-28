@@ -160,12 +160,7 @@ describe("ReportViewerPage", () => {
     });
     setTimeZone("Australia/Adelaide");
     try {
-      renderAt(
-        "/reporting/query/t99.widgets",
-        <Routes>
-          <Route path="/reporting/query/:key" element={<ReportViewerPage />} />
-        </Routes>,
-      );
+      showViewer();
       fireEvent.change(await screen.findByLabelText(/since/), {
         target: { value: "2026-07-01T10:00" },
       });
