@@ -49,7 +49,8 @@ class WebhookSettings(BaseSettings):
     allow_hosts: str = Field(
         default="",
         description="Receivers in your own network: comma-separated hostnames "
-        "(also at delivery) or IP/CIDRs exempt from the SSRF private-range block.",
+        "(also at delivery) or IP/CIDRs exempt from the SSRF private-range block. "
+        "A cloud's metadata address is opened only when listed by itself.",
     )
     delivery_log_retention_days: int = Field(
         default=90,
