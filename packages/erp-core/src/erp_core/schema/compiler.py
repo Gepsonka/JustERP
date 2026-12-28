@@ -14,10 +14,10 @@ refuses NaN and Infinity in every ``numeric``, a unique index for ``unique``
 and a composite foreign key for a link (:mod:`erp_core.schema.links`). What
 fields cannot say, ``internal_columns``, ``checks`` and ``indexes`` do.
 
-Two kinds of index are *not* here, because they are managed while the system
+Some indexes are *not* here, because they are managed while the system
 runs, not by migrations: the ``(tenant_id, <field>, id)`` indexes of list and
-filter fields and the per-tenant custom-field indexes
-(:mod:`erp_core.metadata.indexes`).
+filter fields, those for the lists of one status or owner, and the per-tenant
+custom-field indexes (:mod:`erp_core.metadata.indexes`).
 """
 
 from __future__ import annotations
@@ -38,7 +38,7 @@ from erp_core.kernel.schema.standard import (
     standard_columns,
 )
 from erp_core.kernel.sync import load_kernel_metadata
-from erp_core.metadata.indexes import field_index_name
+from erp_core.metadata.indexes import field_index_name, list_index_name
 from erp_core.metadata.sync import load_module_metadata
 from erp_core.modules.manifest import ModuleManifest
 from erp_core.schema.constraints import (
@@ -331,7 +331,11 @@ class _TableCompiler:
         where = f"{where}.{name}"
         if name in {existing.name for existing in table.indexes}:
             raise SchemaError(f"{where}: the index already exists")
-        if name in {field_index_name(table.name, column.name) for column in table.columns}:
+        if name in {
+            engines_name(table.name, column.name)
+            for column in table.columns
+            for engines_name in (field_index_name, list_index_name)
+        }:
             raise SchemaError(f"{where}: the name is reserved for the engine's field indexes")
         parts = index.get("columns")
         if not isinstance(parts, list) or not parts:

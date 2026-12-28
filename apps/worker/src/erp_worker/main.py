@@ -23,11 +23,11 @@ from erp_core.sdk.backend import engine_backend
 
 import erp_worker.attachments  # registers the attachment cleanup schedule
 import erp_worker.custom_fields  # registers the jobs of deleted custom fields
-import erp_worker.indexes  # registers the custom-field index schedule
 import erp_worker.ledger  # registers the ledger rebuild schedule
 import erp_worker.maintenance  # registers the audit schedule
 import erp_worker.workflow_sla  # noqa: F401  (registers the workflow SLA schedule)
 from erp_worker.dispatcher import DispatcherSettings, run_forever
+from erp_worker.indexes import run_forever_index_builder  # and its custom-field schedule
 from erp_worker.runner import RunnerSettings, run_forever_runner
 from erp_worker.scheduler import SchedulerSettings, run_forever_scheduler
 from erp_worker.shutdown import Shutdown, ShutdownSettings
@@ -58,7 +58,8 @@ async def run(shutdown: Shutdown | None = None) -> None:
 
     The dispatcher moves outbox rows to the queue transport, the runner executes jobs
     and event handlers with retries, the scheduler fans out ``@scheduled``
-    ticks, and expired stored answers are deleted — all until SIGTERM/SIGINT, then the work in hand
+    ticks, expired stored answers are deleted, and the index builder makes the
+    indexes of large tables — all until SIGTERM/SIGINT, then the work in hand
     finishes within the grace period (:mod:`erp_worker.shutdown`).
 
     Without a ``shutdown`` of its own, the caller's process is never ended by
@@ -112,6 +113,9 @@ async def run(shutdown: Shutdown | None = None) -> None:
                         scheduler_settings, schedules=result.schedules, stop_event=shutdown.stop
                     ),
                     name="scheduler",
+                ),
+                group.create_task(
+                    run_forever_index_builder(stop_event=shutdown.stop), name="index-builder"
                 ),
                 group.create_task(
                     run_forever_cleanup(stop_event=shutdown.stop), name="stored-answers-cleanup"

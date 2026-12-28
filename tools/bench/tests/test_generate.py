@@ -6,6 +6,8 @@ from datetime import datetime
 from erp_bench.config import BenchConfig, default_tenants
 from erp_bench.generate import (
     COPY_COLUMNS,
+    DORMANT_OWNER,
+    DORMANT_STATUS,
     STATUSES,
     TIERS,
     CustomerRow,
@@ -49,7 +51,7 @@ def test_start_offsets_names_and_emails() -> None:
 
 def test_status_and_tier_values_come_from_weight_tables() -> None:
     rows = _rows(count=500)
-    assert {r.status for r in rows} <= {value for value, _ in STATUSES}
+    assert {r.status for r in rows} <= {value for value, _ in STATUSES} | {DORMANT_STATUS}
     tiers = {json.loads(r.custom_json)["tier"] for r in rows if "tier" in r.custom_json}
     assert tiers <= {value for value, _ in TIERS}
 
@@ -76,3 +78,12 @@ def test_config_with_total_rescales() -> None:
 
 def test_config_with_repeat() -> None:
     assert BenchConfig().with_repeat(3).repeat == 3
+
+
+def test_the_dormant_customers_are_the_oldest_and_share_status_and_owner() -> None:
+    """Data spread evenly would not show a list that reads all rows (issue #499)."""
+    rows = sorted(_rows(count=5000), key=lambda row: row.modified_at)
+    dormant = [row for row in rows if row.status == DORMANT_STATUS]
+    assert 20 < len(dormant) < 100
+    assert rows[: len(dormant)] == dormant
+    assert dormant == [row for row in rows if row.owner_id == DORMANT_OWNER]
