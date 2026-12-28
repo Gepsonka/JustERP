@@ -105,8 +105,7 @@ FORGET_FILES: Final = {
     "reporting": "reporting.forget_files",
 }
 
-#: Fixed marker for text-like personal values (never a hash of the original).
-REDACTED_TEXT: Final = "[redacted]"
+REDACTED_TEXT: Final = common.REDACTED_TEXT
 
 
 class AnonymizationCancelled(RuntimeError):
@@ -552,7 +551,8 @@ async def build_preview(engine: common.EngineHandle, scope: dict[str, Any]) -> d
     closed instead of anonymizing something the admin never reviewed.
     """
     resolved, skipped = await _resolve_ids(engine, scope)
-    counts, ids_by_entity, fingerprints, max_created = await _count_preview(engine, resolved)
+    kept = await copies.kept_records(engine, resolved)
+    counts, ids_by_entity, fingerprints, max_created = await _count_preview(engine, resolved, kept)
     counts["skipped_entities"] = skipped
     # The hash binds the SANITIZED scope plus the identity set: execute
     # replays the stored shape and recomputes the same identity, so
@@ -562,6 +562,7 @@ async def build_preview(engine: common.EngineHandle, scope: dict[str, Any]) -> d
     return {
         "counts": counts,
         "ids": ids_by_entity,
+        "kept_ids": {entity: sorted(map(str, records)) for entity, records in kept.items()},
         "identity": identity,
         "confirmation": _confirmation_phrase(counts["total_rows"]),
         "hash": _preview_hash(clean, counts, identity),
@@ -569,7 +570,9 @@ async def build_preview(engine: common.EngineHandle, scope: dict[str, Any]) -> d
 
 
 async def _count_preview(
-    engine: common.EngineHandle, resolved: dict[str, list[UUID]]
+    engine: common.EngineHandle,
+    resolved: dict[str, list[UUID]],
+    kept_by_entity: Mapping[str, Mapping[UUID, copies.Kept]],
 ) -> tuple[dict[str, Any], dict[str, list[str]], dict[str, Any], dict[str, str]]:
     """Count preview rows plus the identity set execute re-verifies.
 
@@ -585,7 +588,6 @@ async def _count_preview(
     fingerprints: dict[str, Any] = {}
     max_created: dict[str, str] = {}
     total = 0
-    kept_by_entity = await copies.kept_records(engine, resolved)
     for entity_key in sorted(resolved):
         ids = resolved[entity_key]
         kept = kept_by_entity.get(entity_key, {})
@@ -818,7 +820,8 @@ async def _require_unchanged(
     scope: dict[str, Any],
 ) -> None:
     """Refuse unless the records, locked by now, are still those of the preview (409)."""
-    counts, ids, fingerprints, max_created = await _count_preview(engine, resolved)
+    kept = await copies.kept_records(engine, resolved)
+    counts, ids, fingerprints, max_created = await _count_preview(engine, resolved, kept)
     counts["skipped_entities"] = run["preview"].get("skipped_entities", [])
     identity = {"ids": ids, "fingerprints": fingerprints, "max_created": max_created}
     if _preview_hash(scope, counts, identity) != run["preview_hash"]:

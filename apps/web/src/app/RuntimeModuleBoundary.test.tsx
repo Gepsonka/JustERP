@@ -1,6 +1,7 @@
 import { defineFrontendModule, frontendRegistry } from "@justerp/engine";
 import { screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { crashedModules } from "../engine/crashedModules.js";
 import { renderWithProviders } from "../test/render.js";
 import { wrapRuntimeModule } from "./RuntimeModuleBoundary.js";
 
@@ -14,6 +15,7 @@ function Fine(): React.JSX.Element {
 
 afterEach(() => {
   frontendRegistry.unregisterModule("xrt");
+  crashedModules.clear();
   vi.unstubAllEnvs();
 });
 
@@ -52,6 +54,8 @@ describe("wrapRuntimeModule", () => {
     // …the module unregisters itself…
     expect(frontendRegistry.hasModule("xrt")).toBe(false);
     expect(frontendRegistry.getModuleNames()).toEqual(["fine"]);
+    // …its pages are still known as its own, though both surfaces crashed…
+    expect(crashedModules.get("xrt")).toEqual(["/xrt"]);
     // …and the sibling keeps working.
     expect(screen.getByText("Sibling module content")).toBeInTheDocument();
   });

@@ -60,13 +60,13 @@ function ModulesOff({ modules }: { modules: string[] | undefined }): JSX.Element
   return (
     <>
       {(modules ?? []).map((module) => (
-        <p key={module} className="mt-2 text-sm">
+        <span key={module} className="mt-2 block text-sm">
           {t("compliance.anonymization.module_off", {
             module: t(
               `compliance.anonymization.module.${module}` as "compliance.anonymization.module.invoicing",
             ),
           })}
-        </p>
+        </span>
       ))}
     </>
   );
@@ -400,6 +400,7 @@ function TenantAnonymizationWizard(): JSX.Element {
                           })}
                         </span>
                       ) : null}
+                      <ModulesOff modules={run.modules_off} />
                       {run.record ? (
                         <span className="mt-2 block font-medium text-foreground">
                           {t("compliance.anonymization.record", {
