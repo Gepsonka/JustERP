@@ -85,9 +85,15 @@ export function listNotifications(params?: {
   });
 }
 
+/** The unread badge number, and the newest inbox row, read or not. */
+export interface UnreadCount {
+  count: number;
+  newest_id: string | null;
+}
+
 /** Number of unread inbox rows for the badge (issue #54). */
-export function getUnreadCount(options?: { signal?: AbortSignal }): Promise<{ count: number }> {
-  return request<{ count: number }>("/unread-count", { signal: options?.signal });
+export function getUnreadCount(options?: { signal?: AbortSignal }): Promise<UnreadCount> {
+  return request<UnreadCount>("/unread-count", { signal: options?.signal });
 }
 
 /** Mark one inbox row read; returns the row's new `read_at`. */
