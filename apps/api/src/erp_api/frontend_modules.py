@@ -42,6 +42,7 @@ from erp_core.frontend import (
 from erp_core.frontend import (
     signing_settings as _signing_settings,
 )
+from erp_core.kernel import KERNEL_NAME
 from erp_core.platform import is_valid_module_name
 from fastapi import Depends, Request
 from fastapi.responses import JSONResponse, Response
@@ -91,6 +92,11 @@ class FrontendModuleEntryOut(BaseModel):
     #: The paths of the bundle's menu entries: how the shell knows that a page belongs to a
     #: module whose code it could not load.
     pages: list[str] = Field(default_factory=list)
+    #: The route patterns of its pages, as the bundle declares them: those outside the menu too.
+    routes: list[str] = Field(default_factory=list)
+    #: The modules in ``depends`` that are not installed. One that is installed counts as there,
+    #: whether or not it has a frontend of its own.
+    missing_depends: list[str] = Field(default_factory=list)
 
 
 class FrontendSigningOut(BaseModel):
@@ -137,11 +143,19 @@ def _manifest_dict(raw: Any) -> dict[str, Any]:
     return {}
 
 
-def _entry_out(row: Any) -> FrontendModuleEntryOut:
+#: The states in which a dependency is there. One whose upgrade failed (``to_upgrade``) still is.
+PRESENT_STATES = ("installed", "to_upgrade")
+
+
+def _strings(value: Any) -> list[str]:
+    return [str(item) for item in value] if isinstance(value, list) else []
+
+
+def _entry_out(row: Any, installed: set[str]) -> FrontendModuleEntryOut:
     """One list entry: serving URL and hashes plus the checks the loader needs."""
     manifest = _manifest_dict(row["manifest"])
     shared = manifest.get("shared")
-    depends = manifest.get("depends")
+    depends = _strings(manifest.get("depends"))
     raw_signature = manifest.get("signature")
     signature: FrontendBundleSignatureOut | None = None
     if isinstance(raw_signature, dict):
@@ -166,10 +180,12 @@ def _entry_out(row: Any) -> FrontendModuleEntryOut:
             if isinstance(shared, dict)
             else {}
         ),
-        depends=[str(item) for item in depends] if isinstance(depends, list) else [],
+        depends=depends,
         signature=signature,
         files=[dict(item) for item in files] if isinstance(files, list) else [],
         pages=pages,
+        routes=_strings(manifest.get("routes")),
+        missing_depends=[name for name in depends if name not in installed],
     )
 
 
@@ -187,7 +203,22 @@ async def build_frontend_modules(
         " where b.module = any($1) order by b.module",
         enabled,
     )
-    modules = [_entry_out(row) for row in rows]
+    named = sorted(
+        {
+            name
+            for row in rows
+            for name in _strings(_manifest_dict(row["manifest"]).get("depends"))
+        }
+    )
+    installed = {
+        str(row["name"])
+        for row in await tx.connection.fetch(
+            "select name from meta.installed_module where state = any($1) and name = any($2)",
+            list(PRESENT_STATES),
+            named,
+        )
+    } | {KERNEL_NAME}
+    modules = [_entry_out(row, installed) for row in rows]
     required, key_id, public_pem = _signing_settings()
     public_key: dict[str, Any] | None = None
     if public_pem is not None:

@@ -1,4 +1,10 @@
-import { filterModules, moduleCategories, useI18n } from "@justerp/engine";
+import {
+  filterModules,
+  moduleCategories,
+  useI18n,
+  useIsPlatformAdmin,
+  useIsTenantAdmin,
+} from "@justerp/engine";
 import {
   Badge,
   Card,
@@ -19,7 +25,8 @@ import {
 } from "@justerp/ui";
 import { LayoutGrid } from "lucide-react";
 import { useState, type JSX } from "react";
-import { Link } from "react-router-dom";
+import { Link, useOutletContext } from "react-router-dom";
+import type { RuntimeModuleStatus } from "../engine/runtime.js";
 import { useModuleCatalog } from "./useModules.js";
 
 /**
@@ -32,6 +39,10 @@ import { useModuleCatalog } from "./useModules.js";
 export function AppsPage(): JSX.Element {
   const { t } = useI18n();
   const catalog = useModuleCatalog();
+  // The shell's loader: only whoever can act on a list it cannot read is told.
+  const listError = useOutletContext<RuntimeModuleStatus | undefined>()?.listError ?? null;
+  const tenantAdmin = useIsTenantAdmin();
+  const platformAdmin = useIsPlatformAdmin();
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState<string | null>(null);
   const [appsOnly, setAppsOnly] = useState(true);
@@ -45,6 +56,13 @@ export function AppsPage(): JSX.Element {
         <h1 className="text-2xl font-semibold tracking-tight">{t("catalog.apps.title")}</h1>
         <p className="mt-1 text-sm text-muted-foreground">{t("catalog.apps.description")}</p>
       </div>
+
+      {listError !== null && (tenantAdmin || platformAdmin) ? (
+        <div role="alert" className="flex flex-col gap-1 text-sm">
+          <p>{t("catalog.apps.modules_unread")}</p>
+          <p className="break-words text-muted-foreground">{listError.message}</p>
+        </div>
+      ) : null}
 
       <div className="flex flex-col gap-4 sm:flex-row sm:flex-wrap sm:items-end">
         <div className="flex w-full max-w-sm flex-col gap-1.5">

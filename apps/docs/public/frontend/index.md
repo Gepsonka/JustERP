@@ -302,9 +302,16 @@ pnpm --filter @justerp/module-crm build:bundle -- --sign-key key.pem --key-id 20
 The build writes `frontend/dist/index.js` (plus any imported CSS) and a
 `bundle.json` manifest: module name, version, entry, per-file paths
 with SHA-384 hashes and sizes, module `depends`, the platform version
-range, the shared-dependency versions it was built against, and the
-optional signature (Ed25519 over the raw entry bytes) and navigation
-entries. The manifest is validated on publish — bad manifests, hash
+range, the shared-dependency versions it was built against, `routes`,
+and the optional signature (Ed25519 over the raw entry bytes) and
+navigation entries.
+
+`routes` is the path of every route the module registers. The build reads
+them by running your module in Node, so do not write them by hand, and
+keep browser objects (`window`, `document`) out of the code that runs on
+import: the build stops if the module cannot be imported without them.
+
+The manifest is validated on publish — bad manifests, hash
 mismatches, platform-range violations, path escapes (`..`, absolute
 paths) and oversize bundles are refused before anything is stored.
 Declare the platform range and navigation in
@@ -351,7 +358,9 @@ shell's router state.
 
 After sign-in the shell fetches the tenant's enabled bundles from
 `GET /api/v1/meta/frontend-modules` and, per bundle in dependency
-order: refuses shared-dependency majors it was not built against,
+order: leaves out a bundle with a dependency that is not installed (an
+installed one counts, with a frontend of its own or without), refuses
+shared-dependency majors it was not built against,
 fetches the entry and verifies its SHA-384 before executing, verifies
 the Ed25519 signature when the deployment requires it, imports the
 module and registers it through the same `defineFrontendModule`
@@ -371,12 +380,14 @@ does not call a path unknown before that:
   until the tenant's bundles are loaded. **Page not found.** comes only
   after that.
 - A module that could not be loaded (or that crashed) says so on its
-  pages. For a bundle that never ran, the shell knows the pages only from
-  the `navigation` entries of `bundle.json`: each path and everything below
-  it. Declare a navigation entry whose path covers your routes; a page
-  outside them reads as not found.
-- If the list of bundles itself cannot be fetched, an unknown path says
-  that the page could not be loaded.
+  pages, and names the modules that have to be installed first where that
+  is the reason. For a bundle that never ran, the shell knows the pages
+  from `routes` in `bundle.json`, and from its `navigation` entries: each
+  path and everything below it. A bundle built without `routes` has only
+  the latter, so build it again.
+- If the list of bundles cannot be fetched or read, an unknown path says
+  that the page could not be loaded, the browser console has the error,
+  and administrators see a message in the Apps page.
 - Enabling, installing or upgrading a module in the Apps page fetches the
   list again, so its pages work at once for the person who did it. Modules
   already loaded are left as they are; other users get the change when

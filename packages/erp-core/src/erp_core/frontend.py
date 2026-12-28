@@ -146,6 +146,7 @@ class BundleManifest:
     platform: str = ""
     shared: Mapping[str, str] = field(default_factory=dict)
     navigation: tuple[Mapping[str, Any], ...] = ()
+    routes: tuple[str, ...] = ()
     signature: BundleSignature | None = None
 
     @property
@@ -298,6 +299,12 @@ def parse_bundle_manifest(data: Mapping[str, Any]) -> BundleManifest:
         if icon is not None and not isinstance(icon, str):
             raise BundleError(f"{what}: navigation[{index}] 'icon' must be a string")
 
+    routes = data.get("routes", [])
+    if not isinstance(routes, list) or not all(
+        isinstance(item, str) and item.startswith("/") for item in routes
+    ):
+        raise BundleError(f"{what}: 'routes' must be a list of paths that start with '/'")
+
     signature: BundleSignature | None = None
     raw_signature = data.get("signature")
     if raw_signature is not None:
@@ -324,6 +331,7 @@ def parse_bundle_manifest(data: Mapping[str, Any]) -> BundleManifest:
         platform=platform,
         shared=dict(shared),
         navigation=tuple(navigation),
+        routes=tuple(routes),
         signature=signature,
     )
 
@@ -597,6 +605,7 @@ def manifest_to_dict(manifest: BundleManifest) -> dict[str, Any]:
         "platform": manifest.platform,
         "shared": dict(manifest.shared),
         "navigation": list(manifest.navigation),
+        "routes": list(manifest.routes),
         "signature": (
             {"keyId": manifest.signature.key_id, "value": manifest.signature.value}
             if manifest.signature is not None

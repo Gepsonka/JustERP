@@ -16,6 +16,8 @@ function info(): RuntimeModuleInfo {
       { path: "style.css", sha384: "sha384-BBBB", size: 20 },
     ],
     pages: [],
+    routes: [],
+    missing_depends: [],
   };
 }
 

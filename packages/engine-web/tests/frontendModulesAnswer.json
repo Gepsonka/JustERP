@@ -1,0 +1,41 @@
+{
+  "entry_source": "export default {name: 't99'};",
+  "answer": {
+    "modules": [
+      {
+        "module": "t99",
+        "version": "0.1.0",
+        "entry": "/api/v1/frontend-modules/t99/0.1.0/index.js",
+        "integrity": "sha384-KvoXxE6GT3ZJcmrarp59JnrV40DEYiZ8mvLyRB7tki7OLd/eKYKxkOmTyyO+V12k",
+        "shared": {
+          "react": "19.0.0"
+        },
+        "depends": ["core"],
+        "signature": {
+          "key_id": "recorded",
+          "value": "7tUXbNVO0HJU6F4IwO2RdS05IUuNmM52WEZrsLFP3yq5WhgWlKF027jqoC5m3Y/ATqGTqrn9QMly5iRyTZ2zCw=="
+        },
+        "files": [
+          {
+            "path": "index.js",
+            "size": 29,
+            "sha384": "sha384-KvoXxE6GT3ZJcmrarp59JnrV40DEYiZ8mvLyRB7tki7OLd/eKYKxkOmTyyO+V12k"
+          }
+        ],
+        "pages": ["/t99"],
+        "routes": ["/t99", "/app/t99/board/:id"],
+        "missing_depends": []
+      }
+    ],
+    "signing": {
+      "required": true,
+      "key_id": "recorded",
+      "public_key": {
+        "kty": "OKP",
+        "crv": "Ed25519",
+        "x": "A6EHv_POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg",
+        "kid": "recorded"
+      }
+    }
+  }
+}

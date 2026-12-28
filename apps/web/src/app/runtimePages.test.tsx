@@ -1,6 +1,6 @@
 /**
- * The pages of modules installed at run time (issue #624): a path they own is not "not found"
- * while their code is on its way, nor when it cannot be had. Only the import of the verified
+ * The pages of modules installed at run time (issues #624 and #637): a path they own is not "not
+ * found" while their code is on its way, nor when it cannot be had. Only the import of the verified
  * bytes is stood in for: the list, the fetch and the integrity check are the real ones.
  */
 import {
@@ -78,13 +78,28 @@ function runtimeBackend({
   pages = ["/xrt"],
   integrity,
   list = 200,
-}: { pages?: string[]; integrity?: string; list?: number } = {}): () => void {
+  entry: overrides = {},
+  signing = { required: false, key_id: null, public_key: null },
+  roles = [],
+}: {
+  pages?: string[];
+  integrity?: string;
+  list?: number;
+  /** Fields of the module's entry in the list, over the usual ones. */
+  entry?: Record<string, unknown>;
+  signing?: unknown;
+  roles?: string[];
+} = {}): () => void {
   let release = (): void => undefined;
   const released = new Promise<void>((resolve) => {
     release = resolve;
   });
   server.use(
     ...new FakeAuthSidecar({ signedIn: true }).handlers(),
+    http.get("/api/v1/me", () =>
+      HttpResponse.json({ user_id: "user-1", tenant_id: "tenant-1", roles }),
+    ),
+    http.get("/api/v1/modules", () => HttpResponse.json([])),
     http.get("/api/v1/meta/navigation", () => HttpResponse.json({ navigation: [] })),
     http.get("/api/v1/meta/features", () => HttpResponse.json({ features: [] })),
     http.get("/api/v1/session/tenants", () => HttpResponse.json([])),
@@ -102,8 +117,10 @@ function runtimeBackend({
             entry: "/api/v1/frontend-modules/xrt/0.1.0/index.js",
             integrity: integrity ?? (await sha384Sri(BYTES)),
             pages,
+            ...overrides,
           },
         ],
+        signing,
       });
     }),
     http.get("/api/v1/frontend-modules/xrt/0.1.0/index.js", async () => {
@@ -237,5 +254,74 @@ describe("a page of a run-time module", () => {
     await waitFor(() => expect(client.isFetching()).toBe(0));
     expect(imported).toEqual(["xrt"]);
     expect(reportError).not.toHaveBeenCalled();
+  });
+
+  it("is known by its routes when the module failed, outside the menu too", async () => {
+    runtimeBackend({
+      integrity: await sha384Sri(new Uint8Array([1])),
+      entry: { routes: ["/xrt", "/app/xrt/board/:id"] },
+    })();
+    open("/app/xrt/board/7");
+
+    expect(await screen.findByText("This module failed to load.")).toBeVisible();
+    expect(screen.queryByText("Page not found.")).not.toBeInTheDocument();
+  });
+
+  it("names the modules that have to be installed before its own loads", async () => {
+    runtimeBackend({ entry: { depends: ["inventory"], missing_depends: ["inventory"] } })();
+    open("/xrt");
+
+    expect(
+      await screen.findByText("Module xrt needs modules that are not installed: inventory."),
+    ).toBeVisible();
+    expect(imported).toEqual([]);
+  });
+
+  it("loads with a dependency that has no frontend of its own", async () => {
+    runtimeBackend({ entry: { depends: ["masterdata"] } })();
+    open("/xrt");
+
+    expect(await screen.findByRole("heading", { name: "XRT board" })).toBeVisible();
+  });
+});
+
+describe("a module list that cannot be read", () => {
+  const unread = "The list of modules installed at run time could not be read";
+
+  it("is reported and shown to administrators in the Apps page", async () => {
+    runtimeBackend({ signing: { required: "yes" }, roles: ["Tenant Admin"] });
+    open("/apps");
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(unread);
+    expect(alert).toHaveTextContent("Invalid frontend-modules response: signing.required");
+    expect(reportError).toHaveBeenCalledWith(expect.any(Error), {
+      boundary: "runtime-module-list",
+    });
+  });
+
+  it("is not shown to someone who cannot act on it", async () => {
+    runtimeBackend({ signing: { required: "yes" } });
+    open("/apps");
+
+    await waitFor(() => expect(reportError).toHaveBeenCalled());
+    expect(await screen.findByRole("heading", { name: "Apps" })).toBeVisible();
+    expect(screen.queryByText(new RegExp(unread))).not.toBeInTheDocument();
+  });
+
+  it("is written to the console on a live system too", async () => {
+    vi.stubEnv("DEV", false);
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    runtimeBackend({ signing: { required: "yes" } });
+    open("/");
+
+    await waitFor(() =>
+      expect(logged).toHaveBeenCalledWith(
+        "[JustERP] The list of run-time modules could not be read.",
+        expect.any(Error),
+      ),
+    );
+    logged.mockRestore();
+    vi.unstubAllEnvs();
   });
 });

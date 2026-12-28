@@ -43,15 +43,22 @@ export function RuntimeModuleBoundary({
 export function RuntimeModuleFallback({
   module,
   error,
+  missing,
 }: {
   module: string;
   error: Error;
+  /** The modules it depends on that are not installed: why it did not load. */
+  missing?: readonly string[] | undefined;
 }): JSX.Element {
   const { t } = useI18n();
   return (
     <div role="alert" className="mx-auto flex w-full max-w-md flex-col items-start gap-3 p-6">
       <p className="text-lg font-semibold">{t("shell.module.failed")}</p>
-      <p className="text-sm text-muted-foreground">{t("shell.module.failed_hint", { module })}</p>
+      <p className="text-sm text-muted-foreground">
+        {missing === undefined
+          ? t("shell.module.failed_hint", { module })
+          : t("shell.module.missing_hint", { module, missing: missing.join(", ") })}
+      </p>
       <Button type="button" onClick={() => window.location.reload()}>
         {t("error.route.reload")}
       </Button>

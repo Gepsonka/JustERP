@@ -19,6 +19,7 @@ from erp_core.frontend import (
     BundleError,
     check_shared_ranges,
     install_bundle_from_dir,
+    manifest_to_dict,
     parse_bundle_manifest,
     sha384_sri,
     sign_entry_bytes,
@@ -93,6 +94,16 @@ def test_parse_rejects_path_traversal() -> None:
     manifest["files"] = [{"path": "../evil.js", "sha384": sha384_sri(b"x"), "size": 1}]
     with pytest.raises(BundleError, match="unsafe file path"):
         parse_bundle_manifest(manifest)
+
+
+def test_parse_keeps_the_route_paths() -> None:
+    parsed = parse_bundle_manifest(_manifest(routes=["/t99", "/app/t99/board/:id"]))
+    assert parsed.routes == ("/t99", "/app/t99/board/:id")
+    assert manifest_to_dict(parsed)["routes"] == ["/t99", "/app/t99/board/:id"]
+    assert parse_bundle_manifest(_manifest()).routes == ()
+    for wrong in ("/t99", [1], ["t99"]):
+        with pytest.raises(BundleError, match="'routes'"):
+            parse_bundle_manifest(_manifest(routes=wrong))
 
 
 def test_parse_rejects_unknown_shared_dep() -> None:

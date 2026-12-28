@@ -35,7 +35,13 @@ export function UnknownPage(): JSX.Element {
   if (runtime?.isLoading === true) return <ModulePageLoading />;
   const failed = runtime?.failures.find((failure) => isPageOf(failure.paths));
   if (failed !== undefined) {
-    return <RuntimeModuleFallback module={failed.module} error={new Error(failed.reason)} />;
+    return (
+      <RuntimeModuleFallback
+        module={failed.module}
+        error={new Error(failed.reason)}
+        missing={failed.missing}
+      />
+    );
   }
   if (runtime?.isError === true) {
     // Which modules there are is unknown, so this may well be the page of one of them.

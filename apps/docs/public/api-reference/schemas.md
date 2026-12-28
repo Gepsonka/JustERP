@@ -502,8 +502,10 @@ Required: `module`, `version`, `entry`, `integrity`
 | `entry` | `string` |
 | `files` | `array[object]` |
 | `integrity` | `string` |
+| `missing_depends` | `array[string]` |
 | `module` | `string` |
 | `pages` | `array[string]` |
+| `routes` | `array[string]` |
 | `shared` | `object` |
 | `signature` | `FrontendBundleSignatureOut \| null` |
 | `version` | `string` |
