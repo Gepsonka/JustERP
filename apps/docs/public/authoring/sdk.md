@@ -367,17 +367,43 @@ read values that you write back later, or you overwrite what somebody saves in
 between. It locks documents before child rows, as a save does, so the two do not
 wait for each other. Lock everything with one call.
 
-`await sdk.forget_erased_answers(connection, tenant_id=..., records={"crm.Customer": ids})`
-(since SDK 1.22.0) is for a module that erases personal data from records. The API
-keeps the answers to requests with an `Idempotency-Key`, which are copies of
-records; this empties those that hold one of `records`. Call it in the same
-transaction, after your last change to a record.
-
 `await sdk.documents_of(connection, tenant_id=..., records={"sales.SalesOrderItem": ids})`
 (since SDK 1.22.0) returns the documents of child rows, by entity; documents among
 `records` stay in. If you change child rows directly, raise the `version` of their
 documents too. A form that was opened before saves all its rows, and only the
 version stops it from putting the old values back.
+
+### Copies of records (since SDK 1.27.0)
+
+Events, webhook deliveries, notifications and the answers of repeatable requests hold
+copies of records. A copy must go when its record is anonymized.
+
+**If your module keeps copies** in a table that is no entity, give the table the
+columns `records = column.MultiSelect(default=[])` and `emptied_at = column.DateTime()`.
+Say next to its write declaration what stands in place of a copy that is gone:
+
+```python
+from erp_core import sdk
+
+NOTICE = sdk.Table("shipping.notice", columns=("id", "text", "records", "emptied_at"))
+sdk.keeps_copies(NOTICE, instead={"text": ""})
+```
+
+Name the records whenever you write a row: `records=[sdk.record_name("crm.Lead", lead_id)]`.
+`sdk.ANY_RECORD` stands for a text that may quote anybody, and an empty list for one that
+quotes nobody. An anonymization then empties the copies, and the row stays with
+`emptied_at`. Look at `emptied_at` before you use a copy: do not send an empty message.
+
+Events name their document by themselves. An event without a document counts as one that
+may quote anybody; pass `records=` to `tx.emit` when you know better, and
+`records=()` when the payload holds only ids. In a handler, `event.emptied` says that the
+payload is gone. A handler that runs while its record is anonymized is undone and runs
+again, so it must not send anything out of the transaction that it cannot repeat.
+
+**If your module erases personal data** from records, call
+`await sdk.forget_copies(connection, tenant_id=..., records={"crm.Customer": ids})` in the
+same transaction, after your last change to a record. It empties every copy of these
+records, those of other modules too.
 
 ### Files of records (`erp_core.sdk.files`, since SDK 1.14.0)
 

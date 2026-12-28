@@ -5,6 +5,7 @@ import {
 } from "@justerp/engine";
 import type { JSX } from "react";
 import { Navigate, useParams } from "react-router-dom";
+import { UnknownPage } from "../app/UnknownPage.js";
 import { useEntityMeta } from "../engine/metadata.js";
 import { useNavigation } from "../engine/navigation.js";
 import { EntityViews } from "./EntityViews.js";
@@ -57,11 +58,20 @@ function SingletonGate({
   return children;
 }
 
+/**
+ * Entity keys are `module.Name`. A path without the dot is no list and no record: it is the
+ * page of a module that is not loaded (yet), or of none.
+ */
+function isEntityKey(entity: string): boolean {
+  return entity.includes(".");
+}
+
 export function ListPage(): JSX.Element {
   const { entity } = useParams();
   if (entity === undefined || entity === "") {
     return <p role="alert">Missing entity in the URL.</p>;
   }
+  if (!isEntityKey(entity)) return <UnknownPage />;
   return (
     <SingletonGate entity={entity}>
       <EntityViews key={entity} entity={entity} />
@@ -74,6 +84,7 @@ export function FormPage(): JSX.Element {
   if (entity === undefined || entity === "") {
     return <p role="alert">Missing entity in the URL.</p>;
   }
+  if (!isEntityKey(entity)) return <UnknownPage />;
   if (id === undefined || id === "" || id === "new") {
     return (
       <SingletonGate entity={entity}>

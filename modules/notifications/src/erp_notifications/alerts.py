@@ -84,6 +84,7 @@ async def _tell_administrators(
             },
             role="Tenant Admin",
             channels=[CHANNEL_IN_APP],
+            records=(),
         )
     except errors.ValidationError as exc:
         # No administrator to tell: a retry would not find one either.

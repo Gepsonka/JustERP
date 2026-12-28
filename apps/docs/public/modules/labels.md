@@ -98,7 +98,9 @@ label and how many. You see your own prints and can download their files again;
 people who manage templates see everybody's prints, but not their files.
 
 A print that failed says why. One that has waited for half an hour, for example
-because the server was down, fails as well: print it again. The log keeps who
+because the server was down, fails as well: print it again. A print that waits while
+personal data is [anonymized](../administration/compliance.md#anonymization) fails for
+the same reason, because its labels would show the old values. The log keeps who
 printed what, but no printed values.
 
 If you may no longer read one of the printed documents, you cannot download its

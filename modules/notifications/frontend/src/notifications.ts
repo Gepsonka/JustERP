@@ -19,6 +19,7 @@ import {
   markNotificationRead,
   notificationKeys,
   setEmailPreference,
+  type NotificationItem,
   type NotificationListResponse,
 } from "./notificationsApi.js";
 
@@ -39,6 +40,16 @@ export function notificationTarget(item: {
     return `/app/${item.link_entity}/${item.link_id}`;
   }
   return "/app/notifications";
+}
+
+/** The texts of a notification, or what to say when they are gone. */
+export function notificationTexts(
+  item: NotificationItem,
+  t: (key: string) => string,
+): { subject: string; body: string } {
+  return item.emptied_at === null
+    ? { subject: item.subject, body: item.body_text }
+    : { subject: t("copies.removed"), body: "" };
 }
 
 /** How often the unread badge re-checks while the shell is open. */
