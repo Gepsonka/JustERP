@@ -54,7 +54,7 @@ function NotificationsBellMenu(): JSX.Element {
 
   function handleMarkAllRead(): void {
     markAll.mutate(undefined, {
-      onError: () => toast("Could not mark all notifications read."),
+      onError: () => toast(t("notifications.inbox.mark_all_read_failed")),
     });
   }
 
@@ -63,7 +63,9 @@ function NotificationsBellMenu(): JSX.Element {
       <DropdownMenuTrigger asChild>
         <button
           type="button"
-          aria-label={count > 0 ? `Notifications, ${count} unread` : "Notifications"}
+          aria-label={
+            count > 0 ? t("notifications.bell.unread", { count }) : t("notifications.inbox.title")
+          }
           className="relative inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
         >
           <Bell className="size-4" aria-hidden="true" />
@@ -78,11 +80,13 @@ function NotificationsBellMenu(): JSX.Element {
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-80">
-        <DropdownMenuLabel>Notifications</DropdownMenuLabel>
+        <DropdownMenuLabel>{t("notifications.inbox.title")}</DropdownMenuLabel>
         <DropdownMenuSeparator />
-        {failed && <DropdownMenuItem disabled>Could not load notifications.</DropdownMenuItem>}
+        {failed && (
+          <DropdownMenuItem disabled>{t("notifications.inbox.load_failed")}</DropdownMenuItem>
+        )}
         {!failed && rows.length === 0 && (
-          <DropdownMenuItem disabled>No new notifications</DropdownMenuItem>
+          <DropdownMenuItem disabled>{t("notifications.bell.none")}</DropdownMenuItem>
         )}
         {rows.map((item) => (
           <DropdownMenuItem
@@ -110,10 +114,10 @@ function NotificationsBellMenu(): JSX.Element {
         ))}
         <DropdownMenuSeparator />
         <DropdownMenuItem onSelect={handleMarkAllRead} disabled={markAll.isPending || count === 0}>
-          Mark all read
+          {t("notifications.inbox.mark_all_read")}
         </DropdownMenuItem>
         <DropdownMenuItem onSelect={() => navigate("/app/notifications")}>
-          View all notifications
+          {t("notifications.bell.view_all")}
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>

@@ -7,6 +7,8 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { UNREAD_POLL_MS } from "../src/notifications.js";
 import { NotificationsBell } from "../src/NotificationsBell.js";
+// Registers the module's texts, as the app does.
+import "../src/index.js";
 
 const NOTICE = {
   id: "n1",

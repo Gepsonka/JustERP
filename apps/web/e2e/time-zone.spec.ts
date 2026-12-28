@@ -198,6 +198,19 @@ test.describe("typing on the keys, with the device in another zone", () => {
     await expect.poll(stored).toBe(Date.UTC(2027, 2, 15, 13, 30));
   });
 
+  test("the hour typed again stays in the second of a doubled hour", async ({ page }) => {
+    const stored = await open(page, "2026-10-25T01:30:00+00:00");
+    await expect(shipped(page)).toHaveValue("2026-10-25T02:30");
+    await goTo(page, 3);
+    await page.keyboard.type("02", { delay: 50 });
+    await expect(shipped(page)).toHaveValue("2026-10-25T02:30");
+    // The minutes after it, so that there is something to save.
+    await goTo(page, 4);
+    await page.keyboard.type("45", { delay: 50 });
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect.poll(stored).toBe(Date.UTC(2026, 9, 25, 1, 45));
+  });
+
   test("minutes typed again stay in the second of a doubled hour", async ({ page }) => {
     const stored = await open(page, "2026-10-25T01:30:00+00:00");
     await expect(shipped(page)).toHaveValue("2026-10-25T02:30");

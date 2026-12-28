@@ -136,11 +136,11 @@ describe("ReportBuilderPage", () => {
 });
 
 /** The page of one query report; returns the app's query client. */
-function showViewer(): QueryClient {
+function showViewer(language = "en"): QueryClient {
   const client = new QueryClient();
   render(
     <QueryClientProvider client={client}>
-      <I18nProvider initialLanguage="en">
+      <I18nProvider initialLanguage={language}>
         <MemoryRouter initialEntries={["/reporting/query/t99.widgets"]}>
           <Routes>
             <Route path="/reporting/query/:key" element={<ReportViewerPage />} />
@@ -180,6 +180,21 @@ describe("ReportViewerPage", () => {
     } finally {
       act(() => setTimeZone(null));
     }
+  });
+
+  it("says in Hungarian what is wrong with a parameter", async () => {
+    const parameters = [{ name: "limit", type: "int", required: true }];
+    stubFetch((url) =>
+      url.includes("/run/query/")
+        ? PAYLOAD
+        : { reports: [{ key: "t99.widgets", title: "Widgets", parameters }] },
+    );
+    showViewer("hu");
+    fireEvent.change(await screen.findByLabelText(/limit/), { target: { value: "1.5" } });
+    await userEvent.click(await screen.findByRole("button", { name: "Futtatás" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "A(z) limit paraméter egész szám kell legyen",
+    );
   });
 
   it("says that a file is gone instead of waiting for it", async () => {

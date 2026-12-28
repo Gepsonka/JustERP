@@ -425,6 +425,12 @@ def _compile_condition(
             f"{path}.op: {op!r} needs values with an order, field {field.name!r} is boolean",
             path=path,
         )
+    if value is None:
+        raise FilterError(
+            f"{path}.value: {op!r} needs a value; to find empty or filled fields, "
+            'use "is_null" with true or false',
+            path=path,
+        )
     return _compare(target, op, _coerce_scalar(value, field, f"{path}.value"))
 
 

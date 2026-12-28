@@ -31,7 +31,7 @@ function NotificationRow({ item }: { item: NotificationItem }): JSX.Element {
           {texts.subject}
           {unread && (
             <span className="ml-2 rounded-full bg-primary px-2 py-0.5 text-xs text-primary-foreground">
-              Unread
+              {t("notifications.inbox.unread")}
             </span>
           )}
         </Link>
@@ -46,26 +46,26 @@ function NotificationRow({ item }: { item: NotificationItem }): JSX.Element {
             type="button"
             onClick={() => {
               markRead.mutate(item.id, {
-                onError: () => toast("Could not mark the notification read."),
+                onError: () => toast(t("notifications.inbox.mark_read_failed")),
               });
             }}
             disabled={markRead.isPending}
             className="text-sm text-primary hover:underline max-md:min-h-[44px] disabled:opacity-50"
           >
-            Mark read
+            {t("notifications.inbox.mark_read")}
           </button>
         )}
         <button
           type="button"
           onClick={() => {
             remove.mutate(item.id, {
-              onError: () => toast("Could not delete the notification."),
+              onError: () => toast(t("notifications.inbox.delete_failed")),
             });
           }}
           disabled={remove.isPending}
           className="text-sm text-muted-foreground hover:underline max-md:min-h-[44px] disabled:opacity-50"
         >
-          Delete
+          {t("notifications.inbox.delete")}
         </button>
       </div>
     </li>
@@ -73,12 +73,13 @@ function NotificationRow({ item }: { item: NotificationItem }): JSX.Element {
 }
 
 function EmailPreferenceToggle(): JSX.Element {
+  const { t } = useI18n();
   const preference = useEmailPreference();
   const update = useSetEmailPreference();
-  if (preference.isPending) return <p role="status">Loading email preference…</p>;
+  if (preference.isPending) return <p role="status">{t("notifications.email.loading")}</p>;
   // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- runtime guard: API payloads and metadata are cast, not parsed, so the value can be missing at runtime
   if (preference.isError || preference.data === undefined) {
-    return <p role="alert">Could not load the email preference.</p>;
+    return <p role="alert">{t("notifications.email.load_failed")}</p>;
   }
   const enabled = preference.data.email_enabled;
   return (
@@ -89,12 +90,12 @@ function EmailPreferenceToggle(): JSX.Element {
         disabled={update.isPending}
         onChange={() => {
           update.mutate(!enabled, {
-            onError: () => toast("Could not save the email preference."),
+            onError: () => toast(t("notifications.email.save_failed")),
           });
         }}
         className="size-4 accent-primary"
       />
-      Email me about mentions and updates
+      {t("notifications.email.label")}
     </label>
   );
 }
@@ -107,6 +108,7 @@ function EmailPreferenceToggle(): JSX.Element {
  * load) says so instead of rendering a blank page.
  */
 export function NotificationsPage(): JSX.Element {
+  const { t } = useI18n();
   const [unreadOnly, setUnreadOnly] = useState(false);
   const inbox = useNotifications(unreadOnly);
   const markAll = useMarkAllNotificationsRead();
@@ -116,7 +118,7 @@ export function NotificationsPage(): JSX.Element {
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h1 className="text-xl font-semibold">Notifications</h1>
+        <h1 className="text-xl font-semibold">{t("notifications.inbox.title")}</h1>
         <div className="flex items-center gap-2">
           <button
             type="button"
@@ -124,35 +126,35 @@ export function NotificationsPage(): JSX.Element {
             aria-pressed={unreadOnly}
             className="rounded-md border border-input px-3 py-1.5 text-sm hover:bg-accent max-md:min-h-[44px]"
           >
-            {unreadOnly ? "Show all" : "Unread only"}
+            {t(unreadOnly ? "notifications.inbox.show_all" : "notifications.inbox.unread_only")}
           </button>
           <button
             type="button"
             onClick={() => {
               markAll.mutate(undefined, {
-                onError: () => toast("Could not mark all notifications read."),
+                onError: () => toast(t("notifications.inbox.mark_all_read_failed")),
               });
             }}
             disabled={markAll.isPending}
             className="rounded-md border border-input px-3 py-1.5 text-sm hover:bg-accent max-md:min-h-[44px] disabled:opacity-50"
           >
-            Mark all read
+            {t("notifications.inbox.mark_all_read")}
           </button>
         </div>
       </div>
       <EmailPreferenceToggle />
-      {inbox.isPending && <p role="status">Loading notifications…</p>}
+      {inbox.isPending && <p role="status">{t("notifications.inbox.loading")}</p>}
       {inbox.isError && (
         <p role="alert">
-          Could not load notifications.{" "}
+          {t("notifications.inbox.load_failed")}{" "}
           <button type="button" onClick={() => inbox.refetch()} className="underline">
-            Retry
+            {t("notifications.inbox.retry")}
           </button>
         </p>
       )}
       {inbox.isSuccess && items.length === 0 && (
         <p role="status" className="rounded-md border border-border p-6 text-center">
-          {unreadOnly ? "No unread notifications." : "No notifications yet."}
+          {t(unreadOnly ? "notifications.inbox.none_unread" : "notifications.inbox.none")}
         </p>
       )}
       {items.length > 0 && (
@@ -170,8 +172,8 @@ export function NotificationsPage(): JSX.Element {
           className="self-center rounded-md border border-input px-4 py-2 text-sm hover:bg-accent max-md:min-h-[44px] disabled:opacity-50"
         >
           {inbox.isFetchingNextPage
-            ? "Loading…"
-            : `Load older (${NOTIFICATION_PAGE_SIZE} at a time)`}
+            ? t("notifications.inbox.loading_more")
+            : t("notifications.inbox.load_older", { count: NOTIFICATION_PAGE_SIZE })}
         </button>
       )}
     </div>

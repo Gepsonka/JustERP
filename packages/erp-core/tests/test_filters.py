@@ -134,6 +134,13 @@ def test_is_null_rejects_non_boolean() -> None:
         render({"field": "status", "op": "is_null", "value": "yes"})
 
 
+@pytest.mark.parametrize("field", ["status", "qty", "order_date"])
+@pytest.mark.parametrize("op", ["=", "!="])
+def test_comparing_with_null_points_to_is_null(op: str, field: str) -> None:
+    with pytest.raises(FilterError, match=r'\$\.value: .* needs a value.*"is_null"'):
+        render({"field": field, "op": op, "value": None})
+
+
 def test_between() -> None:
     sql, params = render(
         {"field": "order_date", "op": "between", "value": ["2026-01-01", "2026-02-01"]}

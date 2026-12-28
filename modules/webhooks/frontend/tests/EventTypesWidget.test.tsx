@@ -1,5 +1,6 @@
 import { I18nProvider, type WidgetProps } from "@justerp/engine";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render as renderBare, screen, waitFor } from "@testing-library/react";
+import type { ReactElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { EventTypesWidget } from "../src/EventTypesWidget.js";
 import "../src/index.js";
@@ -28,6 +29,12 @@ function mockFetch(body: unknown, status = 200): void {
       json: () => Promise.resolve(body),
     }),
   );
+}
+
+function render(widget: ReactElement): ReturnType<typeof renderBare> {
+  return renderBare(widget, {
+    wrapper: ({ children }) => <I18nProvider initialLanguage="en">{children}</I18nProvider>,
+  });
 }
 
 beforeEach(() => {
@@ -65,7 +72,7 @@ describe("EventTypesWidget", () => {
     ["hu", "missing", /JUSTERP_WEBHOOK_SECRET_KEY nincs beállítva/],
   ])("says in %s that the server's key is %s", async (language, serverKey, text) => {
     mockFetch({ ...EVENT_TYPES, server_key: serverKey });
-    render(
+    renderBare(
       <I18nProvider initialLanguage={language}>
         <EventTypesWidget {...widgetProps([])} />
       </I18nProvider>,
@@ -78,6 +85,16 @@ describe("EventTypesWidget", () => {
     render(<EventTypesWidget {...widgetProps([])} />);
     await screen.findByText("crm.Customer.created");
     expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("explains in Hungarian that the catalog cannot load", async () => {
+    mockFetch({ error: "denied" }, 403);
+    renderBare(
+      <I18nProvider initialLanguage="hu">
+        <EventTypesWidget {...widgetProps([])} />
+      </I18nProvider>,
+    );
+    expect(await screen.findByText(/Az eseménytípusok nem tölthetők be/)).toBeInTheDocument();
   });
 
   it("explains itself when the catalog cannot load", async () => {

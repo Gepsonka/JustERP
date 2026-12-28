@@ -26,6 +26,15 @@ const STATUS_TONE: Record<DeliveryEntry["status"], StatusTone> = {
   dead: "danger",
 };
 
+type Action = () => Promise<unknown>;
+
+/** What went wrong: in the server's words, or else under a key of the panel's own. */
+type Failure = { message: string } | { key: string };
+
+function failureOf(caught: unknown, key: string): Failure {
+  return caught instanceof Error ? { message: caught.message } : { key };
+}
+
 function formatWhen(iso: string, language: string): string {
   return parseMoment(iso) === null ? iso : formatDateTime(iso, language);
 }
@@ -55,12 +64,12 @@ function RemovedContent(): JSX.Element {
 }
 
 function SubscriptionDeliveries({ subscriptionId }: { subscriptionId: string }): JSX.Element {
-  const { language } = useI18n();
+  const { language, t } = useI18n();
   const [deliveries, setDeliveries] = useState<DeliveryEntry[] | null>(null);
   const [secretConfigured, setSecretConfigured] = useState(false);
   const [keyProblem, setKeyProblem] = useState<KeyProblem | null>(null);
   const serverHasKey = keyProblem === null || keyProblem === "secret_unreadable";
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Failure | null>(null);
   const [busy, setBusy] = useState(false);
   const [shownSecret, setShownSecret] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
@@ -73,7 +82,7 @@ function SubscriptionDeliveries({ subscriptionId }: { subscriptionId: string }):
       setKeyProblem(result.keyProblem);
       setError(null);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Load failed.");
+      setError(failureOf(caught, "webhooks.deliveries.load_failed"));
     }
   }, [subscriptionId]);
 
@@ -84,7 +93,7 @@ function SubscriptionDeliveries({ subscriptionId }: { subscriptionId: string }):
     void reload();
   }, [reload]);
 
-  async function run(action: () => Promise<unknown>): Promise<void> {
+  async function run(action: Action): Promise<void> {
     setBusy(true);
     setError(null);
     try {
@@ -92,7 +101,7 @@ function SubscriptionDeliveries({ subscriptionId }: { subscriptionId: string }):
       await reload();
     } catch (caught) {
       await reload(); // what was refused may have changed; the reason below stays
-      setError(caught instanceof Error ? caught.message : "Action failed.");
+      setError(failureOf(caught, "webhooks.deliveries.action_failed"));
     } finally {
       setBusy(false);
     }
@@ -107,7 +116,7 @@ function SubscriptionDeliveries({ subscriptionId }: { subscriptionId: string }):
       setShownSecret(secret);
       await reload();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Rotation failed.");
+      setError(failureOf(caught, "webhooks.deliveries.rotate_failed"));
     } finally {
       setBusy(false);
     }
@@ -119,14 +128,14 @@ function SubscriptionDeliveries({ subscriptionId }: { subscriptionId: string }):
       await navigator.clipboard.writeText(shownSecret);
       setCopied(true);
     } catch {
-      setError("Copy failed: select the secret and copy it manually.");
+      setError({ key: "webhooks.deliveries.copy_failed" });
     }
   }
 
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="text-[15px]">Webhook deliveries</CardTitle>
+        <CardTitle className="text-[15px]">{t("webhooks.deliveries.title")}</CardTitle>
       </CardHeader>
       <CardContent className="flex flex-col gap-3">
         <div className="flex flex-wrap items-center gap-2">
@@ -138,7 +147,7 @@ function SubscriptionDeliveries({ subscriptionId }: { subscriptionId: string }):
             onClick={() => void run(() => sendTestEvent(subscriptionId))}
           >
             <FlaskConical className="size-4" aria-hidden="true" />
-            Send test event
+            {t("webhooks.deliveries.send_test")}
           </Button>
           <Button
             type="button"
@@ -148,7 +157,7 @@ function SubscriptionDeliveries({ subscriptionId }: { subscriptionId: string }):
             onClick={() => void onRotate()}
           >
             <KeyRound className="size-4" aria-hidden="true" />
-            {secretConfigured ? "Rotate secret" : "Provision secret"}
+            {t(secretConfigured ? "webhooks.deliveries.rotate" : "webhooks.deliveries.provision")}
           </Button>
           <Button
             type="button"
@@ -156,13 +165,13 @@ function SubscriptionDeliveries({ subscriptionId }: { subscriptionId: string }):
             size="sm"
             disabled={busy}
             onClick={() => void run(() => reload())}
-            aria-label="Reload deliveries"
+            aria-label={t("webhooks.deliveries.reload")}
           >
             <RefreshCw className="size-4" aria-hidden="true" />
           </Button>
           {!secretConfigured && serverHasKey && (
             <span className="text-sm text-muted-foreground">
-              No signing secret yet: provision one before deliveries can succeed.
+              {t("webhooks.deliveries.no_secret")}
             </span>
           )}
         </div>
@@ -173,31 +182,27 @@ function SubscriptionDeliveries({ subscriptionId }: { subscriptionId: string }):
             role="alert"
             className="rounded-md border border-border bg-warning-soft p-3 text-warning-soft-foreground"
           >
-            <p className="text-sm font-medium">
-              Copy this secret now: it is shown once and never again.
-            </p>
+            <p className="text-sm font-medium">{t("webhooks.deliveries.copy_now")}</p>
             <div className="mt-2 flex items-center gap-2">
               <code className="min-w-0 flex-1 break-all rounded bg-muted px-2 py-1 font-mono text-xs">
                 {shownSecret}
               </code>
               <Button type="button" variant="outline" size="sm" onClick={() => void onCopy()}>
                 <Copy className="size-4" aria-hidden="true" />
-                {copied ? "Copied" : "Copy"}
+                {t(copied ? "webhooks.deliveries.copied" : "webhooks.deliveries.copy")}
               </Button>
             </div>
           </div>
         )}
         {error !== null && (
           <p role="alert" className="text-sm text-destructive">
-            {error}
+            {"key" in error ? t(error.key) : error.message}
           </p>
         )}
         {deliveries === null ? (
-          <p className="text-sm text-muted-foreground">Loading deliveries…</p>
+          <p className="text-sm text-muted-foreground">{t("webhooks.deliveries.loading")}</p>
         ) : deliveries.length === 0 ? (
-          <p className="text-sm text-muted-foreground">
-            No deliveries yet. Send a test event to verify the receiver.
-          </p>
+          <p className="text-sm text-muted-foreground">{t("webhooks.deliveries.empty")}</p>
         ) : (
           <ul className="flex flex-col gap-2">
             {deliveries.map((delivery) => (
@@ -205,12 +210,14 @@ function SubscriptionDeliveries({ subscriptionId }: { subscriptionId: string }):
                 key={delivery.delivery_id}
                 className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-border px-3 py-2 text-sm"
               >
-                <StatusBadge tone={STATUS_TONE[delivery.status]}>{delivery.status}</StatusBadge>
+                <StatusBadge tone={STATUS_TONE[delivery.status]}>
+                  {t(`webhooks.deliveries.status.${delivery.status}`)}
+                </StatusBadge>
                 <code className="font-mono text-xs text-muted-foreground">
                   {delivery.event_type}
                 </code>
                 <span className="text-xs text-muted-foreground">
-                  {delivery.attempts} attempt{delivery.attempts === 1 ? "" : "s"}
+                  {t("webhooks.deliveries.attempts", { count: delivery.attempts })}
                   {delivery.last_status_code !== null && ` · HTTP ${delivery.last_status_code}`}
                   {" · "}
                   {formatWhen(delivery.created_at, language)}
@@ -234,7 +241,7 @@ function SubscriptionDeliveries({ subscriptionId }: { subscriptionId: string }):
                       onClick={() => void run(() => redeliver(delivery.delivery_id))}
                       className="ms-auto"
                     >
-                      Redeliver
+                      {t("webhooks.deliveries.redeliver")}
                     </Button>
                   )}
               </li>

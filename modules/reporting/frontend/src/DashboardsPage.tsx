@@ -93,7 +93,8 @@ export function DashboardsPage(): JSX.Element {
       const body = (await response.json()) as { items?: DashboardEntry[] };
       setDashboards(Array.isArray(body.items) ? body.items : []);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Load failed");
+      // Empty: no reason of its own, and the text is chosen where it is shown.
+      setError(err instanceof Error ? err.message : "");
     }
   }
 
@@ -110,7 +111,7 @@ export function DashboardsPage(): JSX.Element {
         allowed_roles: [],
       });
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Create failed");
+      setError(caught instanceof Error ? caught.message : t("reporting.dashboards.create_failed"));
       return;
     }
     setTitle("");
@@ -124,7 +125,7 @@ export function DashboardsPage(): JSX.Element {
       </h1>
       {error !== null && (
         <p role="alert" className="text-destructive">
-          {error}
+          {error || t("reporting.common.load_failed")}
         </p>
       )}
       <form
@@ -196,7 +197,8 @@ export function DashboardPage(): JSX.Element {
 }
 
 function loadFailure(caught: unknown): string {
-  return caught instanceof Error ? caught.message : "Load failed";
+  // Empty: no reason of its own, and the text is chosen where it is shown.
+  return caught instanceof Error ? caught.message : "";
 }
 
 function OpenDashboard({ id }: { id: string }): JSX.Element {
@@ -260,7 +262,7 @@ function OpenDashboard({ id }: { id: string }): JSX.Element {
       return true;
     } catch (err) {
       if (isVersionConflict(err)) {
-        setError("Dashboard changed elsewhere — reloading.");
+        setError(t("reporting.dashboards.changed"));
         layoutSaves.forget();
         await load().catch(() => undefined);
       } else if (isAnswerMissing(err)) {
@@ -268,7 +270,7 @@ function OpenDashboard({ id }: { id: string }): JSX.Element {
       } else if (isRetryableConflict(err)) {
         setError(t("write.collided"));
       } else {
-        setError(err instanceof Error ? err.message : "Save failed");
+        setError(err instanceof Error ? err.message : t("reporting.dashboards.save_failed"));
       }
       return false;
     } finally {
@@ -320,11 +322,11 @@ function OpenDashboard({ id }: { id: string }): JSX.Element {
   return (
     <div aria-labelledby="dashboard-title" className="space-y-4 p-6">
       <h1 id="dashboard-title" className="text-2xl font-semibold">
-        {dashboard?.title ?? "Dashboard"}
+        {dashboard?.title ?? t("reporting.dashboards.one")}
       </h1>
       {error !== null && (
         <p ref={bringIntoView} role="alert" className="text-destructive">
-          {error}
+          {error || t("reporting.common.load_failed")}
         </p>
       )}
       <form

@@ -1,3 +1,4 @@
+import { useI18n } from "@justerp/engine";
 import { Badge, Card, CardContent, CardHeader, CardTitle } from "@justerp/ui";
 import { Printer } from "lucide-react";
 import { type JSX, useEffect, useState } from "react";
@@ -10,6 +11,7 @@ import { createPrintingClient, type PrintFormat } from "./printingApi.js";
  * the generic metadata UI or the API; this page stays a read surface.
  */
 export function PrintFormatList(): JSX.Element {
+  const { t } = useI18n();
   const [formats, setFormats] = useState<PrintFormat[] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -20,7 +22,8 @@ export function PrintFormatList(): JSX.Element {
         const rows = await createPrintingClient().listFormats("", true);
         if (!cancelled) setFormats(rows);
       } catch (caught) {
-        if (!cancelled) setError(caught instanceof Error ? caught.message : "Load failed");
+        // Empty: no reason of its own, and the text is chosen where it is shown.
+        if (!cancelled) setError(caught instanceof Error ? caught.message : "");
       }
     }
     void load();
@@ -29,20 +32,20 @@ export function PrintFormatList(): JSX.Element {
     };
   }, []);
 
-  if (error !== null) return <p role="alert">{error}</p>;
-  if (formats === null) return <p role="status">Loading print formats…</p>;
+  if (error !== null) return <p role="alert">{error || t("printing.formats.load_failed")}</p>;
+  if (formats === null) return <p role="status">{t("printing.formats.loading")}</p>;
 
   return (
     <div className="flex flex-col gap-4">
       <h1 className="flex items-center gap-2 text-xl font-semibold">
-        <Printer size={20} aria-hidden /> Print Formats
+        <Printer size={20} aria-hidden /> {t("printing.formats.title")}
       </h1>
       {formats.length === 0 ? (
-        <p className="text-muted-foreground text-sm">No print formats yet.</p>
+        <p className="text-muted-foreground text-sm">{t("printing.formats.empty")}</p>
       ) : (
         <Card>
           <CardHeader>
-            <CardTitle>All formats</CardTitle>
+            <CardTitle>{t("printing.formats.all")}</CardTitle>
           </CardHeader>
           <CardContent>
             <ul className="flex flex-col gap-2">
@@ -52,9 +55,15 @@ export function PrintFormatList(): JSX.Element {
                     {format.title}
                   </Link>
                   <span className="text-muted-foreground text-sm">{format.entity}</span>
-                  {format.is_default ? <Badge variant="secondary">Default</Badge> : null}
-                  {format.is_system ? <Badge variant="outline">Module</Badge> : null}
-                  {format.disabled ? <Badge variant="destructive">Disabled</Badge> : null}
+                  {format.is_default ? (
+                    <Badge variant="secondary">{t("printing.formats.default")}</Badge>
+                  ) : null}
+                  {format.is_system ? (
+                    <Badge variant="outline">{t("printing.formats.module")}</Badge>
+                  ) : null}
+                  {format.disabled ? (
+                    <Badge variant="destructive">{t("printing.formats.disabled")}</Badge>
+                  ) : null}
                 </li>
               ))}
             </ul>

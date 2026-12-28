@@ -34,9 +34,9 @@ catalog key (and a translation in every complete language), and so does every
 role that `permissions.yaml` or a workflow names. Navigation is
 covered too: every `section:` a module declares and the title used by
 automatic entity rows needs `<module>.nav.section.<slug>` in English and
-in each declared language. A module without a catalog (such as
-`notifications`) uses the shared `nav.section.<slug>` kernel
-key instead, and kernel menu entries use shared keys too. Where record types are
+in each declared language. A module without a catalog uses the shared
+`nav.section.<slug>` kernel key instead, and kernel menu entries use shared
+keys too. Where record types are
 grouped by module, the heading is the menu section with the module's title; add
 `<module>.title` if the module has no section of that name. Add the keys when
 you add the field or menu, not after the first missing label report.

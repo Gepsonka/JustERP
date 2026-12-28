@@ -9,6 +9,7 @@
 import { ChartColumn } from "lucide-react";
 import * as React from "react";
 import { cn } from "../../cn.js";
+import { useUiText } from "../../text.js";
 import { Button } from "../ui/button.js";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../ui/card.js";
 import { Skeleton } from "../ui/skeleton.js";
@@ -41,9 +42,10 @@ export function ChartCardShell({
   className,
   children,
 }: ChartCardProps & ChartCardShellSlots): React.JSX.Element {
+  const { t } = useUiText();
   const [showData, setShowData] = React.useState(false);
   const summaryId = React.useId();
-  const summaryText = summary ?? summarizeChartData(title, data ?? [], format, formatOptions);
+  const summaryText = summary ?? summarizeChartData(title, data ?? [], format, formatOptions, t);
   const empty = data?.length === 0;
   const drawn = drawnData(data ?? []);
 
@@ -55,10 +57,14 @@ export function ChartCardShell({
       </CardHeader>
       <CardContent>
         <p id={summaryId} className="sr-only">
-          {loading ? `${title}. Loading.` : summaryText}
+          {loading ? t("ui.chart.loading", { title }) : summaryText}
         </p>
         {loading ? (
-          <div role="status" aria-label={`${title}: loading`} className="space-y-2">
+          <div
+            role="status"
+            aria-label={t("ui.chart.loading_label", { title })}
+            className="space-y-2"
+          >
             <Skeleton className="h-40 w-full" />
             <Skeleton className="h-4 w-2/3" />
           </div>
@@ -68,14 +74,14 @@ export function ChartCardShell({
             <p className="text-sm text-muted-foreground">{error}</p>
             {onRetry === undefined ? null : (
               <Button variant="outline" size="sm" onClick={onRetry}>
-                Retry
+                {t("ui.chart.retry")}
               </Button>
             )}
           </div>
         ) : empty || data === undefined ? (
           <div className="flex flex-col items-center gap-2 py-10 text-center">
             <ChartColumn aria-hidden="true" className="size-8 text-muted-foreground" />
-            <p className="text-sm text-muted-foreground">No data yet.</p>
+            <p className="text-sm text-muted-foreground">{t("ui.chart.empty")}</p>
           </div>
         ) : (
           <div aria-describedby={summaryId}>
@@ -87,7 +93,7 @@ export function ChartCardShell({
                 aria-expanded={showData}
                 onClick={() => setShowData((visible) => !visible)}
               >
-                {showData ? "Hide data" : "Show data"}
+                {t(showData ? "ui.chart.hide_data" : "ui.chart.show_data")}
               </Button>
             </div>
             {showData ? <ChartDataTable data={data} format={format} title={title} /> : null}
@@ -110,13 +116,14 @@ export function ChartDataTable({
   title: string;
   formatOptions?: { currency?: string; locale?: string };
 }): React.JSX.Element {
+  const { t } = useUiText();
   return (
     <Table>
-      <caption className="sr-only">{`Data for ${title}`}</caption>
+      <caption className="sr-only">{t("ui.chart.caption", { title })}</caption>
       <TableHeader>
         <TableRow>
-          <TableHead>Group</TableHead>
-          <TableHead className="text-right">Value</TableHead>
+          <TableHead>{t("ui.chart.group")}</TableHead>
+          <TableHead className="text-right">{t("ui.chart.value")}</TableHead>
         </TableRow>
       </TableHeader>
       <TableBody>
@@ -125,7 +132,7 @@ export function ChartDataTable({
             <TableCell>
               {item.label}
               {item.other === true ? (
-                <span className="text-muted-foreground"> (all other values)</span>
+                <span className="text-muted-foreground"> {t("ui.chart.other")}</span>
               ) : null}
             </TableCell>
             <TableCell className="text-right tabular-nums">
