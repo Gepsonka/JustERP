@@ -91,10 +91,6 @@ export class WentThroughOutOfSight<Content> extends ApiError {
   }
 }
 
-function isSame(one: unknown, other: unknown): boolean {
-  return JSON.stringify(one) === JSON.stringify(other);
-}
-
 export interface RepeatSafeAnswer<Content, Answer> {
   answer: Answer;
   /** What the answer belongs to, if an earlier attempt with other content had gone through. */
@@ -107,16 +103,27 @@ export class RepeatSafeWrite<Content, Answer> {
   /** What was sent without a clear answer; at most one of these took effect. */
   private unanswered: Content[] = [];
   private open = false;
+  private erased = false;
 
   /**
    * `send` must make the same request of the same content and key every time.
    * `read` gives what stands for an answer that is no longer kept, from the
-   * record that the write was about.
+   * record that the write was about. `typed` is the part of the content that
+   * somebody typed.
    */
   constructor(
     private readonly send: (content: Content, key: string) => Promise<Answer>,
     private readonly read: (record: RecordRef) => Promise<Answer>,
+    private readonly typed: (content: Content) => unknown = (content) => content,
   ) {}
+
+  /**
+   * An answer was found to be no longer kept, since the last {@link forget}:
+   * what was typed before that may hold what was erased.
+   */
+  get wasErased(): boolean {
+    return this.erased;
+  }
 
   /** Something was sent, and nobody knows whether it took effect. */
   get isOpen(): boolean {
@@ -150,6 +157,12 @@ export class RepeatSafeWrite<Content, Answer> {
 
   /** The next content is something else that somebody wants done. */
   forget(): void {
+    this.startAnew();
+    this.erased = false;
+  }
+
+  /** {@link forget}, but for {@link wasErased}. */
+  startAnew(): void {
     this.key = newIdempotencyKey();
     this.unanswered = [];
     this.open = false;
@@ -160,6 +173,7 @@ export class RepeatSafeWrite<Content, Answer> {
       return await this.send(content, this.key);
     } catch (caught) {
       if (isKeyUsed(caught)) throw caught;
+      if (isAnswerGone(caught)) this.erased = true;
       if (isOutcomeUnknown(caught)) this.unanswered.push(content);
       if (isAnswerMissing(caught)) {
         this.open = true;
@@ -184,22 +198,27 @@ export class RepeatSafeWrite<Content, Answer> {
    * earlier one counts, so that nobody hears of later text that it was saved.
    */
   private async whatWentThrough(content: Content): Promise<Content> {
-    const other = [...this.unanswered].reverse().find((sent) => !isSame(sent, content));
+    const other = [...this.unanswered].reverse().find((sent) => !this.isSame(sent, content));
     if (other === undefined) return content;
     const isCompared = await this.send(other, this.key).then(() => false, isKeyUsed);
     return isCompared ? content : other;
   }
 
+  private isSame(one: Content, other: Content): boolean {
+    return JSON.stringify(this.typed(one)) === JSON.stringify(this.typed(other));
+  }
+
   private async readInstead(content: Content, gone: unknown): Promise<Answer> {
     const record = recordOf(gone);
     // Nobody can tell any more which of several contents it was.
-    if (record === null || this.unanswered.some((sent) => !isSame(sent, content))) {
+    if (record === null || this.unanswered.some((sent) => !this.isSame(sent, content))) {
       throw gone;
     }
     try {
       return this.done(await this.read(record));
     } catch (caught) {
       // The next attempt is told the same and reads again.
+      this.erased = false;
       if (isAnswerMissing(caught)) this.open = true;
       if (!(caught instanceof ApiError && [403, 404].includes(caught.status))) throw caught;
       // The right to read went just now.
@@ -236,7 +255,7 @@ export class RepeatSafeWrite<Content, Answer> {
   }
 
   private done(answer: Answer): Answer {
-    this.forget();
+    this.startAnew();
     return answer;
   }
 }
@@ -268,7 +287,17 @@ export class RepeatSafeUpdate<Content, Stored extends { version?: unknown }> {
     this.write = new RepeatSafeWrite(
       ({ content, version }, key) => send(content, version, key),
       read,
+      ({ content }) => content,
     );
+  }
+
+  /**
+   * {@link RepeatSafeWrite.wasErased}. The record may look as it did before the
+   * first change, so no version tells. Whoever still shows what was typed must
+   * send none of it until they show the record as it is, and {@link forget}.
+   */
+  get wasErased(): boolean {
+    return this.write.wasErased;
   }
 
   /** A change was sent, and nobody knows whether it took effect. */
@@ -318,7 +347,8 @@ export class RepeatSafeUpdate<Content, Stored extends { version?: unknown }> {
     if (!isAnswerGone(caught)) throw caught;
     // The record was anonymized after an earlier change. What was typed since
     // may hold what was erased, so it must not go on top.
-    this.forget();
+    this.write.startAnew();
+    this.ownVersion = 0;
     throw new ApiError(409, "The record was changed since");
   };
 

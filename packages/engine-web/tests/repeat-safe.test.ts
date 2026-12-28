@@ -171,6 +171,16 @@ describe("an answer that is no longer kept", () => {
     expect(records).toEqual(["a"]);
   });
 
+  it("lets the record be asked for again before anything is held back", async () => {
+    const { write, anonymize } = server("lost", "fine", LOST);
+    await expect(write.run("a")).rejects.toBe(LOST);
+    anonymize();
+    await expect(write.run("a")).rejects.toBe(LOST);
+    expect(write.wasErased).toBe(false);
+    expect(await write.run("a")).toEqual({ answer: 101, earlier: null });
+    expect(write.wasErased).toBe(true);
+  });
+
   it("does not stand for other content, and never makes a second record", async () => {
     const { records, write, anonymize } = server("lost");
     await expect(write.run("a")).rejects.toBe(LOST);
@@ -471,6 +481,26 @@ describe("RepeatSafeUpdate", () => {
     expect(isVersionConflict(caught)).toBe(true);
     await expect(update.run("a and more", 1)).rejects.toBe(CONFLICT);
     expect(stored.content).toBe("erased");
+  });
+
+  it("knows its change by what was typed, whatever version was seen since", async () => {
+    const { stored, update, anonymize } = record("lost");
+    await expect(update.run("a", 1)).rejects.toBe(LOST);
+    anonymize();
+    expect(await update.run("a", stored.version)).toEqual(stored);
+  });
+
+  it("remembers an anonymization until the record is shown as it is", async () => {
+    for (const next of ["a", "a and more"]) {
+      const { update, anonymize } = record("lost");
+      await expect(update.run("a", 1)).rejects.toBe(LOST);
+      anonymize();
+      expect(update.wasErased).toBe(false);
+      await update.run(next, 1).catch(() => null);
+      expect(update.wasErased).toBe(true);
+      update.forget();
+      expect(update.wasErased).toBe(false);
+    }
   });
 
   it("goes on from what the caller has seen since, if that is newer", async () => {
