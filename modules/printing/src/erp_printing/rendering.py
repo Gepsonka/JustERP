@@ -51,6 +51,8 @@ _PREVIEW_CHILD: Final = Path(__file__).with_name("_preview_child.py")
 #: A combined batch of 500 invoices with 20 lines each needs a bit more than half.
 #: ``PRINTING_PDF_MEMORY_MB`` changes it.
 _PDF_MEMORY_MB: Final = 2048
+#: With less, a normal document is not made either.
+_LEAST_MEMORY_MB: Final = 256
 _PREVIEW_MEMORY_BYTES: Final = 512 * 1024**2
 #: Everything one child returns; the worker holds it in its own memory.
 _PDF_BYTES: Final = 200_000_000
@@ -69,7 +71,7 @@ _REQUEST_WAIT_SECONDS: Final = 3.0
 
 def waiting_request(tenant_id: UUID) -> ChildCaller:
     """The caller of a child process while a person waits for the answer."""
-    return ChildCaller(tenant_id, _REQUEST_WAIT_SECONDS)
+    return ChildCaller(tenant_id, _REQUEST_WAIT_SECONDS, "request")
 
 
 class PdfLayoutError(Exception):
@@ -94,7 +96,9 @@ async def render_pdfs(
     request = json.dumps(
         {"pages": list(pages), "options": asdict(options), "joined": joined}
     ).encode()
-    memory = limit_from_env("PRINTING_PDF_MEMORY_MB", _PDF_MEMORY_MB) * 1024**2
+    memory = (
+        limit_from_env("PRINTING_PDF_MEMORY_MB", _PDF_MEMORY_MB, least=_LEAST_MEMORY_MB) * 1024**2
+    )
     limits = ChildLimits(seconds, memory, _PDF_BYTES)
     answer = await run_child(_PDF_CHILD, request, limits, pdf_backend_name(), caller=caller)
     start = answer.index(b"\n") + 1
