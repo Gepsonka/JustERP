@@ -28,3 +28,11 @@ ALTER TABLE events.outbox ADD COLUMN emptied_at TIMESTAMP WITH TIME ZONE;
 ALTER TABLE core.tenant_erasures ADD CONSTRAINT fk_tenant_erasures_tenant_id FOREIGN KEY(tenant_id) REFERENCES core.tenant (id) ON DELETE CASCADE;
 
 INSERT INTO core.tenant_erasures (tenant_id) SELECT id FROM core.tenant;
+
+-- An anonymization finds a copy by the records it names. Older events get the record
+-- they are about, and older errors any record. Other records that an older event quotes
+-- are not found, and neither are messages that the queues have archived.
+UPDATE events.outbox SET records = ARRAY[entity_key || ':' || document_id::text]
+WHERE entity_key IS NOT NULL AND document_id IS NOT NULL;
+
+UPDATE events.dead_letters SET records = ARRAY['*'];
