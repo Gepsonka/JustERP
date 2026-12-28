@@ -76,6 +76,7 @@ ENTRY_TABLE: Final = Table(
         "exchange_rate",
         "unallocated_amount",
         "statement_line",
+        "statement_line_fingerprint",
         "modified_at",
         "version",
     ),

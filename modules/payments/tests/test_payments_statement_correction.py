@@ -30,10 +30,13 @@ pytestmark = pytest.mark.db
 
 LINE = "payments.BankStatementLine"
 STATEMENT = "payments.BankStatement"
+PAYMENT = "payments.PaymentEntry"
 IMPORT = "/api/v1/payments/statements/import"
 MAPPING = {"date": "Date", "description": "Description", "amount": "Amount"}
 #: Nothing in it shows whether the day or the month comes first.
 OPEN_FILE = "Date;Description;Amount\n03.04.2026;A;5,00\n05.04.2026;B;7,00\n"
+#: No other way to read it.
+ONE_WAY = "Date;Description;Amount\n2026-04-03;A;5,00\n2026-04-05;B;7,00\n"
 PAYMENT_WORKFLOW = {
     "workflow": "Payment approval",
     "states": [{"name": "New", "docstatus": 0}, {"name": "Posted", "docstatus": 1}],
@@ -405,3 +408,185 @@ async def test_an_import_says_how_it_read_the_file(payments_tenants: dict[str, A
     ]
     clear = await books.send("Date;Description;Amount\n2026-04-03;A;5,00\n")
     assert clear.json()["read_as"] == []
+
+
+async def _pay(books: Books, line: dict[str, Any]) -> Any:
+    return await api_request(
+        books.app,
+        "POST",
+        f"/api/v1/payments/statement-lines/{line['id']}/create-payment",
+        json={"party": "ACME"},
+    )
+
+
+async def _unmatch(books: Books, line: dict[str, Any]) -> None:
+    undone = await api_request(
+        books.app, "POST", f"/api/v1/payments/statement-lines/{line['id']}/unmatch"
+    )
+    assert undone.status_code == 200, undone.text
+
+
+async def _act(books: Books, payment: dict[str, Any], action: str, language: str = "en") -> Any:
+    return await api_request(
+        books.app,
+        "POST",
+        f"/api/v1/resource/{PAYMENT}/{payment['id']}/actions/{action}",
+        json={"version": payment["version"]},
+        headers={"Accept-Language": language},
+    )
+
+
+async def _payable(tenants: dict[str, Any]) -> tuple[Books, dict[str, Any], dict[str, Any]]:
+    """Books with an imported statement, and the line of 5.00 on it."""
+    books = await _books(tenants)
+    await configure_advance(books.app, tenants["accounts"]["6800"])
+    statement = await books.imported(ONE_WAY)
+    [line, _] = await books.lines()
+    return books, statement, line
+
+
+async def _standing(books: Books) -> list[str]:
+    """The submitted and draft payments of the bank account."""
+    listed = await api_request(books.app, "GET", f"/api/v1/resource/{PAYMENT}?limit=100")
+    return [
+        payment["name"]
+        for payment in listed.json()["items"]
+        if payment["bank_account"] == books.bank and payment["docstatus"] < 2
+    ]
+
+
+@pytest.mark.parametrize("way", ["replace", "delete"])
+async def test_a_line_that_comes_back_is_paid_once(
+    payments_tenants: dict[str, Any], way: str
+) -> None:
+    """A cancelled payment of the old line and the new line can't both be paid."""
+    books, statement, line = await _payable(payments_tenants)
+    first = (await _pay(books, line)).json()["payment"]
+    await _unmatch(books, line)
+    cancelled = (await _act(books, first, "cancel")).json()
+    if way == "replace":
+        await books.imported(ONE_WAY, replaces=statement["id"])
+    else:
+        assert (await books.delete(statement)).status_code == 204
+        await books.imported(ONE_WAY)
+    [back, _] = await books.lines()
+    assert back["id"] != line["id"]
+
+    second = await _pay(books, back)
+    assert second.status_code == 200, second.text
+    refused = await _act(books, cancelled, "amend")
+    assert refused.status_code == 409, refused.text
+    name = second.json()["payment"]["name"]
+    assert name in refused.json()["detail"]
+    assert await _standing(books) == [name]
+
+    # Without the second payment, the amendment pays the line that came back.
+    await _unmatch(books, back)
+    assert (await _act(books, second.json()["payment"], "cancel")).status_code == 200
+    amended = await _act(books, cancelled, "amend")
+    assert amended.status_code == 200, amended.text
+    assert amended.json()["statement_line"] == back["id"]
+    assert (await _pay(books, back)).status_code == 409
+
+
+async def test_a_payment_that_another_line_had_is_still_the_payment_of_its_own(
+    payments_tenants: dict[str, Any],
+) -> None:
+    books, statement, line = await _payable(payments_tenants)
+    first = (await _pay(books, line)).json()["payment"]
+    await _unmatch(books, line)
+    await books.imported("Date;Description;Amount\n2026-04-20;Other;5,00\n")
+    [other] = [item for item in await books.lines() if item["description"] == "Other"]
+    matched = await api_request(
+        books.app,
+        "POST",
+        f"/api/v1/payments/statement-lines/{other['id']}/match",
+        json={"payment_entry": first["id"]},
+    )
+    assert matched.status_code == 200, matched.text
+    assert (await books.delete(statement)).status_code == 204
+    await books.imported(ONE_WAY)
+    await _unmatch(books, other)
+
+    [back] = [item for item in await books.lines() if item["description"] == "A"]
+    refused = await _pay(books, back)
+    assert refused.status_code == 409, refused.text
+    assert first["name"] in refused.json()["detail"]
+    assert await _standing(books) == [first["name"]]
+
+
+@pytest.mark.parametrize(
+    ("language", "said"),
+    [
+        ("en", "can't be amended, because the bank statement line it was made from is no longer"),
+        ("hu", "nem módosítható, mert már nincs meg az a kivonatsor, amelyből létrejött"),
+    ],
+)
+async def test_a_payment_is_not_amended_when_its_line_was_read_in_another_way(
+    payments_tenants: dict[str, Any], language: str, said: str
+) -> None:
+    """Nothing shows that the corrected line and the payment are about the same money."""
+    books = await _books(payments_tenants)
+    await configure_advance(books.app, payments_tenants["accounts"]["6800"])
+    wrong = await books.imported(date_order="mdy")
+    [line, _] = await books.lines()
+    first = (await _pay(books, line)).json()["payment"]
+    await _unmatch(books, line)
+    cancelled = (await _act(books, first, "cancel")).json()
+    await books.imported(date_order="dmy", replaces=wrong["id"])
+    refused = await _act(books, cancelled, "amend", language)
+    assert refused.status_code == 409, refused.text
+    assert first["name"] in refused.json()["detail"]
+    assert said in refused.json()["detail"]
+    assert await _standing(books) == []
+
+
+async def test_a_line_with_a_payment_is_not_deleted_on_its_own(
+    payments_tenants: dict[str, Any],
+) -> None:
+    """Else its statement could go next, and the line come back unpaid."""
+    books, statement, line = await _payable(payments_tenants)
+    payment = (await _pay(books, line)).json()["payment"]
+    await _unmatch(books, line)
+
+    async def delete_line() -> Any:
+        [now] = [item for item in await books.lines() if item["id"] == line["id"]]
+        return await api_request(
+            books.app,
+            "DELETE",
+            f"/api/v1/resource/{LINE}/{line['id']}",
+            json={"version": now["version"]},
+        )
+
+    refused = await delete_line()
+    assert refused.status_code == 409, refused.text
+    assert payment["name"] in refused.json()["detail"]
+    assert (await books.delete(statement)).status_code == 409
+    assert (await _pay(books, line)).status_code == 409
+    assert await _standing(books) == [payment["name"]]
+
+    assert (await _act(books, payment, "cancel")).status_code == 200
+    assert (await delete_line()).status_code == 204
+
+
+async def test_deleting_a_line_waits_for_the_payment_being_made_from_it(
+    payments_tenants: dict[str, Any],
+) -> None:
+    books, _, line = await _payable(payments_tenants)
+    paid, deleted = await asyncio.gather(
+        _pay(books, line),
+        api_request(
+            books.app,
+            "DELETE",
+            f"/api/v1/resource/{LINE}/{line['id']}",
+            json={"version": line["version"]},
+        ),
+    )
+    # Whoever came first; never a payment whose line is gone.
+    left = [item["id"] for item in await books.lines()]
+    if paid.status_code == 200:
+        assert deleted.status_code in {400, 409}, deleted.text
+        assert line["id"] in left
+    else:
+        assert (paid.status_code, deleted.status_code) == (404, 204), paid.text
+        assert await _standing(books) == []

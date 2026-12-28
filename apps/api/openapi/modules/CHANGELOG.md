@@ -59,7 +59,9 @@ Stable prefix `/api/v1/payments` (plus the `/api/v1/m/payments` mount).
   place (`404` if it is gone, `409` while a line of it has a payment). The answer
   gains `lines_with_payment` and `read_as`. Deleting a `payments.BankStatement`
   deletes its lines too; it was refused while it had any. A file with commas
-  between the cells that may have cut the amounts in two is a `400`.
+  between the cells that may have cut the amounts in two is a `400`. Deleting a
+  `payments.BankStatementLine` is a `409` while a payment created from it stands,
+  and so is amending a cancelled payment whose line is gone or paid again.
 
 - Statement files as written (issue #546). Breaking:
   `POST /statements/import` takes `decimal_sign` (`,` or `.`) and `date_order`

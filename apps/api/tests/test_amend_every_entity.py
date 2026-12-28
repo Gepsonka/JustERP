@@ -544,7 +544,9 @@ async def _link_statement_line(world: World, bank: str, payment: dict[str, Any])
     admin = await asyncpg.connect(ADMIN_DSN)
     try:
         await admin.execute(
-            "UPDATE payments.payment_entry SET statement_line = $1 WHERE id = $2",
+            "UPDATE payments.payment_entry SET statement_line = line.id,"
+            " statement_line_fingerprint = line.fingerprint"
+            " FROM payments.bank_statement_line line WHERE line.id = $1 AND payment_entry.id = $2",
             UUID(line["id"]),
             UUID(payment["id"]),
         )

@@ -136,11 +136,12 @@ async def _candidate_payments(
 
 
 #: A payment ``p`` that was created from a line and still stands for it. One that
-#: another line took, or that was cancelled, does not count.
+#: another line took, or that was cancelled, does not count. The fingerprint says
+#: which line it was: the record may have been deleted and imported again since.
 _OPEN_PAYMENT: Final = (
     "p.docstatus IN (0, 1) AND p.deleted_at IS NULL AND NOT EXISTS ("
     " SELECT 1 FROM payments.bank_statement_line other WHERE other.tenant_id = p.tenant_id"
-    " AND other.payment_entry = p.id AND other.id <> p.statement_line"
+    " AND other.payment_entry = p.id AND other.fingerprint <> p.statement_line_fingerprint"
     " AND other.deleted_at IS NULL)"
 )
 
@@ -154,7 +155,7 @@ async def lines_with_payment(
         " WHERE line.tenant_id = $1 AND line.statement = $2 AND line.deleted_at IS NULL"
         " AND (line.payment_entry IS NOT NULL OR EXISTS ("
         " SELECT 1 FROM payments.payment_entry p WHERE p.tenant_id = line.tenant_id"
-        f" AND p.statement_line = line.id AND {_OPEN_PAYMENT}))",
+        f" AND p.statement_line_fingerprint = line.fingerprint AND {_OPEN_PAYMENT}))",
         tenant_id,
         statement_id,
     )
@@ -172,7 +173,9 @@ async def refuse_second_payment(
     """
     payment = await connection.fetchrow(
         "SELECT p.name, p.docstatus FROM payments.payment_entry p"
-        f" WHERE p.tenant_id = $1 AND p.statement_line = $2 AND {_OPEN_PAYMENT}"
+        " JOIN payments.bank_statement_line line ON line.tenant_id = p.tenant_id"
+        " AND line.fingerprint = p.statement_line_fingerprint"
+        f" WHERE p.tenant_id = $1 AND line.id = $2 AND {_OPEN_PAYMENT}"
         " ORDER BY p.docstatus DESC, p.name LIMIT 1",
         tenant_id,
         line_id,

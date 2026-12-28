@@ -487,7 +487,7 @@ async def create_payment_from_line(
         tx.connection,
         ENTRY_TABLE,
         payment_id,
-        {"statement_line": line_id},
+        {"statement_line": line_id, "statement_line_fingerprint": line["fingerprint"]},
         tenant_id=engine.tenant_id,
     )
     created = await read_document(engine, PAYMENT_ENTRY, payment_id)
