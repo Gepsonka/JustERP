@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import io
 import os
+import zipfile
 from collections.abc import AsyncIterator
+from importlib import import_module
 from typing import Any
 from uuid import uuid4
 
@@ -13,6 +16,7 @@ import pytest_asyncio
 from account_world import AccountWorld, account_world
 from erp_core.db import close_pool
 from erp_core.deps import RequestContext
+from erp_core.storage import S3Settings
 from isolation_kit import Company, app_as, drop_companies, make_company
 from made_entities import DEFINITIONS, TRIP, VEHICLE, apply, changed, make_vehicles, with_field
 from pilot_fixture import api_request
@@ -209,3 +213,23 @@ async def test_exports_and_anonymization_name_what_they_leave_out(company: Compa
         json={"run_id": preview["id"], "confirmation": preview["confirmation"], "scope": subject},
     )
     assert result["result"]["entities_left_out"] == left_out
+
+
+async def test_a_full_export_names_what_it_leaves_out(company: Company) -> None:
+    await make_vehicles(company)
+    files: dict[str, bytes] = {}
+
+    class Storage:
+        def put_object(self, Bucket: str, Key: str, Body: Any, ContentType: str = "") -> None:
+            files[Key] = Body.read()
+
+    settings = S3Settings("http://unused", "key", "secret", "files")
+    store = import_module("erp_compliance.api").compliance_store
+    company.app.dependency_overrides[store] = lambda: (Storage(), settings)
+    api = "/api/v1/m/compliance/exports"
+    job = await company.ok("POST", api, json={"kind": "full"})
+    manifest = (await company.ok("POST", f"{api}/{job['id']}/run"))["manifest"]
+    assert manifest["entities_left_out"] == ["custom.Trip", KEY]
+    assert KEY in {entry["table"] for entry in manifest["excluded"]}
+    with zipfile.ZipFile(io.BytesIO(files[manifest["file"]])) as archive:
+        assert KEY in archive.read("README.txt").decode()
