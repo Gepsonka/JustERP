@@ -134,6 +134,17 @@ function smtpSettings(env: Env): SmtpSettings | null {
   };
 }
 
+/**
+ * The names of the variables that still have a secret of `.env.example`, which
+ * is public. The same marks as in `erp_core/example_secrets.py`.
+ */
+export function exampleSecrets(env: Env): string[] {
+  const example = /local-dev-only|:\/\/[^:/@]+:postgres@/;
+  return Object.keys(env)
+    .filter((name) => example.test(env[name] ?? ""))
+    .sort();
+}
+
 function trimSlash(url: string): string {
   return url.replace(/\/+$/, "");
 }

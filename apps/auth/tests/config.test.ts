@@ -1,6 +1,7 @@
 /** Settings parsing: required values fail at start-up with their name. */
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { DEFAULT_PORT, loadSettings } from "../src/config.ts";
+import { DEFAULT_PORT, exampleSecrets, loadSettings } from "../src/config.ts";
 
 const BASE = {
   AUTH_PUBLIC_URL: "https://erp.example.com/",
@@ -60,6 +61,26 @@ describe("loadSettings", () => {
     expect(() => loadSettings({ ...BASE, AUTH_SIGNUP_ENABLED: "maybe" })).toThrow(
       "AUTH_SIGNUP_ENABLED must be true or false",
     );
+  });
+});
+
+describe("exampleSecrets", () => {
+  it("names the secrets of .env.example that are still in use, and no other", () => {
+    const lines = readFileSync(new URL("../../../.env.example", import.meta.url), "utf8");
+    const example = Object.fromEntries(
+      [...lines.matchAll(/^([A-Z][A-Z0-9_]*)=(.*)$/gm)].map((line) => [line[1], line[2]]),
+    ) as Record<string, string>;
+    expect(exampleSecrets(example)).toEqual(
+      expect.arrayContaining(["AUTH_DATABASE_URL", "AUTH_INTERNAL_SECRET", "AUTH_SECRET"]),
+    );
+    expect(exampleSecrets(example)).not.toContain("AUTH_PUBLIC_URL");
+    expect(
+      exampleSecrets({
+        AUTH_SECRET: "0f".repeat(32),
+        AUTH_DATABASE_URL: "postgresql://erp_auth:x7Rw@db/justerp_identity",
+        AUTH_INTERNAL_SECRET: undefined,
+      }),
+    ).toEqual([]);
   });
 });
 

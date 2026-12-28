@@ -394,6 +394,39 @@ def test_system_dependencies_branches(tmp_path: Path) -> None:
     assert load_manifest(dupes).system_dependencies == ("libpango-1.0-0",)
 
 
+def test_settings_name_what_a_deployment_passes_on(tmp_path: Path) -> None:
+    """Issue #605: `erp build` writes them into the Compose file of the module's distributions."""
+    path = write_manifest(
+        tmp_path,
+        "sender",
+        "version: 1.0.0\nsettings:\n  - name: SENDER_KEY\n    description: signs letters\n"
+        "  - name: SENDER_LIMIT\n",
+    )
+    settings = load_manifest(path).settings
+    assert [(setting.name, setting.description) for setting in settings] == [
+        ("SENDER_KEY", "signs letters"),
+        ("SENDER_LIMIT", None),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("settings", "says"),
+    [
+        ("SENDER_KEY", "must be a list"),
+        ("[SENDER_KEY]", r"settings\[0\]"),
+        ("[{description: signs letters}]", r"settings\[0\]"),
+        ("[{name: SENDER_KEY, default: x}]", r"settings\[0\]"),
+        ("[{name: sender-key}]", "in capitals"),
+        ('[{name: "KEY: x"}]', "in capitals"),
+        ("[{name: SENDER_KEY}, {name: SENDER_KEY}]", "twice"),
+    ],
+)
+def test_bad_settings_fail(tmp_path: Path, settings: str, says: str) -> None:
+    path = write_manifest(tmp_path, "sender", f"version: 1.0.0\nsettings: {settings}\n")
+    with pytest.raises(ManifestError, match=says):
+        load_manifest(path)
+
+
 def test_legacy_core_dependency_warns_but_loads(tmp_path: Path) -> None:
     """Legacy ``depends: [core]`` loads with a DeprecationWarning (§9.11)."""
     import warnings

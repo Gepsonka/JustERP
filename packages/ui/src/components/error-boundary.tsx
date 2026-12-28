@@ -7,21 +7,13 @@
  * `ErrorBoundary` so a render throw degrades to a themed fallback card
  * with a Retry affordance instead of a blank page.
  */
+import { isDevBuild } from "@justerp/engine";
 import { TriangleAlert } from "lucide-react";
 import * as React from "react";
 import { cn } from "../cn.js";
 import { useUiText } from "../text.js";
 import { Button } from "./ui/button.js";
 import { Card, CardContent } from "./ui/card.js";
-
-/** True in dev/test builds; never show a raw stack trace in production. */
-function isDev(): boolean {
-  try {
-    return import.meta.env.DEV;
-  } catch {
-    return false;
-  }
-}
 
 /**
  * Chunk/dynamic-import failures have their own copy: the module never
@@ -49,7 +41,7 @@ export interface ErrorBoundaryFallbackProps {
   /** React component stack, when captured; shown in dev details only. */
   componentStack?: string | null;
   /**
-   * Show the collapsed technical details. Defaults to `import.meta.env.DEV`:
+   * Show the collapsed technical details. Defaults to on in development builds:
    * details are for developers, never for production users. Tests simulate
    * production with `showDetails={false}`.
    */
@@ -66,7 +58,7 @@ export function DefaultErrorFallback({
   reset,
   name,
   componentStack,
-  showDetails = isDev(),
+  showDetails = isDevBuild(),
 }: ErrorBoundaryFallbackProps): React.JSX.Element {
   const chunk = isChunkLoadError(error);
   const { t } = useUiText();
@@ -150,7 +142,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
     this.setState({ componentStack: info.componentStack ?? null });
     if (this.props.onError !== undefined) {
       this.props.onError(error, info);
-    } else if (isDev()) {
+    } else if (isDevBuild()) {
       console.error(
         `[ErrorBoundary${this.props.name !== undefined ? `:${this.props.name}` : ""}]`,
         error,

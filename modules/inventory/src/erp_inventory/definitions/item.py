@@ -1,0 +1,26 @@
+from erp_core.definitions import Check, Data, Entity, Naming, Quantity, Text
+
+
+class Item(Entity):
+    """Item: stock or service master record (issue #50). Tenant-scoped like
+    every inventory entity; `item_code` is the business key (unique per
+    tenant). `uom` stays a plain text code: the optional masterdata module
+    is only a `uses` feature dependency (ARCHITECTURE.md §9.12), so a link
+    field must not target it — the submit path validates the code against
+    `masterdata.Uom` only when that module is enabled, and skips otherwise.
+    """
+
+    table = "inventory.item"
+    submittable = False
+    naming = Naming(series="ITEM-.#####")
+    title_field = "item_name"
+    search_fields = ["item_code", "item_name"]
+
+    item_code = Data(required=True, unique=True, in_list_view=True, in_filter=True)
+    item_name = Data(required=True, in_list_view=True)
+    description_ = Text()
+    uom = Data(label="UOM", in_list_view=True, in_filter=True)
+    is_stock_item = Check(label="Stock item", default=True, in_list_view=True, in_filter=True)
+    reorder_level = Quantity(in_list_view=True)
+    reorder_qty = Quantity(label="Reorder quantity")
+    disabled = Check(default=False, in_list_view=True, in_filter=True)

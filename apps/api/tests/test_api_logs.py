@@ -174,6 +174,15 @@ async def test_a_missing_setting_is_named_at_warning(start_api: StartApi) -> Non
     assert log.count("ValueError: incomplete JWT configuration: set JWT_JWKS_URL") == 1
 
 
+async def test_secrets_of_the_example_file_are_named_once(start_api: StartApi) -> None:
+    api = await start_api("WARNING", auth={**AUTH, "S3_SECRET_KEY": "justerp-local-dev-only"})
+    log = await api.stop()
+
+    assert log.count("secrets from .env.example") == 1
+    assert "S3_SECRET_KEY" in log
+    assert "justerp-local-dev-only" not in log
+
+
 def test_importing_the_api_leaves_logging_alone() -> None:
     subprocess.run(
         [

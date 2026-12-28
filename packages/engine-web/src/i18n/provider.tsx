@@ -25,6 +25,7 @@ import {
   type JSX,
   type ReactNode,
 } from "react";
+import { isDevBuild } from "../dev-build.js";
 import {
   englishCatalog,
   KERNEL_SOURCE,
@@ -128,15 +129,6 @@ export interface I18nProviderProps {
   initialMessages?: Catalog;
   /** Persist a language change (the shell writes it to the profile). */
   onLanguageChange?: (language: string) => void;
-}
-
-/**
- * Dev-build flag that is safe where `import.meta.env` does not exist: this package is also built by
- * esbuild into the shared modules that runtime-loaded bundles import (issue 67), and there
- * `import.meta.env` is undefined, so reading `.DEV` from it directly would throw.
- */
-function isDevBuild(): boolean {
-  return (import.meta as { env?: { DEV?: boolean } }).env?.DEV === true;
 }
 
 /** Provide translations to the shell; mount once at the app root. */
