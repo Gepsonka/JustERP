@@ -105,11 +105,10 @@ async def empty_answers_with_field(
 
 
 async def _empty(connection: Any, tenant_id: UUID, condition: str, *arguments: Any) -> int:
-    # The condition is fixed text of this module.
-    which = f"tenant_id = $1 AND response_body IS NOT NULL AND {condition}"
     # One order for everybody who empties several: two of them could wait for each other.
     held = await connection.fetch(
-        f"SELECT key FROM core.idempotency_key WHERE {which}"  # noqa: S608
+        "SELECT key FROM core.idempotency_key"  # noqa: S608 fixed conditions
+        f" WHERE tenant_id = $1 AND response_body IS NOT NULL AND {condition}"
         " ORDER BY user_id, key FOR UPDATE",
         tenant_id,
         *arguments,
@@ -119,7 +118,7 @@ async def _empty(connection: Any, tenant_id: UUID, condition: str, *arguments: A
             connection,
             IDEMPOTENCY_KEY,
             "UPDATE core.idempotency_key SET response_body = NULL, fingerprint = NULL"  # noqa: S608
-            f" WHERE {which}",
+            f" WHERE tenant_id = $1 AND response_body IS NOT NULL AND {condition}",
             tenant_id,
             *arguments,
             op="update",

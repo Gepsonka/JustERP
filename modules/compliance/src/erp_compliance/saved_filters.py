@@ -77,14 +77,16 @@ class _Scope:
             parts.append(_shifted(condition.sql, len(values)))
             values += condition.values
         sql = (
-            f"SELECT EXISTS (SELECT 1 FROM {self.table}"  # noqa: S608 quoted identifiers
+            f"SELECT 1 FROM {self.table}"  # noqa: S608 quoted identifiers
             f" WHERE tenant_id = $1 AND {' AND '.join(parts)}"
         )
         arguments = [self.tenant_id, list(self.ids), *values]
-        if not await self.connection.fetchval(f"{sql} AND id = ANY($2::uuid[]))", *arguments):
+        if not await self.connection.fetchval(
+            f"{sql} AND id = ANY($2::uuid[]) LIMIT 1", *arguments
+        ):
             return False
         return not await self.connection.fetchval(
-            f"{sql} AND deleted_at IS NULL AND id <> ALL($2::uuid[]))", *arguments
+            f"{sql} AND deleted_at IS NULL AND id <> ALL($2::uuid[]) LIMIT 1", *arguments
         )
 
     def text(self, name: str) -> str:
