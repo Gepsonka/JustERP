@@ -69,12 +69,25 @@ it reads only its own run table, so it needs no dependency.)
 End your SQL with an `ORDER BY`. It decides the order on the screen and in an
 export, and which rows are kept when the report has more than the row cap.
 
+Your SQL can't end in `LIMIT`, `OFFSET` or `FETCH`: the report is refused when
+it loads. Use them in a subquery and order outside it:
+
+```sql
+SELECT id, grand_total FROM (
+  SELECT id, grand_total FROM sales.sales_order
+  WHERE tenant_id = :tenant_id AND deleted_at IS NULL
+  ORDER BY grand_total DESC, id LIMIT 10
+) top
+ORDER BY grand_total DESC
+```
+
 Rows that your `ORDER BY` leaves equal are sorted by the result columns, from
 the first to the last. Without an `ORDER BY` all rows are sorted this way. So
 the same data gives the same order every time.
 
-- Columns of type `json`, `xml` or `point` can't be sorted and are skipped.
-  Rows that differ only there may swap places. Use `jsonb` to avoid this.
+- Columns of a type without a sort order are skipped, such as `json`, `xml`,
+  `point` or `box`, and columns that hold a whole row. Rows that differ only
+  there may swap places. Use `jsonb` in place of `json` to avoid this.
 - `json_agg`, `array_agg` and `string_agg` have their own order inside one
   value. Write it in the call, as in `string_agg(name, ', ' ORDER BY name)`.
 - `DISTINCT ON` needs an `ORDER BY`.
