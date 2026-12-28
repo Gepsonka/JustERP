@@ -62,6 +62,7 @@ name, address and tax number until the time is over. Then these go by themselves
 **Years to keep issued invoices** in Invoice Settings says how long. The years
 count from the end of the year of the posting date: with 8 years, an invoice of
 March 2026 is kept through 31 December 2034.
+The last day ends at midnight in the time zone of the company.
 
 The default is **10 years**. That is on the safe side for most countries, but it is
 not a rule for you: Hungary, for example, asks for 8 years. Too few
