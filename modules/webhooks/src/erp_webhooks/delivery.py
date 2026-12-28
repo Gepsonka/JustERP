@@ -28,7 +28,6 @@ and refused it — retrying would just repeat the refusal).
 
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 import random
@@ -63,6 +62,7 @@ from erp_webhooks.signing import (
 )
 from erp_webhooks.ssrf import (
     deliver_checked,
+    in_webhook_thread,
     normalize_allowed_hosts,
     validate_target_url,
 )
@@ -350,7 +350,7 @@ async def deliver(ctx: Any, delivery_id: str) -> None:
         "User-Agent": "JustERP-webhooks/1.0",
     }
     try:
-        status_code, response = await asyncio.to_thread(
+        status_code, response = await in_webhook_thread(
             deliver_checked,
             target,
             body,

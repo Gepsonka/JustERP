@@ -124,5 +124,6 @@
   "exchange_rates.warning.incomplete": "A probléma megoldásáig {currencies} esetében az utolsó ismert árfolyam érvényes.",
   "exchange_rates.warning.none_stored": "Még nincs tárolt árfolyam.",
   "exchange_rates.warning.summary": "{company}: nincs {provider}-árfolyam erre a napra: {expected} ({problem}).",
-  "exchange_rates.warning.title": "Hiányzó árfolyamok"
+  "exchange_rates.warning.title": "Hiányzó árfolyamok",
+  "exchange_rates.roles.Accounts Manager": "Könyvelési vezető"
 }

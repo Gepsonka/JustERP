@@ -63,6 +63,11 @@ sends `null`. Offer a way to do that, by mouse and by keyboard, unless
 empty field. `def.required` alone is not enough, because a field with a default
 may be left out of a new document and still not be emptied.
 
+`readOnly` and `disabled` are two things. With `readOnly` the person may read the
+value but not change it: keep it reachable with `Tab`, and let its text be
+selected and copied (`readonly` on an input, not `disabled`). `disabled` is for
+the moment a save takes.
+
 ## Unsaved input
 
 A page of your own that people edit on tells the app when it holds input
@@ -167,8 +172,10 @@ sales `"Create Sales Order"` on an accepted quotation — without the
 kernel naming the module. The slot receives `RecordActionSlotProps`
 (`entity`, `documentId`, the saved `doc`, `docstatus` (0 Draft /
 1 Submitted / 2 Cancelled, `null` for non-submittable entities),
-`workflowState`, the owner-blind `canWrite` grant from entity
-metadata, and a `reload` helper that refetches the source document).
+`workflowState`, `canWrite`, and a `reload` helper that refetches the
+source document). `canWrite` is the answer the form itself goes by: whether
+the user may change this very record, by roles, shares and record rules. It is
+`false` until the server has answered.
 Return `null` unless the action applies (wrong entity, unusable
 state, no write grant); the outlet renders nothing while no enabled
 module contributes, and makes no request itself. Run the module route
@@ -212,6 +219,12 @@ Any other error than an `ApiError` means that nobody knows what became of the
 request: there was no answer, or it broke off. For a write that must not happen
 twice use `postOnce` (see [the SDK](../authoring/sdk.md)), and `RepeatSafeUpdate`
 for changes of a record, which `updateDocument` sends with a key.
+
+If the record was anonymized before a lost answer was asked for, the API no
+longer keeps that answer. `RepeatSafeUpdate.wasErased` is true then: what your
+page still shows may be what was erased, and the record can look as it did
+before the change, so its version does not tell. Send nothing more of it until
+you have loaded the record again, and then call `forget()`.
 
 A string `body` is sent as `application/json` unless you set another
 type; `FormData` keeps the browser's multipart header. `path` must be on

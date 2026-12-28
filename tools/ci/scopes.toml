@@ -279,7 +279,9 @@ paths = ["apps/docs/**", "ARCHITECTURE.md", "README.md", "skills/**", "pnpm-lock
 [scopes.db]
 kind = "db"
 # Platform migrations and pgTAP tests; module migrations are added by discovery.
-paths = ["db/**"]
+# The recorded answers of the API that the form's tests use are compared with the
+# real ones here (apps/api/tests/test_form_answers.py).
+paths = ["db/**", "apps/web/src/test/serverAnswers.json"]
 # The scope also runs the Python database tests (`[db_tests]` below), so engine
 # and API changes retest it; erp-cli owns `erp modules install` used there,
 # and the MCP server's document tools are tested against the real API.

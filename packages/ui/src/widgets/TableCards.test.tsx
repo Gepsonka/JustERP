@@ -34,6 +34,7 @@ const NUT: Row = { id: "row-b", item: "item-nut", qty: "10", amount: "5.00", dis
 const TITLES: Record<string, string> = { "item-bolt": "Bolt M8", "item-nut": "Nut M8" };
 
 interface HarnessProps extends TableWidgetExtra {
+  def?: FieldDef;
   initial: Row[];
   onRows?: (rows: Row[]) => void;
   readOnly?: boolean;
@@ -147,6 +148,32 @@ describe("TableWidget on a phone", () => {
     expect(onRows).toHaveBeenLastCalledWith([BOLT, { qty: "3" }]);
   });
 
+  it("shows the defaults in a new row, which alone make no row", async () => {
+    const columns = LINES.options?.fields ?? [];
+    const def: FieldDef = {
+      ...LINES,
+      options: {
+        fields: columns.map((column) =>
+          column.name === "discount" ? { ...column, default: "5" } : column,
+        ),
+      },
+    };
+    const onRows = vi.fn();
+    const user = userEvent.setup();
+    render(<Harness initial={[BOLT]} onRows={onRows} def={def} />);
+
+    await user.click(screen.getByRole("button", { name: "Add row" }));
+    expect(await screen.findByRole("textbox", { name: /Discount/ })).toHaveValue("5%");
+    await user.click(screen.getByRole("button", { name: "Done" }));
+    expect(onRows).toHaveBeenLastCalledWith([BOLT]);
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await user.click(screen.getByRole("button", { name: "Add row" }));
+    await user.type(await screen.findByRole("textbox", { name: /Quantity/ }), "3");
+    await user.click(screen.getByRole("button", { name: "Done" }));
+    expect(onRows).toHaveBeenLastCalledWith([BOLT, { qty: "3", discount: "5" }]);
+  });
+
   it("moves rows without losing their identity and announces it", async () => {
     const onRows = vi.fn();
     const user = userEvent.setup();
@@ -186,7 +213,7 @@ describe("TableWidget on a phone", () => {
     expect(screen.queryByRole("button", { name: /Actions for row/ })).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /View row 1/ }));
     const sheet = await screen.findByRole("dialog");
-    expect(within(sheet).getByRole("textbox", { name: /Discount/ })).toBeDisabled();
+    expect(within(sheet).getByRole("textbox", { name: /Discount/ })).toHaveAttribute("readonly");
     expect(within(sheet).queryByRole("button", { name: "Remove" })).not.toBeInTheDocument();
   });
 
@@ -278,7 +305,9 @@ describe("TableWidget on a phone", () => {
     );
 
     await user.click(screen.getByRole("button", { name: /Edit row 1/ }));
-    expect(await screen.findByRole("textbox", { name: /Quantity/ })).toBeEnabled();
+    expect(await screen.findByRole("textbox", { name: /Quantity/ })).not.toHaveAttribute(
+      "readonly",
+    );
     expect(screen.queryByRole("textbox", { name: /Amount/ })).not.toBeInTheDocument();
     expect(screen.getByLabelText("Amount")).toHaveTextContent("$19.90");
   });

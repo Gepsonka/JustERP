@@ -18,9 +18,9 @@ import { callModuleRoute } from "./module-request.js";
  *   `1` Submitted, `2` Cancelled; `null` for non-submittable
  *   entities). `workflowState` is the approval-workflow state, when
  *   the entity runs one.
- * - `canWrite` is the owner-blind `write` grant from entity metadata
- *   (`caller_rights`); record rules and `if_owner` stay server-side,
- *   so the action still surfaces a 403 as an error.
+ * - `canWrite` says whether the user may change this document, as the form
+ *   itself goes by: roles, shares and record rules together. It is `false`
+ *   while the server has not answered.
  * - `reload` refetches the source document, so the form picks up what
  *   the action changed after the call succeeds.
  */

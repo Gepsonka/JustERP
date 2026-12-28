@@ -80,9 +80,11 @@ def test_module_provides_features_and_schedules() -> None:
     assert registrations[0][0] == "router"
     assert sorted(provided.provided) == ["compliance.anonymization", "compliance.export"]
     assert [(spec.name, fn.__name__) for spec, fn in discover_schedules(jobs)] == [
-        ("compliance.purge_expired", "purge_expired")
+        ("compliance.purge_expired", "purge_expired"),
+        ("compliance.erase_kept_records", "erase_kept_records"),
     ]
     # ``@scheduled`` stamps a job spec too (the scheduler enqueues it).
     assert [(spec.name, fn.__name__) for spec, fn in discover_jobs(jobs)] == [
-        ("compliance.purge_expired", "purge_expired")
+        ("compliance.purge_expired", "purge_expired"),
+        ("compliance.erase_kept_records", "erase_kept_records"),
     ]

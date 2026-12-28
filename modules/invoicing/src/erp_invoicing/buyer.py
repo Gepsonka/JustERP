@@ -143,6 +143,10 @@ class _Request:
         value = None if field in self.emptied else self.doc.get(field)
         return field in self.sent and text(value) != text(self.before.get(field))
 
+    def fills_in(self, field: str) -> bool:
+        """Whether the request gives the field a new value, rather than emptying it."""
+        return self.states(field) and field not in self.emptied and bool(text(self.doc.get(field)))
+
     def forget_unseen(self, *fields: str) -> None:
         """Empty those of ``fields`` that the request does not name."""
         for field in fields:
@@ -191,12 +195,16 @@ async def follow_party(
 
 
 def _take_details(request: _Request, record: Any) -> None:
-    """Take address and tax number from ``record``, unless the request states them."""
-    if any(request.states(field) for field in ADDRESS_FIELDS):
+    """Take address and tax number from ``record``, unless the request fills them in.
+
+    Empty ones state nothing: the form empties them when another customer is
+    picked, and can be saved before the new details are there.
+    """
+    if any(request.fills_in(field) for field in ADDRESS_FIELDS):
         request.forget_unseen(*ADDRESS_FIELDS, _TAX_NUMBER)
         return
     request.doc.update(invoice_address(record)[0])
-    if request.states(_TAX_NUMBER):
+    if request.fills_in(_TAX_NUMBER):
         return
     decides_tax = bool(text(request.doc.get("party_country")))
     request.doc[_TAX_NUMBER] = None if record is None or decides_tax else record.tax_id

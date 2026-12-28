@@ -23,7 +23,7 @@ export function UserPicker({
   disabled?: boolean;
 }): JSX.Element {
   const [query, setQuery] = useState("");
-  const { t, language } = useI18n();
+  const { t, language, roleLabel } = useI18n();
   const membersQuery = useTenantMembers(query);
   const options = (membersQuery.data ?? []).filter((member) => !excludeIds.includes(member.id));
 
@@ -72,7 +72,7 @@ export function UserPicker({
                 <span className="min-w-0 flex-1 truncate text-start">{member.label}</span>
                 {member.roles.length > 0 && (
                   <span className="shrink-0 text-xs text-muted-foreground">
-                    {formatList(member.roles.slice(0, 2), language)}
+                    {formatList(member.roles.slice(0, 2).map(roleLabel), language)}
                   </span>
                 )}
               </Button>

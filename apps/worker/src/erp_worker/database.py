@@ -43,13 +43,17 @@ CONNECT_SECONDS: Final = 15.0
 _CLOSE_SECONDS: Final = 5.0
 
 #: What Postgres, or a pooler before it, says when it takes nobody or sends
-#: everybody away. None of these is about the statement.
+#: everybody away. None of these is about the statement. After a failover the
+#: address may lead to a server that only reads, and while a password is changed
+#: the worker may still have the old one.
 _SENT_AWAY: Final = (
     asyncpg.PostgresConnectionError,
     asyncpg.AdminShutdownError,
     asyncpg.CrashShutdownError,
     asyncpg.CannotConnectNowError,
     asyncpg.IdleInTransactionSessionTimeoutError,
+    asyncpg.InvalidAuthorizationSpecificationError,  # a refused password as well
+    asyncpg.ReadOnlySQLTransactionError,
     asyncpg.TooManyConnectionsError,
 )
 
@@ -100,7 +104,10 @@ def pauses() -> Iterator[float]:
 
 @contextlib.asynccontextmanager
 async def open_pool(dsn: str, *, max_size: int) -> AsyncIterator[asyncpg.Pool]:
-    """A pool that connects when it is first used, so it can be opened during an outage."""
+    """A pool that connects when it is first used, so it can be opened during an outage.
+
+    It gives out no connection to a standby.
+    """
     pool = await asyncpg.create_pool(
         dsn,
         min_size=0,
@@ -108,6 +115,7 @@ async def open_pool(dsn: str, *, max_size: int) -> AsyncIterator[asyncpg.Pool]:
         # Same pooler note as the engine (ARCHITECTURE.md §6.6).
         statement_cache_size=0,
         connection_class=CheckedConnection,
+        setup=_refuse_a_standby,
     )
     try:
         yield pool
@@ -115,6 +123,15 @@ async def open_pool(dsn: str, *, max_size: int) -> AsyncIterator[asyncpg.Pool]:
         with contextlib.suppress(TimeoutError):  # it cuts them when interrupted
             async with asyncio.timeout(_CLOSE_SECONDS):
                 await pool.close()
+
+
+async def _refuse_a_standby(connection: asyncpg.pool.PoolConnectionProxy) -> None:
+    """Fail on a connection to a server that only reads, which makes the pool close it.
+
+    It would last, although the address leads to the new primary by now.
+    """
+    if getattr(connection.get_settings(), "in_hot_standby", "off") == "on":
+        raise asyncpg.ReadOnlySQLTransactionError("the database is a standby")
 
 
 class Database:

@@ -220,13 +220,22 @@ async def _delivery(admin: asyncpg.Connection, tenant_id: UUID) -> asyncpg.Recor
     return row
 
 
-async def test_success_marks_delivery_and_signs(
+async def test_success_marks_delivery_and_signs(  # noqa: PLR0917
     admin: asyncpg.Connection,
     worker: asyncpg.Connection,
     engine_pool: asyncpg.Pool,
     seed: dict[str, Any],
     receiver: str,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    threads: list[str] = []
+    send = webhooks.deliver_checked
+
+    def noted(*args: Any, **kwargs: Any) -> tuple[int, bytes]:
+        threads.append(threading.current_thread().name)
+        return send(*args, **kwargs)
+
+    monkeypatch.setattr(webhooks, "deliver_checked", noted)
     tenant_id, _ = await _make_subscription(admin, seed, receiver)
     event_id, document_id = uuid.uuid4(), uuid.uuid4()
     body = {
@@ -266,6 +275,8 @@ async def test_success_marks_delivery_and_signs(
     assert seen["delivery"]
     row = await _delivery(admin, tenant_id)
     assert (row["status"], row["attempts"], row["last_status_code"]) == ("succeeded", 1, 200)
+    # Not in those that mail, prints and storage share.
+    assert [name.split("_")[0] for name in threads] == ["webhook"]
 
 
 async def test_receiver_sample_verifies_worker_delivery(

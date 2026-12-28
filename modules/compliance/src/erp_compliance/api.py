@@ -55,6 +55,7 @@ from erp_compliance.anonymize import (
     files_left,
     sanitize_scope,
 )
+from erp_compliance.copies import modules_off
 from erp_compliance.service import (
     ExportCancelled,
     run_full_export,
@@ -573,6 +574,7 @@ async def preview_anonymization(
         **stored,
         "record": await describe_record(engine, scope),
         "files_left": await files_left(engine),
+        "modules_off": await modules_off(engine),
     }
 
 

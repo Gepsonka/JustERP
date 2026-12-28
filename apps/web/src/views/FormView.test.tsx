@@ -179,6 +179,12 @@ describe("<FormView>", () => {
     expect(await screen.findByLabelText("Loading activity…")).toBeInTheDocument();
   });
 
+  it("titles a new form in the user's language", async () => {
+    useBackend();
+    renderWithProviders(<FormView entity={ENTITY} documentId={null} />, { language: "hu" });
+    expect(await screen.findByRole("heading", { name: "Új Customer" })).toBeInTheDocument();
+  });
+
   it("titles a new form and an existing record", async () => {
     useBackend();
     const { unmount } = renderForm();
