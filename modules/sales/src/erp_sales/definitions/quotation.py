@@ -1,4 +1,20 @@
-from erp_core.definitions import Currency, Data, Date, Entity, Link, Naming, Rows, Select, Text
+from erp_core.definitions import (
+    Columns,
+    Currency,
+    Data,
+    Date,
+    Entity,
+    FormView,
+    Link,
+    ListView,
+    Naming,
+    Rows,
+    Section,
+    Select,
+    Tab,
+    Text,
+    descending,
+)
 
 
 class Quotation(Entity):
@@ -37,3 +53,37 @@ class Quotation(Entity):
     tax_total = Currency(currency_field="currency_code")
     grand_total = Currency(in_list_view=True, currency_field="currency_code")
     notes = Text()
+
+
+class QuotationForm(FormView):
+    entity = Quotation
+
+    tab_details = Tab("Details")
+    sec_main = Section(
+        Quotation.customer,
+        Quotation.valid_until,
+        Quotation.currency_code,
+        Quotation.status,
+        columns=2,
+    )
+    sec_lines = Section(Quotation.lines, label="Lines")
+    sec_totals = Section(
+        Quotation.subtotal,
+        Quotation.discount_total,
+        Quotation.tax_total,
+        Quotation.grand_total,
+        label="Totals",
+    )
+    sec_notes = Section(Quotation.notes, label="Notes")
+
+
+class QuotationList(ListView):
+    entity = Quotation
+
+    tbl_quotations = Columns(
+        Quotation.customer,
+        Quotation.valid_until,
+        Quotation.status,
+        Quotation.grand_total,
+        sort=descending("modified_at"),
+    )

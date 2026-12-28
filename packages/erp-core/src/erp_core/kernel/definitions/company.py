@@ -1,4 +1,4 @@
-from erp_core.definitions import Data, Entity, Naming, Text
+from erp_core.definitions import Data, Entity, FormView, Naming, Section, Text
 
 
 class Company(Entity):
@@ -65,3 +65,31 @@ class Company(Entity):
         "ck_company_phone_length": "char_length(phone) <= 50",
         "ck_company_website_length": "char_length(website) <= 200",
     }
+
+
+class CompanyForm(FormView):
+    """Company form (issue #527): what every document needs first, then what the documents show
+    about the company. Nothing below the name is required.
+    """
+
+    entity = Company
+
+    sec_main = Section(
+        Company.company_name, Company.country, Company.language, Company.currency, columns=2
+    )
+    sec_address = Section(
+        Company.address_line1,
+        Company.address_line2,
+        Company.postal_code,
+        Company.city,
+        label="Address",
+        columns=2,
+    )
+    sec_numbers = Section(
+        Company.tax_id,
+        Company.vat_id,
+        Company.registration_number,
+        label="Tax and registration",
+        columns=2,
+    )
+    sec_contact = Section(Company.email, Company.phone, Company.website, label="Contact", columns=2)

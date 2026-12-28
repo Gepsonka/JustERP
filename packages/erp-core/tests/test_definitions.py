@@ -507,7 +507,7 @@ def test_files_share_values_and_mixins_are_refused(tmp_path: Path) -> None:
     )
     [found] = _load(tmp_path, shared=shared, a=using).entities
     assert found.definition.to_json()["fields"][0]["options"] == {"choices": ["a", "b"]}
-    with pytest.raises(DefinitionError, match="has one base class, Entity, Table or EntityPatch"):
+    with pytest.raises(DefinitionError, match="has one base class: Entity, Table, EntityPatch"):
         _load(tmp_path, shared=shared, a=f"{using}\n\nclass B(A):\n    pass\n")
 
 

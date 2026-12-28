@@ -1,15 +1,21 @@
 from erp_core.definitions import (
     Check,
+    Columns,
     Date,
     DateTime,
     Entity,
+    FormView,
     Index,
     Int,
     Link,
+    ListView,
     LongText,
     Naming,
+    Section,
     Select,
     Stored,
+    Tab,
+    descending,
 )
 
 from .rate_settings import PROBLEMS, PROVIDERS
@@ -128,3 +134,47 @@ class RateFetch(Entity):
             where="started_by = 'Schedule' AND deleted_at IS NULL",
         ),
     ]
+
+
+class RateFetchForm(FormView):
+    entity = RateFetch
+
+    tab_details = Tab("Details")
+    sec_main = Section(
+        RateFetch.company,
+        RateFetch.accept_changes,
+        RateFetch.started_by,
+        RateFetch.status,
+        RateFetch.problem,
+        RateFetch.provider,
+        RateFetch.rate_type,
+        RateFetch.expected_date,
+        RateFetch.latest_date,
+        RateFetch.finished_at,
+        RateFetch.next_attempt_at,
+        RateFetch.attempts,
+        RateFetch.affected_currencies,
+        RateFetch.rates_added,
+        RateFetch.rates_corrected,
+        RateFetch.rates_unchanged,
+        RateFetch.rates_kept,
+        RateFetch.unquoted_currencies,
+        RateFetch.details,
+        columns=2,
+    )
+
+
+class RateFetchList(ListView):
+    entity = RateFetch
+
+    tbl_rate_fetch = Columns(
+        RateFetch.company,
+        RateFetch.status,
+        RateFetch.problem,
+        RateFetch.provider,
+        RateFetch.expected_date,
+        RateFetch.latest_date,
+        RateFetch.started_by,
+        RateFetch.finished_at,
+        sort=descending("modified_at"),
+    )

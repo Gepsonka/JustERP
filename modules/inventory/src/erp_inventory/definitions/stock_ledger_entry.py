@@ -1,4 +1,13 @@
-from erp_core.definitions import Entity, Index, Ledger, Link, Quantity
+from erp_core.definitions import (
+    Columns,
+    Entity,
+    Index,
+    Ledger,
+    Link,
+    ListView,
+    Quantity,
+    descending,
+)
 
 
 class StockLedgerEntry(Entity):
@@ -20,3 +29,18 @@ class StockLedgerEntry(Entity):
     qty = Quantity(label="Quantity", required=True, in_list_view=True)
 
     indexes = [Index("ix_stock_ledger_entry_dims", "warehouse", "item")]
+
+
+class StockLedgerEntryList(ListView):
+    """The append-only ledger for auditors. No form view — entries are posted by submitting a
+    Stock Entry and reversed by cancelling it, never edited.
+    """
+
+    entity = StockLedgerEntry
+
+    tbl_stock_ledger = Columns(
+        StockLedgerEntry.warehouse,
+        StockLedgerEntry.item,
+        StockLedgerEntry.qty,
+        sort=descending("modified_at"),
+    )

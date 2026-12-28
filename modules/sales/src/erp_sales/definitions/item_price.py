@@ -1,4 +1,18 @@
-from erp_core.definitions import Currency, Data, Date, Entity, Index, Link, Naming
+from erp_core.definitions import (
+    Columns,
+    Currency,
+    Data,
+    Date,
+    Entity,
+    FormView,
+    Index,
+    Link,
+    ListView,
+    Naming,
+    Section,
+    Tab,
+    descending,
+)
 
 
 class ItemPrice(Entity):
@@ -45,3 +59,29 @@ class ItemPrice(Entity):
         # The pricing lookup: the latest start on or before the pricing date.
         Index("ix_item_price_lookup", "item", "currency_code", "valid_from"),
     ]
+
+
+class ItemPriceForm(FormView):
+    entity = ItemPrice
+
+    tab_details = Tab("Details")
+    sec_main = Section(
+        ItemPrice.item,
+        ItemPrice.currency_code,
+        ItemPrice.price,
+        ItemPrice.valid_from,
+        ItemPrice.valid_until,
+        columns=2,
+    )
+
+
+class ItemPriceList(ListView):
+    entity = ItemPrice
+
+    tbl_item_prices = Columns(
+        ItemPrice.item,
+        ItemPrice.currency_code,
+        ItemPrice.price,
+        ItemPrice.valid_from,
+        sort=descending("modified_at"),
+    )

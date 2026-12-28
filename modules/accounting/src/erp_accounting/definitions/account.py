@@ -1,4 +1,17 @@
-from erp_core.definitions import Check, Data, Entity, Link, Naming, Select, Tree
+from erp_core.definitions import (
+    Check,
+    Columns,
+    Data,
+    Entity,
+    FormView,
+    Link,
+    ListView,
+    Naming,
+    Section,
+    Select,
+    Tab,
+    Tree,
+)
 
 
 class Account(Entity):
@@ -58,4 +71,35 @@ class Account(Entity):
         label="Seeded",
         read_only=True,
         description="True for the accounts this module seeds on install",
+    )
+
+
+class AccountForm(FormView):
+    entity = Account
+
+    tab_details = Tab("Details")
+    sec_main = Section(
+        Account.account_code,
+        Account.account_name,
+        Account.root_type,
+        Account.account_type,
+        Account.parent_account,
+        Account.is_group,
+        Account.currency,
+        Account.disabled,
+        columns=2,
+    )
+
+
+class AccountList(ListView):
+    entity = Account
+
+    tbl_accounts = Columns(
+        Account.account_code,
+        Account.account_name,
+        Account.root_type,
+        Account.account_type,
+        Account.is_group,
+        Account.disabled,
+        sort=Account.account_code,
     )

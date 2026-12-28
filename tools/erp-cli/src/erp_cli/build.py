@@ -1224,7 +1224,7 @@ def check_metadata(fetched: dict[str, FetchedModule]) -> None:
     entities: set[str] = set()
     definitions: dict[str, dict[str, Any]] = {}
     entity_patches: list[Shipped[EntityPatchDefinition]] = []
-    views: dict[str, Path] = {}
+    views: set[str] = set()
     for name in sorted(fetched):
         source_dir = fetched[name].source_dir
         try:
@@ -1237,23 +1237,7 @@ def check_metadata(fetched: dict[str, FetchedModule]) -> None:
         for table in shipped.tables:
             definitions[table.definition.key] = table.definition.to_json()
         entity_patches += shipped.patches
-        for view_file in sorted((source_dir / "metadata" / "views").glob("*.yaml")):
-            data = _read_yaml_mapping(view_file, what="View metadata")
-            view = data.get("view")
-            if not isinstance(view, str) or not view:
-                raise BuildError(
-                    f"View metadata {view_file} must set 'view' to a non-empty string."
-                )
-            owner = data.get("module")
-            if owner is not None and owner != name:
-                raise BuildError(
-                    f"View metadata {view_file} declares module '{owner}' "
-                    f"but lives in module '{name}'."
-                )
-            key = f"{name}.{view}"
-            if key in views:
-                raise BuildError(f"View {key} is defined twice ({views[key]} and {view_file}).")
-            views[key] = view_file
+        views.update(view.definition.key for view in shipped.views)
     for manifest in _load_fetched_manifests(fetched).values():
         try:
             check_module_links(manifest, definitions)

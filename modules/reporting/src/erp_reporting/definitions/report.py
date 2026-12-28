@@ -1,4 +1,16 @@
-from erp_core.definitions import Data, Entity, Json, Naming, Select, Stored
+from erp_core.definitions import (
+    Columns,
+    Data,
+    Entity,
+    FormView,
+    Json,
+    ListView,
+    Naming,
+    Section,
+    Select,
+    Stored,
+    descending,
+)
 
 
 class Report(Entity):
@@ -45,3 +57,19 @@ class Report(Entity):
             "OR (kind = 'builder' AND query_name IS NULL)\n"
         ),
     }
+
+
+class ReportForm(FormView):
+    """The definition itself is edited in the report builder page, not in the raw form."""
+
+    entity = Report
+
+    s_main = Section(Report.title, Report.kind, Report.entity_key, Report.query_name)
+
+
+class ReportList(ListView):
+    entity = Report
+
+    tbl_reports = Columns(
+        Report.title, Report.kind, Report.entity_key, sort=descending("modified_at")
+    )

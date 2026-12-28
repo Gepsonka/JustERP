@@ -1,15 +1,21 @@
 from erp_core.definitions import (
     Check,
+    Columns,
     Data,
     Date,
     DateTime,
     Decimal,
     Entity,
+    FormView,
     Index,
     Int,
     Link,
+    ListView,
     Naming,
+    Section,
     Select,
+    Tab,
+    descending,
 )
 
 from .rate_settings import PROVIDERS
@@ -91,3 +97,45 @@ class FetchedRate(Entity):
             where="deleted_at IS NULL",
         ),
     ]
+
+
+class FetchedRateForm(FormView):
+    entity = FetchedRate
+
+    tab_details = Tab("Details")
+    sec_main = Section(
+        FetchedRate.from_currency,
+        FetchedRate.to_currency,
+        FetchedRate.rate_date,
+        FetchedRate.rate,
+        columns=2,
+    )
+    sec_origin = Section(
+        FetchedRate.provider,
+        FetchedRate.rate_type,
+        FetchedRate.published,
+        FetchedRate.method,
+        FetchedRate.fetched_at,
+        FetchedRate.replaced_by_person,
+        FetchedRate.currency_rate,
+        FetchedRate.rate_fetch,
+        label="Origin",
+        columns=2,
+    )
+
+
+class FetchedRateList(ListView):
+    entity = FetchedRate
+
+    tbl_fetched_rate = Columns(
+        FetchedRate.from_currency,
+        FetchedRate.to_currency,
+        FetchedRate.rate_date,
+        FetchedRate.rate,
+        FetchedRate.provider,
+        FetchedRate.method,
+        FetchedRate.published,
+        FetchedRate.fetched_at,
+        FetchedRate.replaced_by_person,
+        sort=descending(FetchedRate.rate_date),
+    )

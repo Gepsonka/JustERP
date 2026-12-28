@@ -1,4 +1,4 @@
-from erp_core.definitions import Check, Data, Entity, Link
+from erp_core.definitions import Check, Data, Entity, FormView, Link, Section
 
 
 class TaxSettings(Entity):
@@ -35,4 +35,16 @@ class TaxSettings(Entity):
             "Debited by purchase VAT and reverse charge; falls back to Invoice Settings then the"
             " chart"
         ),
+    )
+
+
+class TaxSettingsForm(FormView):
+    entity = TaxSettings
+
+    sec_defaults = Section(TaxSettings.default_category, TaxSettings.allow_line_override, columns=2)
+    sec_accounts = Section(
+        TaxSettings.output_tax_account,
+        TaxSettings.input_tax_account,
+        label="VAT accounts",
+        columns=2,
     )

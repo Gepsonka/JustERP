@@ -1,4 +1,16 @@
-from erp_core.definitions import Decimal, Entity, Index, Link, Naming
+from erp_core.definitions import (
+    Columns,
+    Decimal,
+    Entity,
+    FormView,
+    Index,
+    Link,
+    ListView,
+    Naming,
+    Section,
+    Tab,
+    descending,
+)
 
 
 class UomConversion(Entity):
@@ -39,3 +51,23 @@ class UomConversion(Entity):
             where="deleted_at IS NULL",
         ),
     ]
+
+
+class UomConversionForm(FormView):
+    entity = UomConversion
+
+    tab_details = Tab("Details")
+    sec_main = Section(
+        UomConversion.from_uom, UomConversion.to_uom, UomConversion.factor, columns=2
+    )
+
+
+class UomConversionList(ListView):
+    entity = UomConversion
+
+    tbl_uom_conversions = Columns(
+        UomConversion.from_uom,
+        UomConversion.to_uom,
+        UomConversion.factor,
+        sort=descending("modified_at"),
+    )

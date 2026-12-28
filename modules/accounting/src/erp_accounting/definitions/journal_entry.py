@@ -1,4 +1,18 @@
-from erp_core.definitions import Check, Date, Entity, Link, Naming, Rows, Text
+from erp_core.definitions import (
+    Check,
+    Columns,
+    Date,
+    Entity,
+    FormView,
+    Link,
+    ListView,
+    Naming,
+    Rows,
+    Section,
+    Tab,
+    Text,
+    descending,
+)
 
 
 class JournalEntry(Entity):
@@ -28,3 +42,32 @@ class JournalEntry(Entity):
         in_filter=True,
     )
     lines = Rows("accounting.JournalEntryLine")
+
+
+class JournalEntryForm(FormView):
+    """The `lines` table field carries the balanced debit/credit legs; they freeze once the
+    entry is submitted.
+    """
+
+    entity = JournalEntry
+
+    tab_details = Tab("Details")
+    sec_main = Section(
+        JournalEntry.posting_date,
+        JournalEntry.fiscal_year,
+        JournalEntry.is_closing_entry,
+        columns=2,
+    )
+    sec_lines = Section(JournalEntry.lines, label="Lines")
+    sec_notes = Section(JournalEntry.remarks, label="Notes")
+
+
+class JournalEntryList(ListView):
+    entity = JournalEntry
+
+    tbl_journal_entries = Columns(
+        JournalEntry.posting_date,
+        JournalEntry.is_closing_entry,
+        JournalEntry.remarks,
+        sort=descending(JournalEntry.posting_date),
+    )

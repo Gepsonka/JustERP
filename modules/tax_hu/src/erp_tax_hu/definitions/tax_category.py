@@ -1,4 +1,16 @@
-from erp_core.definitions import Check, Data, Entity, Index, Naming, Select, expression
+from erp_core.definitions import (
+    Check,
+    Columns,
+    Data,
+    Entity,
+    FormView,
+    Index,
+    ListView,
+    Naming,
+    Section,
+    Select,
+    expression,
+)
 
 
 class TaxCategory(Entity):
@@ -36,3 +48,24 @@ class TaxCategory(Entity):
     )
 
     indexes = [Index("ux_tax_category_code", expression("lower(code)"), unique=True)]
+
+
+class TaxCategoryForm(FormView):
+    entity = TaxCategory
+
+    sec_category = Section(
+        TaxCategory.code,
+        TaxCategory.treatment,
+        TaxCategory.exemption_reason,
+        TaxCategory.active,
+        TaxCategory.is_system,
+        columns=2,
+    )
+
+
+class TaxCategoryList(ListView):
+    entity = TaxCategory
+
+    tbl_tax_categories = Columns(
+        "name", TaxCategory.code, TaxCategory.treatment, TaxCategory.active
+    )

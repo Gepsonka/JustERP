@@ -1,14 +1,21 @@
 from erp_core.definitions import (
     Check,
+    Columns,
     Data,
     Entity,
+    FormView,
     Index,
     Int,
+    ListView,
     LongText,
     Naming,
+    Place,
+    Section,
     Select,
     Stored,
+    Tab,
     column,
+    descending,
 )
 
 
@@ -109,3 +116,60 @@ class PrintFormat(Entity):
             where="shipped_key IS NOT NULL AND deleted_at IS NULL",
         ),
     ]
+
+
+class PrintFormatForm(FormView):
+    """The template itself is edited in the print format editor (live preview), which writes
+    back to the same fields.
+    """
+
+    entity = PrintFormat
+
+    tab_details = Tab("Details")
+    sec_main = Section(
+        PrintFormat.title,
+        PrintFormat.entity_key,
+        PrintFormat.paper_size,
+        PrintFormat.orientation,
+        PrintFormat.is_default,
+        PrintFormat.disabled,
+        columns=2,
+    )
+    sec_margins = Section(
+        Place(PrintFormat.margin_top_mm, id="f_margin_top"),
+        Place(PrintFormat.margin_bottom_mm, id="f_margin_bottom"),
+        Place(PrintFormat.margin_left_mm, id="f_margin_left"),
+        Place(PrintFormat.margin_right_mm, id="f_margin_right"),
+        label="Margins (mm)",
+        columns=4,
+    )
+    sec_page = Section(
+        Place(PrintFormat.custom_width_mm, id="f_custom_width"),
+        Place(PrintFormat.custom_height_mm, id="f_custom_height"),
+        Place(PrintFormat.show_page_numbers, id="f_show_numbers"),
+        PrintFormat.show_watermark,
+        label="Page setup",
+        columns=2,
+    )
+    sec_template = Section(
+        PrintFormat.template,
+        PrintFormat.header_html,
+        PrintFormat.footer_html,
+        Place(PrintFormat.header_first_page_html, id="f_header_first"),
+        Place(PrintFormat.footer_first_page_html, id="f_footer_first"),
+        label="Template",
+    )
+
+
+class PrintFormatList(ListView):
+    entity = PrintFormat
+
+    tbl_print_formats = Columns(
+        PrintFormat.title,
+        PrintFormat.entity_key,
+        PrintFormat.paper_size,
+        PrintFormat.orientation,
+        PrintFormat.is_default,
+        PrintFormat.disabled,
+        sort=descending("modified_at"),
+    )

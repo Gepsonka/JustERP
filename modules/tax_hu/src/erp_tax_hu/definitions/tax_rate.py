@@ -1,12 +1,16 @@
 from erp_core.definitions import (
     Check,
+    Columns,
     Data,
     Date,
     Entity,
+    FormView,
     Index,
     Link,
+    ListView,
     Naming,
     Percent,
+    Section,
     Stored,
     descending,
 )
@@ -57,3 +61,26 @@ class TaxRate(Entity):
             where="active AND deleted_at IS NULL",
         ),
     ]
+
+
+class TaxRateForm(FormView):
+    entity = TaxRate
+
+    sec_rate = Section(
+        TaxRate.code,
+        TaxRate.category,
+        TaxRate.rate,
+        TaxRate.valid_from,
+        TaxRate.valid_to,
+        TaxRate.active,
+        TaxRate.is_system,
+        columns=2,
+    )
+
+
+class TaxRateList(ListView):
+    entity = TaxRate
+
+    tbl_tax_rates = Columns(
+        "name", TaxRate.code, TaxRate.rate, TaxRate.valid_from, TaxRate.valid_to, TaxRate.active
+    )

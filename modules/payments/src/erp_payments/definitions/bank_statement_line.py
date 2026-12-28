@@ -1,4 +1,19 @@
-from erp_core.definitions import Currency, Data, Date, Entity, Index, Link, Naming, Select, Stored
+from erp_core.definitions import (
+    Columns,
+    Currency,
+    Data,
+    Date,
+    Entity,
+    FormView,
+    Index,
+    Link,
+    ListView,
+    Naming,
+    Section,
+    Select,
+    Stored,
+    descending,
+)
 
 
 class BankStatementLine(Entity):
@@ -62,3 +77,35 @@ class BankStatementLine(Entity):
         ),
         Index("ix_bank_statement_line_status", "statement", "status"),
     ]
+
+
+class BankStatementLineForm(FormView):
+    entity = BankStatementLine
+
+    sec_main = Section(
+        BankStatementLine.statement,
+        BankStatementLine.bank_account,
+        BankStatementLine.line_date,
+        BankStatementLine.description_,
+        BankStatementLine.amount,
+        BankStatementLine.currency_code,
+        BankStatementLine.reference,
+        BankStatementLine.status,
+        BankStatementLine.payment_entry,
+        BankStatementLine.matched_amount,
+        columns=2,
+    )
+
+
+class BankStatementLineList(ListView):
+    entity = BankStatementLine
+
+    tbl_bank_statement_lines = Columns(
+        BankStatementLine.line_date,
+        BankStatementLine.description_,
+        BankStatementLine.reference,
+        BankStatementLine.amount,
+        BankStatementLine.status,
+        BankStatementLine.payment_entry,
+        sort=descending(BankStatementLine.line_date),
+    )

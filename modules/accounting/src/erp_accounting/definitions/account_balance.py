@@ -1,4 +1,4 @@
-from erp_core.definitions import Decimal, Entity, Link
+from erp_core.definitions import Columns, Decimal, Entity, Link, ListView, descending
 
 
 class AccountBalance(Entity):
@@ -18,3 +18,18 @@ class AccountBalance(Entity):
     account = Link("accounting.Account", read_only=True, in_list_view=True, in_filter=True)
     debit = Decimal(read_only=True, in_list_view=True, company_currency=True)
     credit = Decimal(read_only=True, in_list_view=True, company_currency=True)
+
+
+class AccountBalanceList(ListView):
+    """The read-only general-ledger balance cache. No form view — balances are rebuilt from the
+    ledger, never edited.
+    """
+
+    entity = AccountBalance
+
+    tbl_account_balances = Columns(
+        AccountBalance.account,
+        AccountBalance.debit,
+        AccountBalance.credit,
+        sort=descending("modified_at"),
+    )

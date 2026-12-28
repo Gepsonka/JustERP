@@ -1,4 +1,15 @@
-from erp_core.definitions import Data, Entity, Json, Naming, Stored
+from erp_core.definitions import (
+    Columns,
+    Data,
+    Entity,
+    FormView,
+    Json,
+    ListView,
+    Naming,
+    Section,
+    Stored,
+    descending,
+)
 
 
 class Dashboard(Entity):
@@ -25,3 +36,17 @@ class Dashboard(Entity):
         "ck_dashboard_layout_object": "jsonb_typeof(layout) = 'object'",
         "ck_dashboard_allowed_roles_array": "jsonb_typeof(allowed_roles) = 'array'",
     }
+
+
+class DashboardForm(FormView):
+    """The widget layout is edited in the dashboard page, not in the raw form."""
+
+    entity = Dashboard
+
+    s_main = Section(Dashboard.title)
+
+
+class DashboardList(ListView):
+    entity = Dashboard
+
+    tbl_dashboards = Columns(Dashboard.title, sort=descending("modified_at"))

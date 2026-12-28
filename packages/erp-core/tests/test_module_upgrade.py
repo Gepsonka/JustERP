@@ -192,9 +192,7 @@ def _write_module(
             f"entity: {module}.Widget\n"
             "type: kanban\n"
             "layout:\n"
-            "  - board: { id: kb_main }\n"
-            "    children:\n"
-            "      - card: { id: k_title, field: title }\n"
+            "  - kanban: { id: kb_main, group_by: title }\n"
         )
     (base / "metadata" / "permissions.yaml").write_text(
         "permissions:\n"

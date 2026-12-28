@@ -1,4 +1,4 @@
-"""The one reader of shipped entities, tables and entity patches (ADR 0015).
+"""The one reader of shipped entities, tables, entity patches and views (ADR 0015).
 
 A module describes them in Python, in ``src/<package>/definitions/``. Until the
 last one is converted (epic #567), a module may still have YAML files under
@@ -29,11 +29,13 @@ from typing import Final, override
 from erp_core.definitions.classes import LINES, Declared, Lines
 from erp_core.definitions.entity import Entity, EntityDefinition
 from erp_core.definitions.errors import DefinitionError
-from erp_core.definitions.model import Definition
+from erp_core.definitions.fields import Field
+from erp_core.definitions.model import Definition, suggestion
 from erp_core.definitions.parts import Origin, origin_of
 from erp_core.definitions.patch import EntityPatch, EntityPatchDefinition
 from erp_core.definitions.purity import NO_FOLDERS, Names, impurities, names_of, unused_names
 from erp_core.definitions.table import Table, TableDefinition
+from erp_core.definitions.views import View, ViewDefinition
 from erp_core.definitions.yaml_files import yaml_files
 from erp_core.kernel import KERNEL_NAME
 
@@ -49,7 +51,7 @@ __all__ = [
     "read_source",
 ]
 
-type _Class = type[Entity | Table | EntityPatch]
+type _Class = type[Entity | Table | EntityPatch | View]
 
 _KERNEL: Final = Path(__file__).resolve().parents[1] / "kernel"
 _counter = itertools.count()
@@ -82,6 +84,7 @@ class Definitions:
     entities: tuple[Shipped[EntityDefinition], ...] = ()
     tables: tuple[Shipped[TableDefinition], ...] = ()
     patches: tuple[Shipped[EntityPatchDefinition], ...] = ()
+    views: tuple[Shipped[ViewDefinition], ...] = ()
 
 
 def module_folders(module: str, module_dir: Path) -> DefinitionFolders:
@@ -109,7 +112,7 @@ def file_name(entity: str) -> str:
 
 
 def load_definitions(folders: DefinitionFolders) -> Definitions:
-    """Every entity, table and entity patch, checked.
+    """Every entity, table, entity patch and view, checked.
 
     Raises :class:`DefinitionError` naming the file, the line and the field.
     """
@@ -119,12 +122,14 @@ def load_definitions(folders: DefinitionFolders) -> Definitions:
             entities=tuple(_from_yaml(EntityDefinition, folders.metadata, "entities")),
             tables=tuple(_from_yaml(TableDefinition, folders.metadata, "tables")),
             patches=tuple(_from_yaml(EntityPatchDefinition, folders.metadata, "patches")),
+            views=tuple(_from_yaml(ViewDefinition, folders.metadata, "views")),
         )
     else:
         result = Definitions(
             entities=tuple(_shipped(EntityDefinition, classes)),
             tables=tuple(_shipped(TableDefinition, classes)),
             patches=tuple(_shipped(EntityPatchDefinition, classes)),
+            views=tuple(_shipped(ViewDefinition, classes)),
         )
     _check_names(folders.module, result)
     return result
@@ -147,10 +152,10 @@ def _classes(folders: DefinitionFolders) -> list[_Class] | None:
     files = sorted(folders.code.glob("*.py"))
     if not files:
         return None
-    for kind in ("entities", "tables", "patches"):
+    for kind in ("entities", "tables", "patches", "views"):
         for leftover, _ in yaml_files(folders.metadata, kind):
             raise DefinitionError(
-                f"{leftover}: the module describes its entities and tables in {folders.code};"
+                f"{leftover}: the module describes its data and its views in {folders.code};"
                 " convert this file or delete it, both at once are not possible"
             )
     return _run(folders.code, files)
@@ -175,6 +180,7 @@ def _check_names(module: str, found: Definitions) -> None:
     owned = [
         *((item.definition.key, item.source, "entity") for item in found.entities),
         *((item.definition.key, item.source, "table") for item in found.tables),
+        *((item.definition.key, item.source, "view") for item in found.views),
     ]
     for key, source, kind in owned:
         if key.partition(".")[0] != module:
@@ -213,7 +219,7 @@ def _classes_of(package: str, files: dict[str, _Checked], folder: Path) -> list[
                 for value in vars(module).values()
                 if isinstance(value, type)
                 and value.__module__ == name
-                and issubclass(value, Entity | Table | EntityPatch)
+                and issubclass(value, Entity | Table | EntityPatch | View)
             ]
     names = {name.rpartition(".")[2]: file.names for name, file in files.items()}
     if unused := unused_names(names):
@@ -247,7 +253,7 @@ def _checked(text: str, file: str) -> _Checked:
         lines = _lines(tree)
         names = names_of(tree)
         # Docstrings describe tables, so they stay even with `python -OO`.
-        guarded = ast.fix_missing_locations(_PlainTexts().visit(tree))
+        guarded = ast.fix_missing_locations(_Guards().visit(tree))
         code = compile(guarded, file, "exec", dont_inherit=True, optimize=0)
     except (SyntaxError, ValueError, RecursionError, MemoryError) as error:
         line = getattr(error, "lineno", None) or 1
@@ -288,11 +294,12 @@ def _entry_lines(value: ast.expr) -> list[int]:
     return [entry.lineno for entry in written] if len(written) == len(entries) else []
 
 
-class _PlainTexts(ast.NodeTransformer):
-    """Lets an f-string hold only plain values.
+class _Guards(ast.NodeTransformer):
+    """Checks while a file runs what cannot be seen in its text.
 
-    Everything else, such as a class or a list of fields, has a text that can
-    differ from process to process.
+    An f-string holds only plain values: everything else, such as a class or a
+    list of fields, has a text that can differ from process to process. And an
+    entity has no attributes but its fields.
     """
 
     @override
@@ -302,9 +309,16 @@ class _PlainTexts(ast.NodeTransformer):
         node.value = ast.copy_location(ast.Call(check, [node.value], []), node.value)
         return node
 
+    @override
+    def visit_Attribute(self, node: ast.Attribute) -> ast.AST:
+        self.generic_visit(node)
+        check = ast.Name(_MEMBER, ast.Load())
+        return ast.copy_location(ast.Call(check, [node.value, ast.Constant(node.attr)], []), node)
 
-#: The global name of :func:`_plain`, which no file can use itself.
+
+#: The global names of :func:`_plain` and :func:`_member`, which no file can use itself.
 _PLAIN: Final = "__plain__"
+_MEMBER: Final = "__member__"
 
 
 def _plain(value: object) -> object:
@@ -314,6 +328,19 @@ def _plain(value: object) -> object:
             f" not a {type(value).__name__}"
         )
     return value
+
+
+def _member(owner: object, name: str) -> object:
+    """``SalesOrder.customer``, or ``column.Text``."""
+    if isinstance(owner, ModuleType):
+        return getattr(owner, name)
+    if not (isinstance(owner, type) and issubclass(owner, Entity)):
+        raise DefinitionError(f"{_caller_line()}: only entities have fields: {name!r}")
+    fields = {key: value for key, value in vars(owner).items() if isinstance(value, Field)}
+    if name not in fields:
+        close = suggestion(name, fields)
+        raise DefinitionError(f"{_caller_line()}: {owner.__name__} has no field {name!r}{close}")
+    return fields[name]
 
 
 def _caller_line() -> Origin:
@@ -376,5 +403,5 @@ class _Finder(MetaPathFinder, Loader):
     @override
     def exec_module(self, module: ModuleType) -> None:
         file = self._files[module.__name__]
-        vars(module).update({LINES: file.lines, _PLAIN: _plain})
+        vars(module).update({LINES: file.lines, _PLAIN: _plain, _MEMBER: _member})
         exec(file.code, vars(module))  # noqa: S102 checked by impurities()

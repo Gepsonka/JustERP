@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Unpack, override
 
+from erp_core.definitions.fields import Field
 from erp_core.definitions.options import IndexArgs, IndexPart
 from erp_core.definitions.parts import frozen_text, thawed
 
@@ -38,9 +39,9 @@ class Index:
         return f"Index({self._text})"
 
 
-def descending(column: str) -> IndexPart:
-    """A column of an index in descending order."""
-    return {"column": column, "descending": True}
+def descending(column: str | Field) -> IndexPart:
+    """A column in descending order, in an index or as the order of a list."""
+    return {"column": column.name if isinstance(column, Field) else column, "descending": True}
 
 
 def expression(sql: str) -> IndexPart:

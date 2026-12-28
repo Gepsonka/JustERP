@@ -148,7 +148,8 @@ def test_load_rejects_view_for_unknown_entity(tmp_path: Path) -> None:
         "entity: Thing\nmodule: testmod\ntable: testmod.thing\nlabel: Thing\nfields: []\n"
     )
     (module_dir / "metadata" / "views" / "thing.form.yaml").write_text(
-        "view: Thing.form\nentity: testmod.Missing\ntype: form\nlayout: []\n"
+        "view: Missing.form\nentity: testmod.Missing\ntype: form\n"
+        "layout: [{ section: { id: sec_main } }]\n"
     )
     with pytest.raises(MetadataValidationError, match="unknown entity"):
         load_module_metadata("testmod", tmp_path)
@@ -429,7 +430,7 @@ def test_load_checks_the_columns_a_form_chooses(
         "{ name: lines, type: table, target: testmod.Line, storage: virtual }",
     )
     (module_dir / "metadata" / "views" / "order.form.yaml").write_text(
-        "view: Order.form\nentity: Order\ntype: form\nlayout:\n"
+        "view: Order.form\nentity: testmod.Order\ntype: form\nlayout:\n"
         "  - section: { id: s }\n    children:\n"
         f"      - field: {{ id: f, field: {table} }}\n"
         f"        children: [{{ column: {column} }}]\n"

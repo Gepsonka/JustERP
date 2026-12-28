@@ -1,12 +1,16 @@
 from erp_core.definitions import (
+    Columns,
     Currency,
     Data,
     Date,
     DateTime,
     Entity,
+    FormView,
     Index,
     Link,
+    ListView,
     Naming,
+    Section,
     Stored,
     descending,
 )
@@ -59,3 +63,32 @@ class BankStatement(Entity):
         ),
         Index("ix_bank_statement_date", "bank_account", descending("statement_date")),
     ]
+
+
+class BankStatementForm(FormView):
+    entity = BankStatement
+
+    sec_main = Section(
+        BankStatement.bank_account,
+        BankStatement.statement_date,
+        BankStatement.period_start,
+        BankStatement.period_end,
+        BankStatement.opening_balance,
+        BankStatement.closing_balance,
+        BankStatement.currency_code,
+        BankStatement.source_file_name,
+        BankStatement.imported_at,
+        columns=2,
+    )
+
+
+class BankStatementList(ListView):
+    entity = BankStatement
+
+    tbl_bank_statements = Columns(
+        BankStatement.bank_account,
+        BankStatement.statement_date,
+        BankStatement.closing_balance,
+        BankStatement.source_file_name,
+        sort=descending(BankStatement.statement_date),
+    )

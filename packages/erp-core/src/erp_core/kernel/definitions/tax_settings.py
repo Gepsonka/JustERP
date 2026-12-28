@@ -1,4 +1,4 @@
-from erp_core.definitions import Data, Entity
+from erp_core.definitions import Data, Entity, FormView, Section
 
 
 class TaxSettings(Entity):
@@ -17,3 +17,9 @@ class TaxSettings(Entity):
         default="",
         description="Provider code; empty means no explicit choice (country packs may suggest one)",
     )
+
+
+class TaxSettingsForm(FormView):
+    entity = TaxSettings
+
+    sec_provider = Section(TaxSettings.provider, columns=1)

@@ -21,15 +21,20 @@ __all__ = [
     "NAME_PATTERN",
     "AmountArgs",
     "AmountOptions",
+    "BoardArgs",
+    "BoardElement",
+    "CalendarElement",
     "ChangeArgs",
     "ChangeOptions",
     "CheckArgs",
     "CheckData",
     "ColumnArgs",
+    "ColumnElement",
     "DataArgs",
     "DynamicLinkArgs",
     "DynamicLinkOptions",
     "FieldArgs",
+    "FieldElement",
     "FieldOptions",
     "IndexArgs",
     "IndexData",
@@ -43,10 +48,16 @@ __all__ = [
     "Naming",
     "NumberArgs",
     "OnDelete",
+    "PlaceArgs",
+    "SectionArgs",
+    "SectionElement",
     "SelectListArgs",
     "SelectListOptions",
     "SelectOptions",
+    "StandardColumn",
     "Stored",
+    "TabElement",
+    "TableElement",
     "TableName",
     "Target",
     "TargetData",
@@ -421,3 +432,146 @@ class ColumnArgs(TypedDict, total=False):
 
     required: bool
     description: str
+
+
+# -- Views ---------------------------------------------------------------------
+#: A column that every entity has, for views that show or sort by it.
+type StandardColumn = Literal[
+    "name",
+    "docstatus",
+    "workflow_state",
+    "owner_id",
+    "created_at",
+    "created_by",
+    "modified_at",
+    "modified_by",
+]
+
+#: The id of an element: other modules and companies change a view by it.
+type _ElementId = Annotated[str, Rule(pattern=NAME_PATTERN, max_length=100)]
+#: The name of a field in a view.
+type _Shown = Annotated[str, Rule(min_length=1, max_length=63)]
+type _Label = Annotated[str, Rule(pattern=r"\S", max_length=MAX_LABEL)]
+
+
+class PlaceOptions(TypedDict, total=False):
+    """What a view says about one field or column."""
+
+    label: Annotated[_Label, Rule(description="Instead of the label of the field")]
+    width: Annotated[
+        float,
+        Rule(
+            gt=0,
+            description="In the grid of a field with rows: width of the column in pixels, at"
+            " the browser's normal text size",
+        ),
+    ]
+
+
+class PlaceArgs(PlaceOptions, total=False):
+    """The keyword arguments of a field or a column in a view."""
+
+    id: _ElementId
+
+
+class SectionArgs(TypedDict, total=False):
+    """The keyword arguments of a section."""
+
+    label: _Label
+    columns: Annotated[int, Rule(ge=1, description="Fields side by side on a wide screen")]
+
+
+class BoardArgs(TypedDict, total=False):
+    """The keyword arguments of a board, without those that name a field."""
+
+    column_order: Annotated[
+        _Choices, Rule(description="Values from left to right; those left out come last")
+    ]
+    show_empty: Annotated[bool, Rule(description="Also columns without a card (true)")]
+    card_limit: Annotated[int, Rule(ge=1, description="Cards before 'Load more' (20)")]
+
+
+class _PlaceData(PlaceOptions, total=False):
+    id: Required[_ElementId]
+    field: Required[_Shown]
+
+
+class _SectionData(SectionArgs, total=False):
+    id: Required[_ElementId]
+
+
+class _TabData(TypedDict):
+    id: _ElementId
+    label: _Label
+
+
+class _TableData(TypedDict, total=False):
+    id: Required[_ElementId]
+    default_sort_field: _Shown
+    default_sort_direction: Literal["asc", "desc"]
+
+
+class _BoardData(BoardArgs, total=False):
+    id: Required[_ElementId]
+    group_by: Required[
+        Annotated[_Shown, Rule(description="Select or workflow state whose value is the column")]
+    ]
+    title_field: Annotated[_Shown, Rule(description="Without it the title field of the entity")]
+    card_fields: Annotated[list[_Shown], Rule(description="Further lines of a card")]
+    badge_fields: list[_Shown]
+
+
+class _CalendarData(TypedDict, total=False):
+    id: Required[_ElementId]
+    date_field: Required[
+        Annotated[_Shown, Rule(description="Day or moment the record is shown on")]
+    ]
+    end_field: Annotated[_Shown, Rule(description="The last day of a record that lasts longer")]
+    title_field: Annotated[_Shown, Rule(description="Without it the title field of the entity")]
+    color_by: Annotated[_Shown, Rule(description="Select that colors the dot of the record")]
+
+
+class ColumnElement(TypedDict):
+    """A column of a list, or of the grid of a field with rows."""
+
+    column: _PlaceData
+
+
+class FieldElement(TypedDict, total=False):
+    """A field of a form; ``children`` are the columns of its grid."""
+
+    field: Required[_PlaceData]
+    children: list[ColumnElement]
+
+
+class SectionElement(TypedDict, total=False):
+    """A section of a form."""
+
+    section: Required[_SectionData]
+    children: list[FieldElement]
+
+
+class TabElement(TypedDict, total=False):
+    """A tab of a form."""
+
+    tab: Required[_TabData]
+    children: list[SectionElement]
+
+
+class TableElement(TypedDict, total=False):
+    """The table of a list."""
+
+    table: Required[_TableData]
+    children: list[ColumnElement]
+
+
+class BoardElement(TypedDict):
+    """The board of a kanban view."""
+
+    kanban: _BoardData
+
+
+class CalendarElement(TypedDict):
+    """The calendar of a calendar view."""
+
+    calendar: _CalendarData
