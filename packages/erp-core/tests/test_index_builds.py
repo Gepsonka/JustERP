@@ -23,6 +23,7 @@ from erp_core.metadata.index_builds import build_waiting_indexes
 from erp_core.metadata.indexes import (
     IndexManagementError,
     build_night,
+    columns_in_list_order,
     ensure_field_index,
     ensure_list_index,
     release_unwanted_list_indexes,
@@ -509,3 +510,27 @@ async def test_a_build_needs_a_connection_without_a_transaction(conn: asyncpg.Co
     async with conn.transaction():
         with pytest.raises(IndexManagementError, match="without a transaction"):
             await build_waiting_indexes(conn)
+
+
+@pytest.mark.db
+async def test_only_a_finished_index_in_the_order_of_lists_counts_as_one(
+    table: asyncpg.Connection,
+) -> None:
+    for column in ("parked", "oldest", "partial", "alone", "other_order"):
+        await table.execute(f"alter table tst.{TABLE} add column {column} text")
+    on = f"on tst.{TABLE} (tenant_id"
+    for definition in (
+        f"index {on}, status, modified_at desc, id)",
+        f"index {on}, parked, modified_at desc, id)",
+        f"index {on}, oldest, modified_at, id)",
+        f"index {on}, partial, modified_at desc, id) where deleted_at is null",
+        f"index {on}, alone)",
+        f"index {on}, modified_at desc, id, other_order)",
+    ):
+        await table.execute(f"create {definition}")
+    await table.execute(
+        "update pg_index set indisvalid = false"  # noqa: S608 fixed name
+        f" where indexrelid = 'tst.{TABLE}_tenant_id_parked_modified_at_id_idx'::regclass"
+    )
+    assert await columns_in_list_order(table, "tst", TABLE) == {"status"}
+    assert await columns_in_list_order(table, "tst", "no_such_table") == frozenset()
