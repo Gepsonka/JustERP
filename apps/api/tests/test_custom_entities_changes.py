@@ -243,6 +243,30 @@ async def test_values_and_defaults_come_back_alike(
     assert [row["stored"] for row in moments] == ["2026-01-02T03:04:05+00:00"]
 
 
+@pytest.mark.parametrize(
+    ("kind", "default", "shown"),
+    [
+        ("decimal", 19.99, "19.99"),
+        ("currency", 5, "5"),
+        ("datetime", "2026-01-05T10:00:00", "2026-01-05T10:00:00+00:00"),
+        ("datetime", "2026-01-05T10:00:00+02:00", "2026-01-05T08:00:00+00:00"),
+        ("time", "08:30", "08:30:00"),
+        ("date", "2026-01-05", "2026-01-05"),
+        ("int", 5, 5),
+        ("check", True, True),
+    ],
+)
+async def test_a_read_only_default_is_stored_like_any_other(
+    company: Company, kind: str, default: Any, shown: Any
+) -> None:
+    await apply(company, TRIP)
+    field = {"type": kind, "label": "Preset", "default": default}
+    both = with_field(VEHICLE, name="open_preset", **field)
+    await apply(company, with_field(both, name="fixed_preset", read_only=True, **field))
+    van = await company.create(KEY, {"title": "A"})
+    assert (van["open_preset"], van["fixed_preset"]) == (shown, shown)
+
+
 async def test_a_duplicate_names_the_field(company: Company) -> None:
     await make_vehicles(company)
     await company.create(KEY, {"title": "A", "plate": "P-1"})

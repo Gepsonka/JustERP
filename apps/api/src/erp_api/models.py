@@ -12,7 +12,7 @@ change transparently builds a new model.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from datetime import date, datetime, time
+from datetime import UTC, date, datetime, time
 from decimal import Decimal
 from typing import Annotated, Any, Final, Literal
 from uuid import UUID
@@ -22,7 +22,14 @@ from erp_core.filters import TreeScope
 from erp_core.kernel.schema.field_types import UNSTORED_TYPES
 from erp_core.metadata.compiler import CompiledEntity, CompiledField
 from erp_core.weighted_cache import WeightedCache
-from pydantic import BeforeValidator, ConfigDict, Field, create_model
+from pydantic import (
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    TypeAdapter,
+    ValidationError,
+    create_model,
+)
 
 __all__ = [
     "READABLE_STANDARD_FIELDS",
@@ -164,6 +171,20 @@ def _stored_default(field: CompiledField) -> Any:
     return default
 
 
+def _fixed_default(field: CompiledField) -> Any:
+    """The default of a read-only custom field, read as the write model reads a sent value.
+
+    One that no longer fits (a choice that was removed) stays as it is.
+    """
+    try:
+        value = TypeAdapter(python_type_for(field)).validate_python(_stored_default(field))
+    except ValidationError:
+        return field.default
+    if isinstance(value, datetime):
+        return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+    return value
+
+
 class WriteSpec:
     """Everything the resource routes need to accept and store one entity."""
 
@@ -264,7 +285,7 @@ class WriteSpec:
                 self.read_only.add(item.name)
                 self._store(item)
                 if item.storage == "custom" and item.default is not None:
-                    self.fixed_defaults[item.name] = item.default
+                    self.fixed_defaults[item.name] = _fixed_default(item)
                 continue
             if item.allow_on_submit:
                 self.allow_on_submit.add(item.name)
