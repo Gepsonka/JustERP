@@ -16,7 +16,10 @@ Who may do any of it, and who sees a job, is decided in
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
+from dataclasses import replace
 from datetime import UTC, date, datetime, time
+from decimal import Decimal
 from typing import Any, Final
 from uuid import UUID
 
@@ -31,10 +34,19 @@ from erp_core.sdk import (
 )
 from erp_core.sdk.files import hold_off_erasure, read_at_once, wait_for_files
 from erp_core.sdk.language import explain
+from erp_core.sdk.written import write_number
 
 from erp_import_export import access, limits, parse, tables
+from erp_import_export.cells import NUMBER_TYPES, as_written
 from erp_import_export.mapping import Reader, build_values, suggest_mapping
 from erp_import_export.parse import ParsedFile, render_csv, render_xlsx
+from erp_import_export.reading import (
+    cut_number,
+    mapped_columns,
+    reading_view,
+    refuse_what_misleads,
+    understand,
+)
 
 MODULE: Final = "import_export"
 
@@ -50,8 +62,9 @@ async def preview_import(
     *,
     reader: Reader,
 ) -> dict[str, Any]:
-    """Store the upload and return the preview: columns, suggested mapping,
-    type-converted sample rows, and dry-run validation of the first rows.
+    """Store the upload and return the preview: columns, suggested mapping, how
+    numbers and dates are read, type-converted sample rows, and dry-run
+    validation of the first rows.
     ``reader`` is the caller: labels and messages are in their language.
     """
     await access.require_import(engine, entity_key)
@@ -60,31 +73,16 @@ async def preview_import(
             f"Invalid file: {len(data)} bytes, at most {limits.MAX_UPLOAD_BYTES}",
             field_errors=[{"field": "file", "message": "file is too large"}],
         )
+    if "\x00" in file_name:
+        raise errors.ValidationError(
+            "Invalid file: its name has a character that cannot be stored",
+            field_errors=[{"field": "file", "message": "file name cannot be stored"}],
+        )
     parsed = parse.parse_file(file_name, data)
-    fields = [
-        {
-            **field,
-            "source_label": field["label"],
-            "label": reader.labels.get(field["name"], field["label"]),
-        }
-        for field in await access.importable_fields(engine, entity_key)
-    ]
+    fields = await _offered_fields(engine, entity_key, reader)
     await hold_off_erasure(engine.tx.connection, tenant_id=engine.tenant_id, module=MODULE)
     suggested = suggest_mapping(parsed.columns, fields)
-    fields_by_name = {field["name"]: field for field in fields}
-    sample: list[dict[str, Any]] = []
-    for lineno, cells in parsed.rows[: limits.PREVIEW_ROWS]:
-        values, cell_errors = build_values(
-            {column: suggested[column] for column in parsed.columns},
-            parsed.columns,
-            cells,
-            fields_by_name,
-            reader,
-        )
-        sample.append({"row": lineno, "values": _jsonable(values), "errors": cell_errors})
-    validation = await _dry_run(
-        engine, entity_key, parsed, suggested, fields_by_name, reader=reader
-    )
+    shown = await _shown(engine, entity_key, parsed, suggested, fields, reader=reader)
     job = await tables.create_job(
         engine.tx.connection,
         tenant_id=engine.tenant_id,
@@ -106,8 +104,76 @@ async def preview_import(
         "columns": parsed.columns,
         "suggested_mapping": suggested,
         "fields": fields,
+        **shown,
+    }
+
+
+async def preview_again(
+    engine: EngineHandle,
+    entity_key: str,
+    job_id: UUID,
+    *,
+    reader: Reader,
+    column_mapping: dict[str, str | None],
+) -> dict[str, Any]:
+    """How the stored upload is read with another mapping or another way of writing.
+
+    A way that ``reader`` leaves open is suggested, as in the first preview.
+    """
+    await access.visible_job(engine, job_id, kind="import", entity_key=entity_key)
+    await access.require_import(engine, entity_key)
+    parsed = await _stored_upload(engine, job_id)
+    fields = await _offered_fields(engine, entity_key, reader)
+    _check_targets(column_mapping, fields)
+    return await _shown(engine, entity_key, parsed, column_mapping, fields, reader=reader)
+
+
+async def _offered_fields(
+    engine: EngineHandle, entity_key: str, reader: Reader
+) -> list[dict[str, Any]]:
+    """The fields that a column can go into, with the reader's labels."""
+    return [
+        {
+            **field,
+            "source_label": field["label"],
+            "label": reader.labels.get(field["name"], field["label"]),
+        }
+        for field in await access.importable_fields(engine, entity_key)
+    ]
+
+
+async def _shown(
+    engine: EngineHandle,
+    entity_key: str,
+    parsed: ParsedFile,
+    mapping: dict[str, str | None],
+    fields: list[dict[str, Any]],
+    *,
+    reader: Reader,
+) -> dict[str, Any]:
+    """The part of a preview that depends on the mapping and on how the file is written."""
+    fields_by_name = {field["name"]: field for field in fields}
+    reading = understand(
+        mapped_columns(parsed, mapping, fields_by_name),
+        reader.writing,
+        language=reader.language,
+    )
+    reader = replace(reader, writing=reading.writing, comma_separated=parsed.delimiter == ",")
+    cut = cut_number(parsed, reading.columns)
+    sample: list[dict[str, Any]] = []
+    for lineno, cells in parsed.rows[: limits.PREVIEW_ROWS]:
+        values, cell_errors = build_values(mapping, parsed.columns, cells, fields_by_name, reader)
+        sample.append({"row": lineno, "values": _jsonable(values), "errors": cell_errors})
+    return {
+        "reading": {
+            **reading_view(reading, reader=reader),
+            "hint": cut
+            and reader.say("import_export.reading.cut", row=str(cut[0]), one=cut[1], two=cut[2]),
+        },
         "rows": sample,
-        "validation": validation,
+        "validation": await _dry_run(
+            engine, entity_key, parsed, mapping, fields_by_name, reader=reader
+        ),
     }
 
 
@@ -115,20 +181,17 @@ async def _dry_run(
     engine: EngineHandle,
     entity_key: str,
     parsed: ParsedFile,
-    suggested: dict[str, str | None],
+    mapping: dict[str, str | None],
     fields_by_name: dict[str, dict[str, Any]],
     *,
     reader: Reader,
 ) -> dict[str, Any]:
     """Validate the first rows without writing (naming is never allocated)."""
-    mapping_confirmed = {column: suggested[column] for column in parsed.columns}
     valid = 0
     invalid = 0
     row_errors: list[dict[str, Any]] = []
     for lineno, cells in parsed.rows[: limits.DRY_RUN_ROWS]:
-        values, cell_errors = build_values(
-            mapping_confirmed, parsed.columns, cells, fields_by_name, reader
-        )
+        values, cell_errors = build_values(mapping, parsed.columns, cells, fields_by_name, reader)
         hook_errors = (
             await _validate_row_preview(engine, entity_key, values, reader)
             if not cell_errors
@@ -164,6 +227,48 @@ def _problems(exc: errors.DomainError, reader: Reader) -> list[dict[str, str]]:
     return [reader.named(entry) for entry in explain(exc, language=reader.language)]
 
 
+async def _stored_upload(engine: EngineHandle, job_id: UUID) -> ParsedFile:
+    """The file of an import that has not run yet."""
+    # Read again: another request may have run it, and the wait may have been
+    # for an erasure that took the upload.
+    job = await access.visible_job(engine, job_id, kind="import")
+    if job["status"] == "expired" or _expired(job):
+        raise errors.ValidationError(
+            f"The file of import {job_id} was deleted: upload it again",
+            field_errors=[{"field": "job", "message": "the uploaded file expired"}],
+        )
+    # "running" is retryable: runs are synchronous, so it can only be left
+    # behind by a previous attempt that raised (which rolled its own writes
+    # back, including its status update).
+    if job["status"] not in ("preview", "failed", "running"):
+        raise errors.ValidationError(
+            f"Import {job_id} already ran (status {job['status']})",
+            field_errors=[{"field": "job", "message": "this import already ran"}],
+        )
+    raw = await tables.get_job_file(engine.tx.connection, tenant_id=engine.tenant_id, job_id=job_id)
+    if raw is None:
+        raise errors.ValidationError(
+            f"Import {job_id} has no stored file",
+            field_errors=[{"field": "job", "message": "the uploaded file expired"}],
+        )
+    return parse.parse_file(str(job.get("file_name") or "upload.csv"), raw)
+
+
+def _check_targets(column_mapping: Mapping[str, str | None], fields: list[dict[str, Any]]) -> None:
+    """Refuse a mapping to a field that is not there or not the caller's to write."""
+    unknown = sorted(
+        {name for name in column_mapping.values() if name is not None}
+        - {field["name"] for field in fields}
+    )
+    if unknown:
+        raise errors.ValidationError(
+            f"Invalid mapping: unknown or non-writable field(s) {', '.join(unknown)}",
+            field_errors=[
+                {"field": name, "message": "unknown or non-writable field"} for name in unknown
+            ],
+        )
+
+
 # ---------------------------------------------------------------------------
 # Import run (the second call: confirmed mapping + options)
 # ---------------------------------------------------------------------------
@@ -180,7 +285,11 @@ async def run_import(
     on_error: str = "collect",
     atomic: bool = False,
 ) -> dict[str, Any]:
-    """Run the confirmed import row by row through the write path."""
+    """Run the confirmed import row by row through the write path.
+
+    ``reader.writing`` says how the file is written. What it leaves open is not
+    suggested here: then only values count that everybody reads alike.
+    """
     if mode not in ("create", "update"):
         raise errors.ValidationError(
             f"Invalid mode {mode!r}: expected 'create' or 'update'",
@@ -207,47 +316,11 @@ async def run_import(
         raise errors.ConflictError(
             f"Import {job_id} is running already", code="import_export.error.running"
         )
-    # Read again: another request may have run it, and the wait may have been
-    # for an erasure that took the upload.
-    job = await access.visible_job(engine, job_id, kind="import")
-    if job["status"] == "expired" or _expired(job):
-        raise errors.ValidationError(
-            f"The file of import {job_id} was deleted: upload it again",
-            field_errors=[{"field": "job", "message": "the uploaded file expired"}],
-        )
-    # "running" is retryable: runs are synchronous, so it can only be left
-    # behind by a previous attempt that raised (which rolled its own writes
-    # back, including its status update).
-    if job["status"] not in ("preview", "failed", "running"):
-        raise errors.ValidationError(
-            f"Import {job_id} already ran (status {job['status']})",
-            field_errors=[{"field": "job", "message": "this import already ran"}],
-        )
-    raw = await tables.get_job_file(engine.tx.connection, tenant_id=engine.tenant_id, job_id=job_id)
-    if raw is None:
-        raise errors.ValidationError(
-            f"Import {job_id} has no stored file",
-            field_errors=[{"field": "job", "message": "the uploaded file expired"}],
-        )
-    file_name = str(job.get("file_name") or "upload.csv")
-    parsed = parse.parse_file(file_name, bytes(raw))
+    parsed = await _stored_upload(engine, job_id)
+    reader = replace(reader, comma_separated=parsed.delimiter == ",")
     fields = await access.importable_fields(engine, entity_key)
     fields_by_name = {field["name"]: field for field in fields}
-    unknown_targets = sorted(
-        {
-            target
-            for target in column_mapping.values()
-            if target is not None and target not in fields_by_name
-        }
-    )
-    if unknown_targets:
-        raise errors.ValidationError(
-            f"Invalid mapping: unknown or non-writable field(s) {', '.join(unknown_targets)}",
-            field_errors=[
-                {"field": name, "message": "unknown or non-writable field"}
-                for name in unknown_targets
-            ],
-        )
+    _check_targets(column_mapping, fields)
     if mode == "update" and not key_field:
         raise errors.ValidationError(
             "Update imports need a key field (for example 'name')",
@@ -258,6 +331,13 @@ async def run_import(
             f"Atomic import of {len(parsed.rows)} rows exceeds the cap of {limits.ATOMIC_MAX_ROWS}",
             field_errors=[{"field": "atomic", "message": "too many rows for an atomic import"}],
         )
+    refuse_what_misleads(
+        understand(
+            mapped_columns(parsed, column_mapping, fields_by_name),
+            reader.writing,
+            language=reader.language,
+        )
+    )
     if atomic:
         on_error = "fail"
     await tables.update_job(
@@ -275,6 +355,7 @@ async def run_import(
     failures: list[dict[str, Any]] = []
     key_cache: dict[str, tuple[UUID, int]] = {}
     connection = engine.tx.connection
+    cells_of_row = dict(parsed.rows)
     built = [
         (lineno, *build_values(column_mapping, parsed.columns, cells, fields_by_name, reader))
         for lineno, cells in parsed.rows
@@ -321,7 +402,7 @@ async def run_import(
                 failures.append(
                     {
                         "row": lineno,
-                        "values": parsed.raw_by_row.get(lineno, {}),
+                        "cells": cells_of_row[lineno],
                         "errors": problems,
                     }
                 )
@@ -355,7 +436,7 @@ async def run_import(
         header = ["row", *parsed.columns, "field", "message"]
         rows = [
             [str(item["row"])]
-            + [item["values"].get(column, "") for column in parsed.columns]
+            + [as_written(cell, reader.writing) for cell in item["cells"][: len(parsed.columns)]]
             + [
                 "; ".join(problem["field"] for problem in item["errors"]),
                 "; ".join(problem["message"] for problem in item["errors"]),
@@ -534,7 +615,11 @@ async def start_export(
             order_by=order_by,
             limit=limit,
         )
-        rows = [[_export_cell(item.get(column)) for column in header] for item in items]
+        numbers = await access.columns_of_type(engine, entity_key, NUMBER_TYPES)
+        rows = [
+            [_export_cell(item.get(column), number=column in numbers) for column in header]
+            for item in items
+        ]
         total = len(rows)
         payload = render_csv(header, rows) if file_format == "csv" else render_xlsx(header, rows)
         if len(payload) > limits.MAX_RESULT_BYTES:
@@ -618,20 +703,17 @@ def _narrowed(filters: str | None, own_only: dict[str, Any] | None) -> str | Non
         return filters  # The list refuses it with its own message.
 
 
-def _export_cell(value: Any) -> str:
+def _export_cell(value: Any, *, number: bool) -> str:
+    """A value so that an import reads the same one again, in any language."""
     if value is None:
         return ""
     if isinstance(value, bool):
         return "true" if value else "false"
-    if isinstance(value, (datetime,)):
-        return value.isoformat()
-    if isinstance(value, (UUID,)):
-        return str(value)
-    if isinstance(value, (dict, list)):
-        import json as _json
-
-        return _json.dumps(value, default=str)
-    return str(value)
+    if number:
+        return write_number(Decimal(str(value)))
+    if isinstance(value, dict | list):
+        return json.dumps(value, default=str)
+    return value.isoformat() if isinstance(value, datetime) else str(value)
 
 
 # ---------------------------------------------------------------------------
@@ -703,8 +785,6 @@ def _jsonable_key(value: Any) -> Any:
 
 def _jsonable(values: dict[str, Any]) -> dict[str, Any]:
     """Render coerced values preview-safe (Decimal/UUID/datetime → text)."""
-    from decimal import Decimal
-
     out: dict[str, Any] = {}
     for key, value in values.items():
         if isinstance(value, (Decimal, UUID, datetime)):
