@@ -161,6 +161,29 @@ describe("entering rows with the keyboard", () => {
     expect(rows()).toEqual([{ qty: "12" }]);
   });
 
+  it("ticks a new row's box that starts ticked, and keeps what is emptied on purpose", async () => {
+    // A box has no empty state: unticked would say the opposite of what is stored.
+    const def: FieldDef = {
+      ...LINES,
+      options: {
+        fields: [
+          ...COLUMNS,
+          { name: "fragile", type: "check", label: "Fragile", default: true },
+          { name: "colour", type: "data", label: "Colour", default: "Green" },
+        ],
+      },
+    };
+    const { user, onRows, rows } = setup([], { def, viewColumns: [] });
+    expect(cell("Fragile", 1)).toBeChecked();
+    expect(cell("Colour", 1)).toHaveValue("Green");
+    expect(onRows).not.toHaveBeenCalled();
+    await user.type(cell("Remark", 1), "x");
+    expect(rows()).toEqual([{ fragile: true, colour: "Green", remark: "x" }]);
+    await user.click(cell("Fragile", 1));
+    await user.clear(cell("Colour", 1));
+    expect(rows()).toEqual([{ fragile: false, colour: null, remark: "x" }]);
+  });
+
   it("goes down a row with Enter, up with Shift+Enter, and starts one row only", async () => {
     const { user, onRows } = setup([DESK, CHAIR]);
     await user.click(cell("Quantity", 1));
