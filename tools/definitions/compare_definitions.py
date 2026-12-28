@@ -1,9 +1,10 @@
-"""Say whether every module still describes the same as at another commit (issue #561).
+"""Say whether everything that ships still describes the same as at another commit (issue #561).
 
     uv run python tools/definitions/compare_definitions.py origin/master
 
-Reads the definitions of both states, each with the code of its own state, so it
-also works when the reader of one of them is gone. It compares
+Reads the definitions of the kernel, of every module and of the example modules in both
+states, each with the code of its own state, so it also works when the reader of one of
+them is gone. It compares
 
 - the definitions as data, with their order,
 - the rows for ``meta.*`` that the sync writes from them,
@@ -25,6 +26,7 @@ import subprocess
 import sys
 import tarfile
 from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import asdict
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -41,7 +43,8 @@ type State = dict[str, list[str]]
 def describe(root: Path) -> State:
     """Everything that follows from the definitions of the repository in ``root``."""
     from erp_cli.i18n import extract_keys, metadata_label_keys
-    from erp_core.definitions.loader import load_definitions, module_folders
+    from erp_core.definitions.loader import kernel_folders, load_definitions, module_folders
+    from erp_core.kernel.sync import load_kernel_metadata
     from erp_core.metadata.sync import load_module_metadata
     from erp_core.modules.manifest import load_manifest
     from erp_core.schema.compiler import compile_module_schema, load_schema_catalog
@@ -52,17 +55,13 @@ def describe(root: Path) -> State:
     names = sorted(path.parent.name for path in root.glob("modules/*/module.yaml"))
     catalog = load_schema_catalog(root, names)
     state: State = {"the code: translation keys": sorted(extract_keys(root))}
+    state |= _described("core", load_definitions(kernel_folders()), load_kernel_metadata())
+    state["core: translation keys"] = sorted(metadata_label_keys(kernel_folders()))
     for name in names:
         folder = root / "modules" / name
         folders = module_folders(name, folder)
-        found = load_definitions(folders)
-        for kind in ("entities", "tables", "patches"):
-            for item in getattr(found, kind):
-                state[f"{item.definition.key}: definition"] = _lines(item.definition.to_json())
-            keys = [item.definition.key for item in getattr(found, kind)]
-            state[f"{name}: list of {kind}"] = keys
-        for kind, rows in asdict(load_module_metadata(name, repo_root=root)).items():
-            state[f"{name}: rows of {kind}"] = _lines(rows)
+        rows = load_module_metadata(name, repo_root=root)
+        state |= _described(name, load_definitions(folders), rows)
         manifest = load_manifest(folder / "module.yaml")
         state[f"{name}: statements"] = [
             line
@@ -70,7 +69,34 @@ def describe(root: Path) -> State:
             for line in statement.splitlines()
         ]
         state[f"{name}: translation keys"] = sorted(metadata_label_keys(folders))
+    for manifest_file in sorted(root.glob("examples/*/modules/*/module.yaml")):
+        folder = manifest_file.parent
+        with _own_repository(root, folder.parent) as example:
+            rows = load_module_metadata(folder.name, repo_root=example)
+        folders = module_folders(folder.name, folder)
+        state |= _described(f"example {folder.name}", load_definitions(folders), rows)
     return state
+
+
+def _described(name: str, found: Any, metadata: Any) -> State:
+    """The definitions and the rows of one module, or of the kernel."""
+    state: State = {}
+    for kind in ("entities", "tables", "patches"):
+        for item in getattr(found, kind):
+            state[f"{item.definition.key}: definition"] = _lines(item.definition.to_json())
+        state[f"{name}: list of {kind}"] = [item.definition.key for item in getattr(found, kind)]
+    for kind, rows in asdict(metadata).items():
+        state[f"{name}: rows of {kind}"] = _lines(rows)
+    return state
+
+
+@contextmanager
+def _own_repository(root: Path, modules: Path) -> Iterator[Path]:
+    """A folder with the ``modules`` of an example, and what the sync needs beside them."""
+    with TemporaryDirectory() as folder:
+        for name, target in {"modules": modules, "schemas": root / "schemas"}.items():
+            (Path(folder) / name).symlink_to(target)
+        yield Path(folder)
 
 
 def _lines(data: Any) -> list[str]:
