@@ -72,3 +72,11 @@ def test_no_health_check_is_a_list_that_podman_would_split() -> None:
         kind, *arguments = service.get("healthcheck", {}).get("test", ["NONE"])
         split = kind == "CMD" and any(" " in argument for argument in arguments)
         assert not split, f"write the health check of {name} as CMD-SHELL"
+
+
+def test_no_database_password_is_a_fixed_value() -> None:
+    """Issue #608: the start names example passwords, and an operator must be able to act."""
+    for name, service in _compose()["services"].items():
+        for variable, value in (service.get("environment") or {}).items():
+            if variable.endswith("DATABASE_URL"):
+                assert "PASSWORD:-postgres}@" in value, f"{name}.{variable}"

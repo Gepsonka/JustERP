@@ -67,9 +67,13 @@ NOT_PASSED_ON: dict[str, dict[str, str]] = {
     },
 }
 
-#: Names in the public docs that look like settings and are read by something else.
+#: Names in the public docs, the example file and the chart that Python doesn't read.
 NOT_IN_CODE = {
+    "DISTRIBUTION_NAME": "for whoever looks at the pods; nothing reads it",
+    "DISTRIBUTION_VERSION": "for whoever looks at the pods; nothing reads it",
     "ERP_ROLE": "the image's start script",
+    "VITE_API_URL": "the web app's development server",
+    "VITE_AUTH_URL": "the web app's development server",
 }
 
 
@@ -176,8 +180,21 @@ def _named_in_the_docs() -> Iterator[tuple[str, str]]:
             yield name, page.name
 
 
-def test_the_public_docs_name_only_settings_that_exist() -> None:
-    """``JUSTERP_SMTP_FROM`` stood there, and mail went out from ``justerp@localhost``."""
+def _set_by_the_operators_files() -> Iterator[tuple[str, str]]:
+    """The names that ``.env.example`` and the chart give a value."""
+    example = (ROOT / ".env.example").read_text(encoding="utf-8")
+    for name in re.findall(r"^#? ?([A-Z][A-Z0-9_]*)=", example, flags=re.MULTILINE):
+        yield name, ".env.example"
+    for template in sorted((ROOT / "deploy/helm/justerp/templates").iterdir()):
+        text = template.read_text(encoding="utf-8")
+        # Entries of a container, keys of the config map, and names in a list of the template.
+        for found in re.finditer(r'(?m)(?:- name: |^  |")([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)\b', text):
+            yield found[1], template.name
+
+
+@pytest.fixture(scope="module")
+def real() -> set[str]:
+    """Every name that something reads: the program, a Compose file, the MCP server."""
     real = {*read_by_modules(), *read_by_sidecar(), *NOT_IN_CODE}
     for package in ("erp_core", "erp_api", "erp_worker", "erp_cli"):
         real.update(read_by(package))
@@ -187,6 +204,11 @@ def test_the_public_docs_name_only_settings_that_exist() -> None:
     # The MCP server hands its variables around by name.
     for file in (ROOT / "apps/mcp/src").rglob("*.py"):
         real.update(re.findall(r'"([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)"', file.read_text("utf-8")))
+    return real
+
+
+def test_the_public_docs_name_only_settings_that_exist(real: set[str]) -> None:
+    """``JUSTERP_SMTP_FROM`` stood there, and mail went out from ``justerp@localhost``."""
     # Capitals also stand for error codes and SQL: only names that begin like a setting count.
     families = {name.partition("_")[0] for name in real}
     wrong = {
@@ -194,6 +216,15 @@ def test_the_public_docs_name_only_settings_that_exist() -> None:
         for name, page in _named_in_the_docs()
         if name.partition("_")[0] in families and name not in real
     }
+    assert sorted(wrong) == [], sorted(wrong)
+
+
+def test_the_example_file_and_the_chart_set_only_settings_that_exist(real: set[str]) -> None:
+    """A misspelled name there is set, and nothing reads it."""
+    named = set(_set_by_the_operators_files())
+    for file in (".env.example", "_helpers.tpl"):
+        assert ("JUSTERP_SMTP_FROM_ADDRESS", file) in named
+    wrong = {(name, file) for name, file in named if name not in real}
     assert sorted(wrong) == [], sorted(wrong)
 
 

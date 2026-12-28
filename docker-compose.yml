@@ -169,7 +169,7 @@ services:
       # whole subnet, which also holds the Docker gateway that browsers
       # arrive from behind Docker Desktop or the userland proxy.
       AUTH_TRUSTED_PROXIES: ${JUSTERP_WEB_ADDRESS:-172.29.27.10}
-      AUTH_DATABASE_URL: postgresql://erp_auth:postgres@db:5432/justerp_identity
+      AUTH_DATABASE_URL: postgresql://erp_auth:${AUTH_DATABASE_PASSWORD:-postgres}@db:5432/justerp_identity
       # Token claims (tenant, roles, platform admin) come from the API's
       # internal listener, authenticated with AUTH_INTERNAL_SECRET.
       ENGINE_INTERNAL_URL: http://api:8003

@@ -222,7 +222,9 @@ matter when pointing at a real stack:
   passwords of the application role and `erp_auth`, `AUTH_SECRET`,
   `AUTH_INTERNAL_SECRET`, `S3_SECRET_KEY` and `JUSTERP_WEBHOOK_SECRET_KEY`. Set your own
   from your secrets manager, for example
-  `ALTER ROLE erp_auth WITH PASSWORD '<secret from vault>';`. The API, the worker and
+  `ALTER ROLE erp_auth WITH PASSWORD '<secret from vault>';`. With the repository's own
+  Compose file, put this password into `AUTH_DATABASE_PASSWORD` as well, encoded for a
+  URL if it has special characters. The API, the worker and
   the sign-in service each name those still in use in one warning when they start.
 
 ## Files
