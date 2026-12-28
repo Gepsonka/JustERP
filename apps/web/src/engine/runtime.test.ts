@@ -15,6 +15,7 @@ function info(): RuntimeModuleInfo {
       { path: "index.js", sha384: "sha384-AAAA", size: 10 },
       { path: "style.css", sha384: "sha384-BBBB", size: 20 },
     ],
+    pages: [],
   };
 }
 
