@@ -24,12 +24,15 @@ from uuid import UUID
 
 from erp_core import errors
 from erp_core.custom_entities.names import is_custom
+from erp_core.custom_values import default_problem
 from erp_core.data import NOW, In, delete, delete_where, insert, update
 from erp_core.deps import CurrentContext, TransactionContext
 from erp_core.engine import EngineHandle
+from erp_core.i18n.metadata_labels import select_choices
 from erp_core.metadata.compiler import (
     CompiledEntity,
     CompiledField,
+    documents_with_rows_of,
     get_compiled_entity,
     invalidate_cached_entity,
 )
@@ -42,6 +45,7 @@ from erp_core.metadata.custom_fields import (
     refuse_existing,
     start_clearing,
 )
+from erp_core.metadata.customizations import ROW_COLUMN_NAMES
 from erp_core.permissions import PermissionStore, can, forbidden, require_module_allowed
 from erp_core.registries import EngineRegistries, get_engine_registries
 from erp_core.tables import CUSTOMIZATION
@@ -106,6 +110,8 @@ class CustomFieldCreate(BaseModel):
     help_text: str | None = None
     #: Left out, it is on if the field brings back values of one that had it on.
     personal_data: bool | None = None
+    #: What a new record or row holds if it says nothing about the field.
+    default: str | int | float | bool | None = None
 
 
 class CustomFieldPatch(BaseModel):
@@ -120,6 +126,8 @@ class CustomFieldPatch(BaseModel):
     in_filter: bool | None = None
     help_text: str | None = None
     personal_data: bool | None = None
+    #: Sent as ``null`` or empty text, it removes the default.
+    default: str | int | float | bool | None = None
 
 
 class CustomFieldValuesResponse(BaseModel):
@@ -165,6 +173,7 @@ class CustomFieldResponse(BaseModel):
     help_text: str | None = None
     #: Anonymizing a record removes the field's value.
     personal_data: bool = False
+    default: str | int | float | bool | None = None
     orphaned: bool = False
 
 
@@ -243,10 +252,11 @@ def _clean_select_options(field_type: str, options: list[str] | None) -> list[st
     return cleaned
 
 
-def _check_name(name: Any, *, existing: set[str]) -> str:
+def _check_name(name: Any, *, existing: set[str], row: bool = False) -> str:
+    """A name for a new custom field; ``row`` says that it is one of a row type."""
     if not isinstance(name, str) or _FIELD_NAME.match(name) is None:
         raise _field_error("name", "name must match ^[a-z][a-z0-9_]{1,40}$")
-    if name in STANDARD_COLUMNS:
+    if name in STANDARD_COLUMNS or (row and name in ROW_COLUMN_NAMES):
         raise _field_error("name", f"name {name!r} is reserved")
     if name in existing:
         raise _field_error("name", f"field {name!r} already exists")
@@ -308,6 +318,10 @@ def _payload_to_response(payload: dict[str, Any], *, orphaned: bool = False) -> 
         in_filter=bool(payload.get("in_filter", False)),
         help_text=str(description) if isinstance(description, str) and description else None,
         personal_data=bool(payload.get("personal_data", False)),
+        # A file may give a field type this API doesn't offer a list or an object.
+        default=default
+        if isinstance(default := payload.get("default"), str | int | float | bool)
+        else None,
         orphaned=orphaned,
     )
 
@@ -329,6 +343,8 @@ def _response_to_payload(
         payload["target"] = response.target
     if response.help_text is not None:
         payload["description"] = response.help_text
+    if response.default is not None:
+        payload["default"] = response.default
     return payload
 
 
@@ -338,7 +354,7 @@ def _edited(
     """``payload`` with the changes of ``body``; a value it already has is not checked."""
     wanted = {
         name: value
-        for name, value in body.model_dump(exclude_none=True).items()
+        for name, value in body.model_dump(exclude_none=True, exclude={"default"}).items()
         if value != getattr(current, name)
     }
     if "in_list_view" in wanted and body.in_filter is None:
@@ -359,6 +375,11 @@ def _edited(
         options = stored.get("options")
         if isinstance(options, dict) and "help" in options:
             stored["options"] = {key: value for key, value in options.items() if key != "help"}
+    if "default" in body.model_fields_set:
+        if body.default is None or body.default == "":
+            stored.pop("default", None)
+        else:
+            stored["default"] = body.default
     return stored
 
 
@@ -376,13 +397,17 @@ async def _require_admin(entity: str, ctx: CurrentContext, tx: TransactionContex
 
 
 async def _compiled_for_customization(
-    entity: str, ctx: CurrentContext, tx: TransactionContext
+    entity: str, ctx: CurrentContext, tx: TransactionContext, *, rows: bool = False
 ) -> CompiledEntity:
-    """Load the compiled entity, rejecting unknown and child entities."""
+    """Load the compiled entity, rejecting unknown ones.
+
+    Row types are rejected too unless ``rows``: they take custom fields, but
+    have no views, naming or workflow of their own to customize.
+    """
     document, _etag = await get_compiled_entity(
         tx, tenant_id=UUID(ctx.tenant_id), entity_key=entity
     )
-    if document.is_child:
+    if document.is_child and not rows:
         raise errors.ValidationError(
             f"Entity {entity!r} does not support custom fields",
             field_errors=[{"field": "entity", "message": "child entities cannot be customized"}],
@@ -400,6 +425,19 @@ def _refuse_made_entity(entity: str) -> None:
             code="change_the_definition",
             params={"entity": entity},
         )
+
+
+async def _sound_documents(
+    row_type: str, ctx: CurrentContext, tx: TransactionContext
+) -> dict[str, CompiledEntity]:
+    """The documents with a table of ``row_type`` that work as they are now."""
+    found: dict[str, CompiledEntity] = {}
+    for key in await documents_with_rows_of(tx.connection, row_type):
+        try:
+            found[key] = await _compiled_for_customization(key, ctx, tx, rows=True)
+        except (errors.ValidationError, errors.NotFound):
+            continue  # broken already, or gone: deleting a field is no worse for it
+    return found
 
 
 async def _require_read(entity: str, ctx: CurrentContext, tx: TransactionContext) -> None:
@@ -441,7 +479,7 @@ async def list_custom_fields(
     entity: str, ctx: CurrentContext, tx: TransactionContext
 ) -> list[CustomFieldResponse]:
     """Return this tenant's custom fields for ``entity`` (§6.5, §8)."""
-    await _compiled_for_customization(entity, ctx, tx)
+    await _compiled_for_customization(entity, ctx, tx, rows=True)
     await _require_read(entity, ctx, tx)
     rows = await tx.connection.fetch(
         "select payload, is_orphaned from meta.customization"
@@ -483,9 +521,9 @@ async def create_custom_field(
     """
     await _require_admin(entity, ctx, tx)
     _refuse_made_entity(entity)
-    document = await _compiled_for_customization(entity, ctx, tx)
+    document = await _compiled_for_customization(entity, ctx, tx, rows=True)
     existing = {field.name for field in document.fields}
-    name = _check_name(body.name, existing=existing)
+    name = _check_name(body.name, existing=existing, row=document.is_child)
     field_type = _check_type(body.type)
     label = _clean_label(body.label)
     options = _clean_select_options(field_type, body.options)
@@ -502,6 +540,7 @@ async def create_custom_field(
         in_filter=in_filter,
         help_text=_clean_help_text(body.help_text),
         personal_data=body.personal_data is True,
+        default=None if body.default == "" else body.default,
     )
     stored = _response_to_payload(response)
     # Write-time validation through the shared kind registry (same function
@@ -558,7 +597,7 @@ async def update_custom_field(
     stored definition is edited, never written anew.
     """
     await _require_admin(entity, ctx, tx)
-    await _compiled_for_customization(entity, ctx, tx)
+    await _compiled_for_customization(entity, ctx, tx, rows=True)
     row = await tx.connection.fetchrow(
         "select id, payload from meta.customization"
         " where tenant_id = $4::uuid and target = $1 and kind = $2 and payload->>'name' = $3"
@@ -575,6 +614,13 @@ async def update_custom_field(
         raise errors.NotFound(f"Unknown custom field {field_name!r} on {entity!r}")
     current = _payload_to_response(payload)
     stored = _edited(payload, current, body)
+    # Also against the choices as they are now: removing the one that is the
+    # default is refused until the default changes with it.
+    from erp_core.metadata.customizations import validate_customization_payload
+
+    validate_customization_payload(
+        _CUSTOMIZATION_KIND, stored, source=f"custom field {field_name!r} on {entity!r}"
+    )
     await update(
         tx.connection,
         CUSTOMIZATION,
@@ -603,7 +649,11 @@ async def delete_custom_field(
     Refused while a workflow state locks the field.
     """
     await _require_admin(entity, ctx, tx)
-    before = await _compiled_for_customization(entity, ctx, tx)
+    before = await _compiled_for_customization(entity, ctx, tx, rows=True)
+    # A row type's field shows in the tables of its documents too.
+    documents = {entity: before}
+    if before.is_child:
+        documents |= await _sound_documents(entity, ctx, tx)
     # The JSON payload predicate is a read; the rows it finds are deleted by id.
     matched = await tx.connection.fetch(
         "select id, payload from meta.customization where tenant_id = $4::uuid"
@@ -625,14 +675,16 @@ async def delete_custom_field(
         actor=_created_by(ctx),
     )
     invalidate_cached_entity(tenant_id=ctx.tenant_id, entity_key=entity)
-    after = await _compiled_for_customization(entity, ctx, tx)
-    if after.workflow_problem is not None and before.workflow_problem is None:
-        # Raising undoes the delete; the workflow would block every document.
-        raise _field_error(
-            "name",
-            f"custom field {field_name!r} is locked by the approval workflow of {entity!r}:"
-            " remove the lock in the workflow designer first",
-        )
+    for key, was in documents.items():
+        # A layout that still names the field fails here, and raising undoes the delete.
+        after = await _compiled_for_customization(key, ctx, tx, rows=True)
+        if after.workflow_problem is not None and was.workflow_problem is None:
+            # The workflow would block every document.
+            raise _field_error(
+                "name",
+                f"custom field {field_name!r} is locked by the approval workflow of {key!r}:"
+                " remove the lock in the workflow designer first",
+            )
 
 
 def _values_response(old: OldValues) -> CustomFieldValuesResponse:
@@ -659,7 +711,7 @@ async def count_custom_field_values(
     """How many records have a value, for a field that exists or was deleted."""
     await _require_admin(entity, ctx, tx)
     _refuse_made_entity(entity)
-    await _compiled_for_customization(entity, ctx, tx)
+    await _compiled_for_customization(entity, ctx, tx, rows=True)
     return _values_response(
         await old_values(
             tx.connection, tenant_id=UUID(ctx.tenant_id), entity_key=entity, name=field_name
@@ -692,7 +744,7 @@ async def clear_custom_field_values(
     """
     await _require_admin(entity, ctx, tx)
     _refuse_made_entity(entity)
-    document = await _compiled_for_customization(entity, ctx, tx)
+    document = await _compiled_for_customization(entity, ctx, tx, rows=True)
     if any(field.name == field_name for field in document.fields):
         refuse_existing(entity, field_name)
     return _values_response(
@@ -1003,10 +1055,14 @@ def _check_override(prop: str, base: Any, value: Any, *, source: str) -> None:
         raise _as_validation_error(exc, field="value") from exc
 
 
-async def _check_link_default(
+async def _check_default(
     engine: EngineHandle, document: CompiledEntity, field: CompiledField, value: Any
 ) -> None:
-    """A default on a link field is held to the rule of a link in a form (#571)."""
+    """A default fits its field, and on a link it follows the rule of a link in a form (#571)."""
+    problem = default_problem(field.type, value, select_choices(field.options))
+    if problem is not None:
+        message = f"default of {field.name!r}: {problem}"
+        raise errors.ValidationError(message, field_errors=[{"field": "value", "message": message}])
     if field.type == "link" and value is not None:
         linked = document.model_copy(update={"fields": [field]})
         await check_link_values(engine, linked, {field.name: value})
@@ -1285,7 +1341,7 @@ async def create_property_override(
     _check_override(prop, _override_base_value(prop, field), body.value, source=source)
     if prop == "default":
         engine = EngineHandle.for_request(ctx, tx, registries)
-        await _check_link_default(engine, document, field, body.value)
+        await _check_default(engine, document, field, body.value)
     existing = await tx.connection.fetchval(
         "select id from meta.customization where tenant_id = $5::uuid and target = $1"
         " and kind = $2 and payload->>'field' = $3 and payload->>'property' = $4",
@@ -1362,7 +1418,7 @@ async def update_property_override(
     _check_override(prop, _override_base_value(prop, base_field), body.value, source=source)
     if prop == "default" and body.value != (_coerce_payload(row["payload"]) or {}).get("value"):
         engine = EngineHandle.for_request(ctx, tx, registries)
-        await _check_link_default(engine, base, base_field, body.value)
+        await _check_default(engine, base, base_field, body.value)
     await update(
         tx.connection,
         CUSTOMIZATION,

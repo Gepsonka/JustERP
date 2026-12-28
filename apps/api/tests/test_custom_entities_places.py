@@ -26,7 +26,7 @@ from erp_core.metadata.compiler import invalidate_all_cached
 from erp_core.metadata.customizations import refresh_orphan_flags
 from erp_core.permissions import RIGHTS
 from erp_core.registries import EngineRegistries
-from erp_core.sdk import EngineHandle, forget_erased_answers, lock_records
+from erp_core.sdk import EngineHandle, forget_copies, lock_records
 from erp_core.storage import S3Settings
 from erp_worker.attachments import _resolve_parent_table
 from isolation_kit import Company, drop_companies, make_company
@@ -126,9 +126,11 @@ async def test_an_upgrade_does_not_take_its_rights_for_left_over(
 async def test_it_is_changed_in_its_definition(
     company: Company, method: str, path: str, body: Any
 ) -> None:
-    answer = await company.send(method, f"/api/v1/meta/{KEY}/{path}", json=body)
-    assert answer.status_code == 400, answer.text
-    assert "Change its definition" in answer.json()["detail"]
+    """The entity, and the one of its rows: shipped row types do take custom fields."""
+    for key in (KEY, "custom.Trip"):
+        answer = await company.send(method, f"/api/v1/meta/{key}/{path}", json=body)
+        assert answer.status_code == 400, answer.text
+        assert "Change its definition" in answer.json()["detail"]
 
 
 async def test_a_shipped_entity_links_to_it(company: Company) -> None:
@@ -246,7 +248,7 @@ async def test_an_erased_record_goes_from_the_stored_answers(company: Company) -
     async def erase(records: dict[str, list[UUID]]) -> None:
         async with engine_transaction_for_job(tenant_id=company.tenant_id) as tx:
             await lock_records(tx.connection, tenant_id=company.tenant_id, records=records)
-            await forget_erased_answers(tx.connection, tenant_id=company.tenant_id, records=records)
+            await forget_copies(tx.connection, tenant_id=company.tenant_id, records=records)
 
     async def repeated(name: str) -> int:
         key, request, _ = answers[name]

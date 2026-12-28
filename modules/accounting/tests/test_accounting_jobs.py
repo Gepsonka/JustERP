@@ -2,9 +2,8 @@
 
 `period_check` tops up missing months (reporting how many it created)
 and warns about open periods ending within seven days through the
-outbox. The warning query's ``CURRENT_DATE`` is proxied to fixed
-mid-month, month-end, leap-day and year-end dates so the suite never
-depends on the calendar.
+outbox. The job's day is set to fixed mid-month, month-end, leap-day and
+year-end dates so the suite never depends on the calendar.
 """
 
 from __future__ import annotations
@@ -31,28 +30,6 @@ async def _outbox(admin: asyncpg.Connection, tenant_id: UUID) -> list[Any]:
     )
 
 
-class _FixedDateConnection:
-    """Proxy that substitutes a fixed date for SQL ``CURRENT_DATE``.
-
-    The job's warning query uses the database clock; the test needs fixed
-    mid-month, month-end, leap-day and year-end cases without changing
-    production code.
-    """
-
-    def __init__(self, connection: asyncpg.Connection, today: date) -> None:
-        self._connection = connection
-        self._today = today
-
-    async def fetch(self, query: str, *args: Any) -> list[Any]:
-        if "CURRENT_DATE" in query:
-            query = query.replace("CURRENT_DATE", "$3")
-            return await self._connection.fetch(query, *args, self._today)
-        return await self._connection.fetch(query, *args)
-
-    def __getattr__(self, name: str) -> Any:
-        return getattr(self._connection, name)
-
-
 def _month_end(day: date) -> date:
     following = date(day.year + (day.month == 12), day.month % 12 + 1, 1)
     return following - timedelta(days=1)
@@ -69,8 +46,9 @@ def _month_end(day: date) -> date:
     ],
 )
 async def test_period_check_tops_up_and_warns(
-    accounting_tenants: dict[str, Any], today: date
+    accounting_tenants: dict[str, Any], today: date, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr("erp_accounting.jobs.today", lambda: today)
     tenant_id = accounting_tenants["tenant_id"]
     month_name = f"{today.year}-{today.month:02d}"
     admin = await asyncpg.connect(ADMIN_DSN)
@@ -96,7 +74,7 @@ async def test_period_check_tops_up_and_warns(
             date(today.year, today.month, 1),
             min(today + timedelta(days=3), _month_end(today)),
         )
-        ctx = SimpleNamespace(connection=_FixedDateConnection(admin, today), tenant_id=tenant_id)
+        ctx = SimpleNamespace(connection=admin, tenant_id=tenant_id)
         first = await period_check(ctx)
         assert first["topped"] >= 1
         assert first["warned"] == 1

@@ -1,40 +1,37 @@
 """Engine-side job enqueue for the notifications module (issues #54, #225).
 
-Small :func:`erp_core.sdk.queue_send` wrapper shared by the notify service (initial
-``notifications.send_email`` enqueue) and the delivery job (retry
-re-enqueue). Lives here — not in the ``webhooks`` module — so the
-notifications module never imports another optional module
-(``ARCHITECTURE.md`` §9.11: no back doors). Same body shape as the
-worker's ``enqueue_job`` so the consumers stay interchangeable.
+Shared by the notify service (the first ``notifications.send_email``) and the
+delivery job (the next attempt), so the job's arguments are written in one place.
 """
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Final
 from uuid import UUID
 
 from erp_core import sdk
 
-__all__ = ["enqueue_email_job"]
+__all__ = ["SEND_JOB", "queue_email"]
+
+#: ``@job`` performing one send attempt for one notification email.
+SEND_JOB: Final[str] = "notifications.send_email"
 
 
-async def enqueue_email_job(
+async def queue_email(
     connection: Any,
     *,
-    queue: str,
-    handler: str,
     tenant_id: UUID,
-    payload: dict[str, Any] | None = None,
+    email_id: UUID,
     event_id: UUID | None = None,
     delay_seconds: int = 0,
-) -> int:
-    """Enqueue a job on ``queue`` from any (engine or worker) connection."""
-    body: dict[str, Any] = {
-        "handler": handler,
-        "tenant_id": str(tenant_id),
-        "payload": dict(payload) if payload else {},
-        "attempts": 0,
-    }
-    if event_id is not None:
-        body["event_id"] = str(event_id)
-    return await sdk.queue_send(connection, queue, body, delay_seconds=delay_seconds)
+) -> None:
+    """Have the worker send the email, once the caller's transaction commits."""
+    await sdk.enqueue_job(
+        connection,
+        queue="default",
+        handler=SEND_JOB,
+        tenant_id=tenant_id,
+        args=[str(email_id)],
+        event_id=event_id,
+        delay_seconds=delay_seconds,
+    )

@@ -15,6 +15,10 @@ after their time is over (issue #527).
 from __future__ import annotations
 
 import logging
+import time
+import traceback
+from collections import deque
+from collections.abc import Mapping, Sequence
 from typing import Any, Final
 from uuid import UUID
 
@@ -46,6 +50,8 @@ PURGE_CRON: Final = "0 1 * * *"
 
 ERASE_JOB: Final = "compliance.erase_kept_records"
 ERASE_CRON: Final = "30 1 * * *"
+#: Seconds; new portions start in the first two thirds of them.
+ERASE_TIMEOUT: Final = 900.0
 
 
 @scheduled(
@@ -61,7 +67,7 @@ ERASE_CRON: Final = "30 1 * * *"
     schedule_registry=schedules,
 )
 async def purge_expired(ctx: Any) -> dict[str, Any]:
-    """Delete expired export files and cancel stale previews (per tenant)."""
+    """Delete expired export files, cancel stale previews, end lost runs (per tenant)."""
     connection = ctx.connection
     tenant_id = UUID(str(ctx.tenant_id))
     settings = s3_settings_from_env()
@@ -87,49 +93,136 @@ async def purge_expired(ctx: Any) -> dict[str, Any]:
         )
         deleted += 1
     stale = await compliance_tables.expire_stale_previews(connection, tenant_id=tenant_id)
+    lost = await compliance_tables.fail_lost_runs(connection, tenant_id=tenant_id)
     logger.info(
-        "compliance purge for tenant %s: %d export files deleted, %d stale previews cancelled",
+        "compliance purge for tenant %s: %d export files deleted, %d stale previews cancelled,"
+        " %d interrupted anonymizations marked as failed",
         tenant_id,
         deleted,
         stale,
+        lost,
     )
-    return {"exports_deleted": deleted, "previews_cancelled": stale}
+    return {"exports_deleted": deleted, "previews_cancelled": stale, "runs_lost": lost}
 
 
 @scheduled(
     ERASE_CRON,
     name=ERASE_JOB,
     queue="default",
-    timeout=900.0,
+    timeout=ERASE_TIMEOUT,
     retries=1,
     base_delay_seconds=60.0,
     backoff="constant",
     registry=jobs,
     schedule_registry=schedules,
+    transaction=False,
 )
 async def erase_kept_records(ctx: Any) -> dict[str, Any]:
-    """Anonymize the records of finished runs whose time to be kept is over (per tenant)."""
-    connection = ctx.connection
-    tenant_id = UUID(str(ctx.tenant_id))
-    erased = failed = 0
-    for run in await compliance_tables.runs_with_kept_records(connection, tenant_id=tenant_id):
-        engine = EngineHandle(
-            tx=EngineTransaction(connection, tenant_id=tenant_id),
-            registries=EngineRegistries(
-                controllers=ControllerRegistry(),
-                hooks=HookRegistry(),
-                services=get_service_registry(),
-            ),
-            tenant_id=tenant_id,
-            # Who confirmed the run. It reads nothing with their rights.
-            user_id=UUID(str(run["requested_by"])),
-            roles=(),
-        )
+    """Anonymize the records of finished runs whose time to be kept is over (per tenant).
+
+    Each portion has a transaction of its own, so what is done stays done. What
+    this night has no time for, the next one goes on with. A portion that fails is
+    halved until only the record that fails is left; the halves wait until
+    everything else had its turn. A lost database ends the job: that is
+    no fault of a record, and the worker does the job again.
+    """
+    return await _Night(ctx, stop=time.monotonic() + ERASE_TIMEOUT * 2 / 3).work()
+
+
+class _Night:
+    """One run of the job for one tenant, which starts nothing new after ``stop``."""
+
+    def __init__(self, ctx: Any, *, stop: float) -> None:
+        self._ctx = ctx
+        self._tenant_id = UUID(str(ctx.tenant_id))
+        self._stop = stop
+        self._halves: deque[tuple[kept.Plan, Sequence[kept.Record]]] = deque()
+        self._erased = 0
+        self._failed: set[UUID] = set()
+
+    async def work(self) -> dict[str, Any]:
+        async with self._ctx.transaction() as tx:
+            waiting = await compliance_tables.runs_with_kept_records(
+                tx.connection, tenant_id=self._tenant_id
+            )
+        for run_id in waiting:
+            if self._has_time() and (planned := await self._look_at(run_id)):
+                for part in planned.parts:
+                    if self._has_time():
+                        await self._erase(planned, part)
+        while self._halves and self._has_time():
+            await self._erase(*self._halves.popleft())
+        self._failed.update(UUID(str(planned.run["id"])) for planned, _ in self._halves)
+        return {"records_erased": self._erased, "runs_failed": len(self._failed)}
+
+    def _has_time(self) -> bool:
+        return time.monotonic() < self._stop
+
+    async def _look_at(self, run_id: UUID) -> kept.Plan | None:
         try:
-            async with connection.transaction():
-                erased += await kept.erase_due(engine, run)
-        except Exception:
+            async with self._ctx.transaction() as tx:
+                return await _plan(tx.connection, self._tenant_id, run_id)
+        except OSError:  # the database is away, or has no free connection
+            raise
+        except Exception as exc:  # noqa: BLE001 logged, without its text
             # The next run is about somebody else; this one is tried again tomorrow.
-            logger.exception("compliance: kept records of run %s stay for now", run["id"])
-            failed += 1
-    return {"records_erased": erased, "runs_failed": failed}
+            logger.error(  # noqa: TRY400 see _kind
+                "compliance: kept records of run %s stay for now: %s", run_id, _kind(exc)
+            )
+            self._failed.add(run_id)
+            return None
+
+    async def _erase(self, planned: kept.Plan, part: Sequence[kept.Record]) -> None:
+        try:
+            async with self._ctx.transaction() as tx:
+                engine = _engine(tx.connection, self._tenant_id, planned.run)
+                erased = await kept.erase_part(engine, planned, part)
+        except OSError:  # the database is away, or has no free connection
+            raise
+        except Exception as exc:  # noqa: BLE001 logged, once a single record is left
+            if len(part) > 1:
+                middle = len(part) // 2
+                self._halves.extend([(planned, part[:middle]), (planned, part[middle:])])
+                return
+            run_id = UUID(str(planned.run["id"]))
+            [(entity, record_id)] = part
+            logger.error(  # noqa: TRY400 see _kind
+                "compliance: %s %s of run %s stays for now: %s",
+                entity,
+                record_id,
+                run_id,
+                _kind(exc),
+            )
+            self._failed.add(run_id)
+        else:
+            self._erased += erased
+
+
+async def _plan(connection: Any, tenant_id: UUID, run_id: UUID) -> kept.Plan:
+    run = await compliance_tables.get_run(connection, tenant_id=tenant_id, run_id=run_id)
+    engine = _engine(connection, tenant_id, run)
+    planned = await kept.plan(engine, run)
+    if not planned.parts and not run["result"]["kept_rows"]:
+        await kept.settle(engine, planned)
+    return planned
+
+
+def _kind(exc: Exception) -> str:
+    """What failed and where, without the text: it can quote the record's values."""
+    frame = traceback.extract_tb(exc.__traceback__)[-1]
+    return f"{type(exc).__name__} in {frame.name}, line {frame.lineno} of {frame.filename}"
+
+
+def _engine(connection: Any, tenant_id: UUID, run: Mapping[str, Any]) -> EngineHandle:
+    return EngineHandle(
+        tx=EngineTransaction(connection, tenant_id=tenant_id),
+        registries=EngineRegistries(
+            controllers=ControllerRegistry(),
+            hooks=HookRegistry(),
+            services=get_service_registry(),
+        ),
+        tenant_id=tenant_id,
+        # Who confirmed the run. It reads nothing with their rights.
+        user_id=UUID(str(run["requested_by"])),
+        roles=(),
+    )

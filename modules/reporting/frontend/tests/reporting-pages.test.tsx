@@ -4,9 +4,9 @@
  * uses findBy; the module index is imported for its catalog side
  * effect, like the real shell.
  */
-import { I18nProvider, MY_FILES_KEY } from "@justerp/engine";
+import { I18nProvider, MY_FILES_KEY, setTimeZone } from "@justerp/engine";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Link, MemoryRouter, Route, Routes } from "react-router-dom";
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
@@ -73,6 +73,14 @@ describe("ReportsPage", () => {
 });
 
 describe("ReportBuilderPage", () => {
+  it("names the title field and the page, each by its own text", async () => {
+    stubFetch(() => ({ items: [] }));
+    renderAt("/reporting/builder", <ReportBuilderPage />);
+    expect(await screen.findByRole("textbox", { name: "Report title" })).toBeInTheDocument();
+    const heading = await screen.findByRole("heading", { level: 1 });
+    expect(heading.id).toBe(heading.parentElement?.getAttribute("aria-labelledby"));
+  });
+
   it("builds a filter row and previews through the run endpoint", async () => {
     const user = userEvent.setup();
     const posts: { url: string; body: unknown }[] = [];
@@ -145,6 +153,35 @@ function showViewer(): QueryClient {
 }
 
 describe("ReportViewerPage", () => {
+  it("sends the moment a time means where the person is, and shows moments there", async () => {
+    const sent: unknown[] = [];
+    stubFetch((url, init) => {
+      if (url.includes("/run/query/")) {
+        sent.push((JSON.parse(init?.body as string) as { params: unknown }).params);
+        return {
+          ...PAYLOAD,
+          rows: [{ widget_name: "2026-07-01T10:00:00+00:00", status: "2026-07-01" }],
+        };
+      }
+      const parameters = [{ name: "since", type: "datetime", required: true }];
+      return { reports: [{ key: "t99.widgets", title: "Widgets", parameters }] };
+    });
+    setTimeZone("Australia/Adelaide");
+    try {
+      showViewer();
+      fireEvent.change(await screen.findByLabelText(/since/), {
+        target: { value: "2026-07-01T10:00" },
+      });
+      await userEvent.click(await screen.findByRole("button", { name: "Run" }));
+      await waitFor(() => expect(sent.at(-1)).toEqual({ since: "2026-07-01T00:30:00+00:00" }));
+      expect(await screen.findByText(/7:30/)).toBeInTheDocument();
+      // A day is a day everywhere.
+      expect(screen.getByText("2026-07-01")).toBeInTheDocument();
+    } finally {
+      act(() => setTimeZone(null));
+    }
+  });
+
   it("says that a file is gone instead of waiting for it", async () => {
     stubFetch((url) => {
       if (url.includes("/run/query/")) return { ...PAYLOAD, can_export: true };

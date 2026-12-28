@@ -21,6 +21,7 @@ function reading(sign: "," | ".", source: "language" | "chosen"): object {
     date_order: { value: "mdy", source: "language", matters: false, problem: null },
     contradictions: [],
     hint: null,
+    time_zone: null,
     columns: [
       {
         column: "Credit",

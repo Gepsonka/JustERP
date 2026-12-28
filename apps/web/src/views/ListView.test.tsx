@@ -1,14 +1,15 @@
 import {
   FrontendRegistry,
+  setTimeZone,
   type CompiledView,
   type EntityMeta,
   type RowActionSlotProps,
 } from "@justerp/engine";
 import importExportModule from "@justerp/module-import-export";
-import { screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { customerListView, customerMeta, customerRecords } from "../test/fixtures.js";
 import { fakeBackend } from "../test/msw/handlers.js";
 import { server } from "../test/msw/server.js";
@@ -254,6 +255,49 @@ describe("<ListView> tree filters (issue #263)", () => {
     await screen.findByText("Acme");
 
     expect(screen.queryByLabelText("Descendant of")).toBeNull();
+  });
+});
+
+describe("<ListView> filter on a day (issue #538)", () => {
+  afterEach(() => setTimeZone(null));
+
+  it("filters a date by the day, and a point in time by the day of the person", async () => {
+    const fields = [
+      ...customerMeta.fields,
+      { name: "due", type: "date" as const, label: "Due", in_filter: true },
+      { name: "met_at", type: "datetime" as const, label: "Met", in_filter: true },
+    ];
+    server.use(
+      ...fakeBackend(ENTITY, { meta: { ...customerMeta, fields }, listView: customerListView }),
+    );
+    const sent: unknown[] = [];
+    server.events.on("request:start", ({ request }) => {
+      const filters = new URL(request.url).searchParams.get("filters");
+      if (filters !== null) sent.push(JSON.parse(filters));
+    });
+    setTimeZone("Europe/Budapest");
+    renderWithProviders(<ListView entity={ENTITY} />);
+
+    fireEvent.change(await screen.findByLabelText("Due"), { target: { value: "2026-10-25" } });
+    await waitFor(() =>
+      expect(sent.at(-1)).toEqual({ field: "due", op: "=", value: "2026-10-25" }),
+    );
+    fireEvent.change(screen.getByLabelText("Due"), { target: { value: "" } });
+    fireEvent.change(screen.getByLabelText("Met"), { target: { value: "2026-10-25" } });
+    // This day has 25 hours.
+    const met = (from: string, to: string) => ({
+      and: [
+        { field: "met_at", op: ">=", value: from },
+        { field: "met_at", op: "<", value: to },
+      ],
+    });
+    await waitFor(() =>
+      expect(sent.at(-1)).toEqual(met("2026-10-24T22:00:00+00:00", "2026-10-25T23:00:00+00:00")),
+    );
+    act(() => setTimeZone("Asia/Kolkata"));
+    await waitFor(() =>
+      expect(sent.at(-1)).toEqual(met("2026-10-24T18:30:00+00:00", "2026-10-25T18:30:00+00:00")),
+    );
   });
 });
 

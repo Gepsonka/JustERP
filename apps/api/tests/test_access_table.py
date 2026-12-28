@@ -17,7 +17,7 @@ import itertools
 import json
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 import pytest_asyncio
@@ -723,3 +723,53 @@ async def test_metadata_changes_with_the_rights_of_a_role(world: World) -> None:
     after = await api_request(app, "GET", url, headers={"If-None-Match": before.headers["etag"]})
     assert after.status_code == 200, after.text
     assert after.json()["caller_rights"]["write"] is True
+
+
+@pytest.mark.parametrize("still_reads_others", [True, False])
+async def test_a_repeated_write_says_that_it_went_through_and_no_more(
+    world: World, still_reads_others: bool
+) -> None:
+    """Whoever saved may know that, also when the record is out of reach since (issue #538)."""
+    role = f"T538 repeat {still_reads_others}"
+    for right in ("read", "write", "create"):
+        await grant(world.admin, DOC, role, right)
+    invalidate_all_cached()
+    person = world.users[False, False]
+    app = world.app(role, person)
+    document_id, _ = await world.add(Traits(mine=False, rule_ok=True, permitted=True, share="no"))
+    path = f"/api/v1/resource/{DOC}/{document_id}"
+    version = (await api_request(app, "GET", path)).json()["version"]
+    writes: list[tuple[str, str, dict[str, Any]]] = [
+        ("PATCH", path, {"version": version, "note": "my words"}),
+        ("POST", f"{path}/comments", {"body": "my comment"}),
+    ]
+    keys = [{"Idempotency-Key": uuid4().hex} for _ in writes]
+    for (method, url, body), key in zip(writes, keys, strict=True):
+        assert (await api_request(app, method, url, json=body, headers=key)).is_success
+    elsewhere = str(uuid4())
+    if still_reads_others:
+        await world.admin.execute(
+            "INSERT INTO core.user_permission (tenant_id, user_id, entity_key, value)"
+            " VALUES ($1, $2, $3, $4)",
+            world.tenant_id,
+            person,
+            DOC,
+            elsewhere,
+        )
+    else:
+        await world.admin.execute("DELETE FROM meta.permission WHERE role = $1", role)
+    try:
+        invalidate_all_cached()
+        for (method, url, body), key in zip(writes, keys, strict=True):
+            again = await api_request(app, method, url, json=body, headers=key)
+            assert again.status_code == (404 if still_reads_others else 403), again.text
+            assert again.json()["details"] == {"went_through": True}
+            for secret in (str(document_id), "my words", "my comment", DOC):
+                assert secret not in again.text
+            # What was never carried out says nothing of the kind.
+            other = await api_request(app, method, url, json=body)
+            assert other.status_code in (403, 404)
+            assert "went_through" not in (other.json().get("details") or {})
+    finally:
+        await world.admin.execute("DELETE FROM core.user_permission WHERE value = $1", elsewhere)
+        invalidate_all_cached()

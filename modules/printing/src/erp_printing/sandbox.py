@@ -48,7 +48,9 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Final
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
+from babel import Locale, UnknownLocaleError
 from babel.numbers import get_currency_precision
 from erp_core.child_process import (
     ChildCaller,
@@ -215,22 +217,25 @@ def _capped_range(*args: int) -> range:
     return result
 
 
-def _utcnow() -> datetime:
-    """Current UTC time for ``{{ now().strftime(...) }}`` and ``format_date``."""
-    from datetime import UTC
+def _in_zone(value: date | datetime, time_zone: str) -> date | datetime:
+    """A point in time on the clock of ``time_zone``; a day stays that day."""
+    if isinstance(value, datetime) and value.tzinfo is not None:
+        try:
+            return value.astimezone(ZoneInfo(time_zone))
+        except OverflowError:  # The end of the year 9999, "never" for some systems.
+            return value
+    return value
 
-    return datetime.now(UTC)
 
-
-def _as_date(value: Any) -> date | datetime | None:
+def _as_date(value: Any, time_zone: str) -> date | datetime | None:
     if isinstance(value, (datetime, date)):
-        return value
+        return _in_zone(value, time_zone)
     if isinstance(value, str):
         text = value.strip()
         if not text:
             return None
         try:
-            return datetime.fromisoformat(text)
+            return _in_zone(datetime.fromisoformat(text), time_zone)
         except ValueError:
             try:
                 return date.fromisoformat(text)
@@ -239,7 +244,9 @@ def _as_date(value: Any) -> date | datetime | None:
     return None
 
 
-def format_date(value: Any, fmt: str | None = None, *, locale: str | None = None) -> str:
+def format_date(
+    value: Any, fmt: str | None = None, *, locale: str | None = None, time_zone: str = "UTC"
+) -> str:
     """Format a date/datetime/ISO string (``{{ doc.posting_date|format_date }}``).
 
     Without a document ``locale`` this keeps the historical ISO default and
@@ -249,52 +256,54 @@ def format_date(value: Any, fmt: str | None = None, *, locale: str | None = None
     if value is None or value is False:
         return ""
     if locale is None:
-        parsed = _as_date(value)
+        parsed = _as_date(value, time_zone)
         if parsed is None:
             return str(value)
         return parsed.strftime(fmt or "%Y-%m-%d")
     if fmt is not None:
-        parsed = _as_date(value)
+        parsed = _as_date(value, time_zone)
         return str(value) if parsed is None else parsed.strftime(fmt)
     try:
-        return _kernel_date(value, locale=locale)
+        return _kernel_date(value, locale=locale, time_zone=time_zone)
     except (TypeError, ValueError, OverflowError):
         return str(value)
 
 
-def format_datetime(value: Any, fmt: str | None = None, *, locale: str | None = None) -> str:
+def format_datetime(
+    value: Any, fmt: str | None = None, *, locale: str | None = None, time_zone: str = "UTC"
+) -> str:
     """Format a datetime/ISO string (``{{ doc.created_at|format_datetime }}``)."""
     if value is None or value is False:
         return ""
     if locale is None:
-        parsed = _as_date(value)
+        parsed = _as_date(value, time_zone)
         if parsed is None:
             return str(value)
         return parsed.strftime(fmt or "%Y-%m-%d %H:%M")
     if fmt is not None:
-        parsed = _as_date(value)
+        parsed = _as_date(value, time_zone)
         return str(value) if parsed is None else parsed.strftime(fmt)
     try:
-        return _kernel_datetime(value, locale=locale)
+        return _kernel_datetime(value, locale=locale, time_zone=time_zone)
     except (TypeError, ValueError, OverflowError):
         return str(value)
 
 
-def format_time(value: Any, fmt: str | None = None, *, locale: str | None = None) -> str:
+def format_time(
+    value: Any, fmt: str | None = None, *, locale: str | None = None, time_zone: str = "UTC"
+) -> str:
     """Format a time/datetime/ISO string (``{{ doc.slot|format_time }}``)."""
     if value is None or value is False:
         return ""
     if locale is None or fmt is not None:
         if isinstance(value, time):
             return value.strftime(fmt or "%H:%M")
-        parsed = _as_date(value)
+        parsed = _as_date(value, time_zone)
         if parsed is None:
             return str(value)
         return parsed.strftime(fmt or "%H:%M")
     try:
-        if isinstance(value, time):
-            value = datetime.combine(date.today(), value)
-        return _kernel_time(value, locale=locale)
+        return _kernel_time(value, locale=locale, time_zone=time_zone)
     except (TypeError, ValueError, OverflowError):
         return str(value)
 
@@ -374,6 +383,33 @@ def format_currency(
         if exact:
             places = max(places, decimal_places(number))
     return f"{_CURRENCY_SYMBOLS.get(code, f'{code} ')}{number:,.{places}f}"
+
+
+def minus(value: Any, other: Any) -> Any:
+    """An amount less another, exactly (``{{ doc.subtotal|minus(doc.discount_total) }}``).
+
+    Nothing where one of them is missing or no number.
+    """
+    try:
+        return Decimal(str(value)) - Decimal(str(other))
+    except InvalidOperation:
+        return None
+
+
+def country_name(value: Any, *, locale: str | None = None) -> str:
+    """The name of a country code (``{{ doc.company_country|country_name }}``).
+
+    What is no known code is printed as it is: the field may hold a name.
+    """
+    text = "" if value is None or value is False else str(value).strip()
+    code = text.upper()
+    if len(code) != 2 or not code.isalpha():
+        return text
+    try:
+        names = Locale.parse(locale or "en", sep="-" if "-" in (locale or "") else "_")
+    except (UnknownLocaleError, ValueError):
+        names = Locale("en")
+    return str(names.territories.get(code, text))
 
 
 #: Longest value a barcode/QR filter encodes, in UTF-8 bytes (output
@@ -574,6 +610,7 @@ ALLOWED_FILTERS: Final[frozenset[str]] = frozenset(
         "qrcode",
         "blank",
         "by_number",
+        "minus",
     }
 )
 
@@ -901,12 +938,13 @@ class _HardenedEnvironment(SandboxedEnvironment):
         return value
 
 
-def build_environment(locale: str | None = None) -> SandboxedEnvironment:
+def build_environment(locale: str | None = None, time_zone: str = "UTC") -> SandboxedEnvironment:
     """Build the hardened template environment (one per render; cheap).
 
     ``locale`` binds the formatting filters to the document language so a
     PDF/e-mail renders numbers, money and dates like the UI; templates may
     still pass an explicit strftime format to override the date style.
+    ``time_zone`` is whose clock a point in time and ``now()`` show.
     """
     env = _HardenedEnvironment(
         loader=None,
@@ -919,11 +957,15 @@ def build_environment(locale: str | None = None) -> SandboxedEnvironment:
     for name in list(env.filters.keys()):
         if name not in ALLOWED_FILTERS:
             del env.filters[name]
-    env.filters["format_date"] = functools.partial(format_date, locale=locale)
-    env.filters["format_datetime"] = functools.partial(format_datetime, locale=locale)
-    env.filters["format_time"] = functools.partial(format_time, locale=locale)
+    for name, moment_filter in (
+        ("format_date", format_date),
+        ("format_datetime", format_datetime),
+        ("format_time", format_time),
+    ):
+        env.filters[name] = functools.partial(moment_filter, locale=locale, time_zone=time_zone)
     env.filters["format_number"] = functools.partial(format_number, locale=locale)
     env.filters["format_currency"] = functools.partial(format_currency, locale=locale)
+    env.filters["country_name"] = functools.partial(country_name, locale=locale)
     env.filters["barcode"] = barcode_svg
     env.filters["qrcode"] = qrcode_svg
     env.filters["format"] = _checked_format(env.filters["format"])
@@ -933,11 +975,12 @@ def build_environment(locale: str | None = None) -> SandboxedEnvironment:
     env.filters["join"] = _join_what_is_there(env.filters["join"])
     env.filters["blank"] = _blank
     env.filters["by_number"] = _in_order
+    env.filters["minus"] = minus
     for name in list(env.globals.keys()):
         if name not in ALLOWED_GLOBALS:
             del env.globals[name]
     env.globals["range"] = _capped_range
-    env.globals["now"] = _utcnow
+    env.globals["now"] = lambda: datetime.now(ZoneInfo(time_zone))
     return env
 
 
@@ -956,6 +999,21 @@ def _compile(source: str, env: SandboxedEnvironment) -> Any:
         raise TemplateSecurityError(f"blocked template construct: {exc}") from exc
 
 
+#: The word, and not an offset such as ``UTC+1``.
+_SAYS_UTC: Final = re.compile(r"\bUTC\b(?!\s*[+-]\s*\d)")
+
+
+def _time_zone_for(source: str, context: Mapping[str, Any]) -> str:
+    """Whose clock the times of a template are on: UTC if it writes that itself.
+
+    A format that a tenant wrote may have ``UTC`` behind a time. It prints UTC then,
+    so that the word and the time agree.
+    """
+    if _SAYS_UTC.search(source):
+        return "UTC"
+    return context.get("time_zone") or "UTC"
+
+
 def _render_in_process(
     source: str,
     context: Mapping[str, Any],
@@ -969,10 +1027,11 @@ def _render_in_process(
     """
     raw_locale = context.get("locale")
     locale = raw_locale if isinstance(raw_locale, str) and raw_locale.strip() else None
-    env = build_environment(locale)
+    time_zone = _time_zone_for(source, context)
+    env = build_environment(locale, time_zone)
     template = _compile(source, env)
     try:
-        rendered = template.render(dict(context))
+        rendered = template.render({**context, "time_zone": time_zone})
     except JinjaSyntaxError as exc:
         raise TemplateSyntaxError(f"invalid template: {exc}") from exc
     except JinjaSecurityError as exc:

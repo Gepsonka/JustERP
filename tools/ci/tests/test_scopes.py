@@ -521,7 +521,8 @@ def test_an_mcp_change_runs_only_the_mcp_tests() -> None:
 def test_a_module_change_runs_the_platform_suites_and_the_modules_it_affects() -> None:
     dirs = db_dirs("modules/webhooks/src/erp_webhooks/api.py")
     assert dirs >= PLATFORM_DB_TESTS
-    assert modules_of(dirs) == {"webhooks", *DB_TESTS.walkers}
+    # Invoicing's tests look for a person's data in the deliveries.
+    assert modules_of(dirs) == {"webhooks", "invoicing", *DB_TESTS.walkers}
 
     # Declared dependents (sales depends on crm) and `uses` of their features
     # (invoicing reads sales.invoice_sources) are retested.
@@ -760,3 +761,17 @@ def test_a_removed_link_between_modules_still_counts(
     printed = capsys.readouterr().out.split("db_shards=")[1]
     args = " ".join(shard["args"] for shard in json.loads(printed))
     assert f"modules/{lost}/tests" in args.split()
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "modules/crm/module.yaml",
+        "modules/crm/frontend/src/index.ts",
+        "packages/ui/src/components/icon.tsx",
+        "packages/erp-core/src/erp_core/kernel/navigation.py",
+        "apps/web/e2e-built/navigation.json",
+    ],
+)
+def test_what_names_an_icon_runs_the_icon_guard(path: str) -> None:
+    assert "ci-tools" in run(path)

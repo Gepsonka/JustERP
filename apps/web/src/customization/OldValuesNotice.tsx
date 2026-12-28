@@ -31,6 +31,8 @@ function useStalled(left: number | null): boolean {
 
 export interface OldValuesNoticeProps {
   entity: string;
+  /** A field of rows: what still holds a value are rows, not records. */
+  ofRows?: boolean;
   /** What the new field finds in the records, if anything. */
   old: OldValues | null;
   /** The type of the new field. */
@@ -48,6 +50,7 @@ export interface OldValuesNoticeProps {
  */
 export function OldValuesNotice({
   entity,
+  ofRows = false,
   old,
   type,
   error,
@@ -67,21 +70,22 @@ export function OldValuesNotice({
     );
   }
 
+  const counted = (key: string): string => (ofRows ? `${key}_rows` : key);
   const count = old.records;
   const values = { name: old.name, count };
   const back = comeBack(old, type);
   if (old.clearing && !stalled) {
     return (
       <p role="status" className="text-sm text-muted-foreground">
-        {t("custom.old_values.clearing", values)}
+        {t(counted("custom.old_values.clearing"), values)}
       </p>
     );
   }
   let message: string;
-  if (old.clearing) message = t("custom.old_values.stalled", values);
-  else if (old.deleted_type === null) message = t("custom.old_values.unknown", values);
-  else if (back) message = t("custom.old_values.back", values);
-  else message = t("custom.old_values.blocked", { ...values, type: old.deleted_type });
+  if (old.clearing) message = t(counted("custom.old_values.stalled"), values);
+  else if (old.deleted_type === null) message = t(counted("custom.old_values.unknown"), values);
+  else if (back) message = t(counted("custom.old_values.back"), values);
+  else message = t(counted("custom.old_values.blocked"), { ...values, type: old.deleted_type });
 
   return (
     <div className="grid justify-items-start gap-2 rounded-md border border-border p-3">
@@ -91,7 +95,9 @@ export function OldValuesNotice({
       >
         {message}
       </p>
-      {back && type === "select" && <p className="text-sm">{t("custom.old_values.options")}</p>}
+      {back && type === "select" && (
+        <p className="text-sm">{t(counted("custom.old_values.options"))}</p>
+      )}
       {back && old.personal_data && <p className="text-sm">{t("custom.old_values.personal")}</p>}
       <Button
         ref={opener}
@@ -116,7 +122,7 @@ export function OldValuesNotice({
           <AlertDialogHeader>
             <AlertDialogTitle>{t("custom.old_values.confirm_title", values)}</AlertDialogTitle>
             <AlertDialogDescription>
-              {t("custom.old_values.confirm_text", values)}
+              {t(counted("custom.old_values.confirm_text"), values)}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

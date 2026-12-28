@@ -77,10 +77,12 @@ from erp_core import errors
 from erp_core.custom_entities.applied import CustomEntity, applied_entities, applied_entity
 from erp_core.custom_entities.names import NAMESPACE, is_custom
 from erp_core.custom_entities.source import RecordSource, record_source
+from erp_core.custom_values import default_problem
 from erp_core.data.checked import CheckedConnection
 from erp_core.db import EngineConnection, EngineSettings, EngineTransaction
 from erp_core.filters import TreeScope, tree_scope_for_table
 from erp_core.i18n.catalog import LocalizedText
+from erp_core.i18n.metadata_labels import select_choices
 from erp_core.kernel.audit import audit_table
 from erp_core.kernel.catalog_hooks import mark_catalog_hooks_stale
 from erp_core.kernel.schema.field_types import UNSTORED_TYPES, holds_record_id
@@ -111,6 +113,7 @@ __all__ = [
     "compile_entity_document",
     "compute_etag",
     "customization_fingerprint",
+    "documents_with_rows_of",
     "enabled_patch_modules",
     "get_compiled_entities",
     "get_compiled_entity",
@@ -129,6 +132,12 @@ logger = logging.getLogger(__name__)
 _CUSTOM_FIELD_KIND: Final = "custom_field"
 _NAMING_OVERRIDE_KIND: Final = "naming_override"
 _PROPERTY_OVERRIDE_KIND: Final = "property_override"
+#: What the tenant sets on a row type that shows in the tables of its documents.
+_ROW_TYPE_KINDS: Final = (_CUSTOM_FIELD_KIND, _PROPERTY_OVERRIDE_KIND)
+#: The module of a tenant's custom fields in a compiled document.
+_TENANT_MODULE: Final = "tenant"
+#: Types of custom fields that are no column of a table.
+_NO_COLUMN_TYPES: Final = frozenset({"table", "attachment", "image", "computed"})
 _VIEW_PATCH_CUSTOMIZATION_KIND: Final = "view_patch"
 
 #: Tenant kinds resolved per request by ``PermissionStore`` (§8 layer 3).
@@ -599,6 +608,12 @@ def _validate_custom_field(payload: Mapping[str, Any], *, source: str) -> dict[s
     ):
         if payload.get(key) is not None:
             definition[key] = payload[key]
+    # Saving refuses a default that does not fit; one stored before that is left out.
+    default = payload.get("default")
+    if default is not None and not default_problem(
+        field_type, default, select_choices(definition["options"])
+    ):
+        definition["default"] = default
     return definition
 
 
@@ -624,7 +639,17 @@ def _row_columns(document: CompiledEntity) -> list[dict[str, JsonValue]]:
     #514, #538). A row's own ``table`` fields are not expanded further.
     """
     columns: list[dict[str, JsonValue]] = []
+    # A row type whose file marks the columns of the table gets the tenant's own marked too.
+    marked = any(
+        (item.options or {}).get("in_grid") is True
+        for item in document.fields
+        if item.module != _TENANT_MODULE
+    )
     for item in document.fields:
+        own = item.module == _TENANT_MODULE
+        # Rows hold no files, and a row's own tables are not expanded.
+        if own and item.type in _NO_COLUMN_TYPES:
+            continue
         column: dict[str, JsonValue] = {
             "name": item.name,
             "type": item.type,
@@ -632,8 +657,13 @@ def _row_columns(document: CompiledEntity) -> list[dict[str, JsonValue]]:
             "required": item.required,
             "read_only": item.read_only,
         }
-        if item.options:
-            column["options"] = item.options
+        if own:
+            column["custom"] = True
+        options = dict(item.options or {})
+        if own and marked:
+            options["in_grid"] = True
+        if options:
+            column["options"] = options
         if item.target:
             column["target"] = item.target
         if item.server_default:
@@ -763,6 +793,39 @@ def sql_column_map(document: CompiledEntity) -> dict[str, Any]:
             if field.type == "table" and field.target is not None
         },
     }
+
+
+def _append_custom_columns(
+    layout: list[dict[str, Any]], custom: Mapping[str, Sequence[str]]
+) -> None:
+    """Add custom columns to each table of a form that lists its columns.
+
+    A view that lists none shows the columns of the row type, the custom ones
+    among them. ``custom`` has the field names per table field. A column the
+    view names already, hidden or not, stays where it is.
+    """
+    for node in layout:
+        if not isinstance(node, dict):
+            continue
+        children = node.get("children")
+        if not isinstance(children, list):
+            continue
+        field = node.get("field")
+        if not isinstance(field, dict):
+            _append_custom_columns(children, custom)
+            continue
+        table = str(field.get("field"))
+        listed = {
+            child["column"].get("field")
+            for child in children
+            if isinstance(child, dict) and isinstance(child.get("column"), dict)
+        }
+        if listed:
+            children.extend(
+                {"column": {"id": f"c_{table}__{name}", "field": name}}
+                for name in custom.get(table, ())
+                if name not in listed
+            )
 
 
 def _apply_property_overrides(
@@ -1012,7 +1075,7 @@ def compile_entity_document(
             working, {"add_fields": tenant_adds}, source=f"tenant:{entity_key}"
         )
         for item in tenant_adds:
-            owners[item["name"]] = "tenant"
+            owners[item["name"]] = _TENANT_MODULE
             storages[item["name"]] = "custom"
 
     default_overrides, label_override = _apply_property_overrides(
@@ -1111,6 +1174,15 @@ def compile_entity_document(
         _inject_custom_fields_into_stored_layouts(
             {kind: stored_views[kind] for kind in stored_kinds}, tenant_adds
         )
+    custom_columns: dict[str, list[str]] = {}
+    for item in working["fields"]:
+        target = str(item.get("target"))
+        if item.get("type") == "table" and child_columns and target in child_columns:
+            custom_columns[str(item["name"])] = [
+                str(column["name"]) for column in child_columns[target] if column.get("custom")
+            ]
+    # Before the patches, so that they can place or hide a custom column.
+    _append_custom_columns(stored_views["form"].layout, custom_columns)
     # Module view patches retarget the effective layouts (stored or
     # synthesized) in dependency order; tenant view patches run last so a
     # tenant can rearrange anything above, including injected nodes.
@@ -1140,6 +1212,8 @@ def compile_entity_document(
     ]
     if tenant_view_entries:
         _apply_view_patch_entries(stored_views, tenant_view_entries, entity_key=entity_key)
+    # And after them, for a column list that a patch wrote without the new field.
+    _append_custom_columns(stored_views["form"].layout, custom_columns)
 
     singleton = bool(entity.get("is_singleton", False))
     if singleton and bool(entity.get("is_child", False)):
@@ -1649,7 +1723,7 @@ async def _fetch_child_columns(
     entity: Mapping[str, Any],
     entity_patches: Sequence[Mapping[str, Any]],
     customizations: Sequence[Mapping[str, Any]],
-    overrides: Sequence[Mapping[str, Any]] = (),
+    row_type_rows: Sequence[Mapping[str, Any]] = (),
     made: Mapping[str, CustomEntity] | None = None,
     enabled_modules: Collection[str] = (),
     module_order: Sequence[str] | None = None,
@@ -1657,8 +1731,8 @@ async def _fetch_child_columns(
 ) -> dict[str, list[dict[str, JsonValue]]]:
     """Load simplified row columns for every ``table`` target of one entity.
 
-    ``overrides`` are the tenant's field overrides on those targets, ``made``
-    the row types among them that the company made itself.
+    ``row_type_rows`` are the tenant's custom fields and field overrides on
+    those targets, ``made`` the row types among them that the company made itself.
 
     Targets are collected from the base definition, module patches and
     tenant custom fields, then compiled like any entity. Unknown or
@@ -1711,7 +1785,7 @@ async def _fetch_child_columns(
                 patches[key],
                 key=lambda patch: (order.index(str(patch["module"])), str(patch["id"])),
             ),
-            customizations=[row for row in overrides if row.get("target") == key],
+            customizations=[row for row in row_type_rows if row.get("target") == key],
             views=[],
             version=version,
             module_order=order,
@@ -1798,7 +1872,7 @@ async def _fetch_customization_rows(
     entity_key: str,
     row_types: Collection[str] = (),
 ) -> list[dict[str, Any]]:
-    """Read one entity's customization rows, and the field overrides on its row types.
+    """Read one entity's customization rows, and those of its row types' fields.
 
     ``row_types`` are those of an entity made in the app, which is not in ``meta.entity``.
     """
@@ -1810,8 +1884,8 @@ async def _fetch_customization_rows(
         "select id, target, kind, payload, updated_at, is_orphaned, orphan_reason"
         " from meta.customization"
         " where tenant_id = $2 and (target = $1 or target like $1 || '.%'"
-        " or (kind = $3 and target = any($4::text[]))"
-        " or (kind = $3 and target in ("
+        " or (kind = any($3) and target = any($4::text[]))"
+        " or (kind = any($3) and target in ("
         "select f ->> 'target' from meta.entity e,"
         " jsonb_path_query(e.definition, '$.fields[*]') f"
         " where e.key = $1 and f ->> 'type' = 'table'"
@@ -1822,10 +1896,28 @@ async def _fetch_customization_rows(
         " order by created_at, id",
         entity_key,
         tenant_id,
-        _PROPERTY_OVERRIDE_KIND,
+        list(_ROW_TYPE_KINDS),
         sorted(row_types),
     )
     return [_row_dict(row) for row in records]
+
+
+async def _tables_by_row_type(connection: EngineConnection) -> dict[str, set[str]]:
+    """Per row type, the entities with a table of it: by their definition or a module patch."""
+    with_table: dict[str, set[str]] = {}
+    for entity, row_type in await connection.fetch(
+        "select e.key, f ->> 'target' from meta.entity e,"
+        " jsonb_path_query(e.definition, '$.fields[*]') f where f ->> 'type' = 'table'"
+        " union select p.target, f ->> 'target' from meta.patch p,"
+        " jsonb_path_query(p.payload, '$.add_fields[*]') f where f ->> 'type' = 'table'"
+    ):
+        with_table.setdefault(row_type, set()).add(entity)
+    return with_table
+
+
+async def documents_with_rows_of(connection: EngineConnection, row_type: str) -> list[str]:
+    """The entities whose tables take their columns from ``row_type``."""
+    return sorted((await _tables_by_row_type(connection)).get(row_type, ()))
 
 
 async def _fetch_tenant_customization_rows(
@@ -1842,15 +1934,8 @@ async def _fetch_tenant_customization_rows(
         tenant_id,
     )
     with_table: dict[str, set[str]] = {}
-    if any(record["kind"] == _PROPERTY_OVERRIDE_KIND for record in records):
-        # The row types of every entity, as the single lookup asks for those of one.
-        for entity, row_type in await connection.fetch(
-            "select e.key, f ->> 'target' from meta.entity e,"
-            " jsonb_path_query(e.definition, '$.fields[*]') f where f ->> 'type' = 'table'"
-            " union select p.target, f ->> 'target' from meta.patch p,"
-            " jsonb_path_query(p.payload, '$.add_fields[*]') f where f ->> 'type' = 'table'"
-        ):
-            with_table.setdefault(row_type, set()).add(entity)
+    if any(record["kind"] in _ROW_TYPE_KINDS for record in records):
+        with_table = await _tables_by_row_type(connection)
         for parent in made.values():
             for row_type in parent.child_fields.values():
                 with_table.setdefault(row_type, set()).add(parent.key)
@@ -1859,7 +1944,7 @@ async def _fetch_tenant_customization_rows(
         row = _row_dict(record)
         parts = str(row["target"]).split(".")
         keys = {".".join(parts[:length]) for length in range(1, len(parts) + 1)}
-        if row["kind"] == _PROPERTY_OVERRIDE_KIND:
+        if row["kind"] in _ROW_TYPE_KINDS:
             keys |= with_table.get(row["target"], set())
         for key in keys & found.keys():
             found[key].append(row)
@@ -2014,10 +2099,10 @@ async def _compiled_with(
         row_entities = {key: made[key] for key in row_types if key in made}
         fingerprint = _with_stamps(fingerprint, [own_entity, *row_entities.values()])
     customization_rows = []
-    row_overrides: list[dict[str, Any]] = []
+    row_type_rows: list[dict[str, Any]] = []
     for row in live_rows:
         own = str(row["target"]) == entity_key or str(row["target"]).startswith(f"{entity_key}.")
-        (customization_rows if own else row_overrides).append(row)
+        (customization_rows if own else row_type_rows).append(row)
     cache_key: _CacheKey = (str(tenant_id), entity_key, version, fingerprint)
     if (cached := _cache.get(cache_key)) is not None:
         return cached
@@ -2028,7 +2113,7 @@ async def _compiled_with(
             own_entity,
             row_entities,
             customizations=customization_rows,
-            row_overrides=row_overrides,
+            row_type_rows=row_type_rows,
             version=version,
         )
         return _remember(cache_key, document)
@@ -2076,7 +2161,7 @@ async def _compiled_with(
         entity=_row_dict(entity_row),
         entity_patches=patch_rows,
         customizations=customization_rows,
-        overrides=row_overrides,
+        row_type_rows=row_type_rows,
         enabled_modules=enabled_modules,
         module_order=module_order,
         version=version,
@@ -2130,7 +2215,7 @@ async def _compiled_custom_entity(
     row_entities: Mapping[str, CustomEntity],
     *,
     customizations: Sequence[Mapping[str, Any]],
-    row_overrides: Sequence[Mapping[str, Any]],
+    row_type_rows: Sequence[Mapping[str, Any]],
     version: int,
 ) -> CompiledEntity:
     """Compile an entity made in the app: no module can patch it or ship views for it."""
@@ -2147,7 +2232,7 @@ async def _compiled_custom_entity(
             entity=entity_row,
             entity_patches=[],
             customizations=customizations,
-            overrides=row_overrides,
+            row_type_rows=row_type_rows,
             made=row_entities,
         ),
         source=record_source(entity),

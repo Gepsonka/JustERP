@@ -43,6 +43,7 @@ from erp_core.jobs import JobRegistry, ScheduleRegistry, job, scheduled
 from erp_webhooks.config import get_webhook_settings
 from erp_webhooks.secrets import UnreadableSecretError, WebhookKeyError
 from erp_webhooks.service import (
+    CONTENT_GONE,
     EXPIRED,
     STATUS_DEAD,
     STATUS_SUCCEEDED,
@@ -51,6 +52,7 @@ from erp_webhooks.service import (
     lock_delivery,
     mark_attempt,
     mark_terminal,
+    mark_unsent,
     matching_subscriptions,
     prune_deliveries,
 )
@@ -89,7 +91,7 @@ __all__ = [
     "delivery_body",
     "fanout",
     "prune_delivery_log",
-    "send_job",
+    "queue_delivery",
     "should_retry_status",
 ]
 
@@ -117,32 +119,24 @@ RETRY_DELAY_CEILINGS_SECONDS: Final[tuple[float, ...]] = (
 MAX_BODY_BYTES: Final[int] = 256 * 1024
 
 
-async def send_job(
+async def queue_delivery(
     connection: Any,
     *,
-    queue: str,
-    handler: str,
     tenant_id: UUID,
-    payload: dict[str, Any] | None = None,
+    delivery_id: UUID,
     event_id: UUID | None = None,
     delay_seconds: int = 0,
-) -> int:
-    """Enqueue a job on ``queue`` from any (engine or worker) connection.
-
-    Same body shape as the runner's ``enqueue_job`` so the consumers are
-    interchangeable. The queue is one of the kernel's. ``payload`` follows the
-    runner convention: the job runs as ``fn(ctx, *payload["args"],
-    **payload["kwargs"])``.
-    """
-    body: dict[str, Any] = {
-        "handler": handler,
-        "tenant_id": str(tenant_id),
-        "payload": dict(payload) if payload else {},
-        "attempts": 0,
-    }
-    if event_id is not None:
-        body["event_id"] = str(event_id)
-    return await sdk.queue_send(connection, queue, body, delay_seconds=delay_seconds)
+) -> None:
+    """Have the worker make an attempt at the delivery, once the caller's transaction commits."""
+    await sdk.enqueue_job(
+        connection,
+        queue="webhooks",
+        handler=DELIVER_JOB,
+        tenant_id=tenant_id,
+        args=[str(delivery_id)],
+        event_id=event_id,
+        delay_seconds=delay_seconds,
+    )
 
 
 def delivery_backoff(failed_attempt: int) -> float:
@@ -215,8 +209,9 @@ async def fanout(event: WorkerEvent, ctx: Any) -> None:
     Handler registration order (``priority=200``) runs fan-out after
     domain handlers, so a domain handler that crashes and retries does
     not duplicate deliveries: rows are idempotent and jobs carry the
-    stable delivery id. Disabled or secret-less subscriptions match
-    nothing here; the API test endpoint explains that case directly.
+    stable delivery id. An event whose content is gone already is only
+    logged: an empty message would tell the receiver nothing. Disabled or
+    secret-less subscriptions match nothing here; the API test endpoint explains that case directly.
     """
     connection = ctx.connection
     subscriptions = await matching_subscriptions(
@@ -235,16 +230,13 @@ async def fanout(event: WorkerEvent, ctx: Any) -> None:
                 "document_id": str(event.document_id) if event.document_id is not None else None,
                 "payload": event.payload,
             },
+            records=event.records,
+            emptied=event.emptied,
         )
-        if not created:
+        if not created or event.emptied:
             continue
-        await send_job(
-            connection,
-            queue="webhooks",
-            handler=DELIVER_JOB,
-            tenant_id=event.tenant_id,
-            payload={"args": [str(delivery_id)]},
-            event_id=delivery_id,
+        await queue_delivery(
+            connection, tenant_id=event.tenant_id, delivery_id=delivery_id, event_id=delivery_id
         )
 
 
@@ -278,11 +270,10 @@ async def deliver(ctx: Any, delivery_id: str) -> None:
         return
     unwanted = _why_not_wanted(row)
     if unwanted is not None:
-        await mark_terminal(
+        await mark_unsent(
             connection,
             tenant_id=ctx.tenant_id,
             delivery_row_id=UUID(str(row["id"])),
-            status=STATUS_DEAD,
             error=unwanted,
         )
         return
@@ -294,11 +285,10 @@ async def deliver(ctx: Any, delivery_id: str) -> None:
             allowed_hosts=allowed,
         )
     except ValueError as exc:
-        await mark_terminal(
+        await mark_unsent(
             connection,
             tenant_id=ctx.tenant_id,
             delivery_row_id=UUID(str(row["id"])),
-            status=STATUS_DEAD,
             error=f"target_url refused at delivery: {exc}",
         )
         return
@@ -317,16 +307,15 @@ async def deliver(ctx: Any, delivery_id: str) -> None:
         )
         return
     if secret is None:
-        await mark_terminal(
+        await mark_unsent(
             connection,
             tenant_id=ctx.tenant_id,
             delivery_row_id=UUID(str(row["id"])),
-            status=STATUS_DEAD,
             error="no secret provisioned for this subscription",
         )
         return
 
-    stored = row["payload"] if isinstance(row["payload"], dict) else {}
+    stored = json.loads(row["payload"])
     inner = stored.get("payload")
     document_raw = stored.get("document_id")
     try:
@@ -388,6 +377,8 @@ async def deliver(ctx: Any, delivery_id: str) -> None:
 
 
 def _why_not_wanted(row: dict[str, Any]) -> str | None:
+    if row["emptied_at"] is not None:
+        return CONTENT_GONE
     if not row["subscription_active"]:
         return "subscription is disabled or deleted"
     return EXPIRED if row["expired"] else None
@@ -426,13 +417,10 @@ async def _record_failure(
         response_body=response,
         next_attempt_at=_next_attempt_at(delay),
     )
-    await send_job(
+    await queue_delivery(
         connection,
-        queue="webhooks",
-        handler=DELIVER_JOB,
         tenant_id=ctx.tenant_id,
-        payload={"args": [str(row["delivery_id"])]},
-        event_id=None,
+        delivery_id=row["delivery_id"],
         delay_seconds=int(delay),
     )
 

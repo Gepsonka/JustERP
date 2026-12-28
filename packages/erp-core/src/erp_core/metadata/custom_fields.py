@@ -18,7 +18,9 @@ the configuration apply call :func:`field_deleted` and :func:`check_new_field`,
 and store the field in :func:`one_field_per_name`.
 
 Clearing runs in portions of :data:`PORTION` records, each in a transaction of
-its own, so nobody waits for the whole table. The first one runs in the
+its own, so nobody waits for the whole table. The last one also empties the copies
+that hold a value: stored answers, events and what else is listed in
+:mod:`erp_core.kernel.record_copies`. The first one runs in the
 administrator's request, the others in the worker job
 :data:`CLEAR_VALUES_JOB`. Every record's change is in the audit trail. A field
 of that name can be created again when all are done. If the job is lost (it
@@ -50,6 +52,7 @@ from erp_core.data.writes import (
     upsert,
 )
 from erp_core.db import EngineConnection
+from erp_core.kernel.record_copies import forget_field_copies
 from erp_core.store import _qualified, _split_table
 from erp_core.tables import DELETED_CUSTOM_FIELD
 
@@ -181,18 +184,35 @@ class _Name:
             )
         )
 
+    async def finish_clearing(self, row: Any) -> None:
+        """No record has a value any more: empty the copies too, and free the name."""
+        documents = await self.connection.fetch(
+            "SELECT key FROM meta.entity WHERE NOT is_child AND (key = $1 OR EXISTS ("
+            " SELECT 1 FROM jsonb_array_elements(coalesce(definition->'fields', '[]')) AS field"
+            " WHERE field->>'type' = 'table' AND field->>'target' = $1))",
+            self.entity_key,
+        )
+        await forget_field_copies(
+            self.connection,
+            tenant_id=self.tenant_id,
+            entities=[str(document["key"]) for document in documents],
+            field=self.name,
+        )
+        await self.forget(row)
+
     async def forget(self, row: Any) -> None:
         if row is not None:
             await delete(self.connection, DELETED_CUSTOM_FIELD, row["id"], tenant_id=self.tenant_id)
 
-    async def enqueue(self, handler: str, payload: dict[str, Any], *, delay: int = 0) -> None:
-        body = {
-            "handler": handler,
-            "tenant_id": str(self.tenant_id),
-            "payload": {"entity_key": self.entity_key, "name": self.name, **payload},
-            "attempts": 0,
-        }
-        await queue.send(self.connection, _QUEUE, body, delay_seconds=delay)
+    async def enqueue(self, handler: str, *, delay: int = 0, **arguments: Any) -> None:
+        await queue.enqueue_job(
+            self.connection,
+            queue=_QUEUE,
+            handler=handler,
+            tenant_id=self.tenant_id,
+            kwargs={"entity_key": self.entity_key, "name": self.name, **arguments},
+            delay_seconds=delay,
+        )
 
 
 async def live_custom_fields(
@@ -251,7 +271,7 @@ async def field_deleted(
     """
     name = _Name(connection, tenant_id, entity_key, str(field.get("name")))
     await name.remember(field, actor)
-    await name.enqueue(DROP_INDEX_JOB, {})
+    await name.enqueue(DROP_INDEX_JOB)
 
 
 async def check_new_field(
@@ -381,8 +401,8 @@ async def start_clearing(
             params={"name": name, "records": old.records},
         )
     if not records:
-        # Nothing to do, and a field that somebody creates now may get values.
-        await field.forget(row)
+        # A field that somebody creates now may get values.
+        await field.finish_clearing(row)
         return OldValues(0)
     if not old.clearing:
         await field.mark_clearing(records)
@@ -413,8 +433,9 @@ async def continue_clearing(
     """Have the worker go on with the records after ``after``."""
     await _Name(connection, tenant_id, entity_key, name).enqueue(
         CLEAR_VALUES_JOB,
-        {"after": str(after), "actor": None if actor is None else str(actor)},
         delay=delay,
+        after=str(after),
+        actor=None if actor is None else str(actor),
     )
 
 
@@ -431,11 +452,12 @@ async def restart_clearings(connection: EngineConnection, *, tenant_id: UUID) ->
     )
     restarted: list[str] = []
     for row in rows:
-        message = {
-            "handler": CLEAR_VALUES_JOB,
-            "tenant_id": str(tenant_id),
-            "payload": {"entity_key": row["target"], "name": row["name"]},
-        }
+        message = queue.job_message(
+            CLEAR_VALUES_JOB,
+            tenant_id,
+            kwargs={"entity_key": row["target"], "name": row["name"]},
+        )
+        del message["attempts"]  # one that is being tried again is there too
         if not await queue.holds(connection, _QUEUE, message):
             await continue_clearing(
                 connection,
@@ -505,7 +527,7 @@ async def clear_portion(
         return UUID(str(found[-1]["id"]))
     if await field.records():
         return _START
-    await field.forget(row)
+    await field.finish_clearing(row)
     return None
 
 

@@ -29,11 +29,12 @@ from erp_core.db import DEFAULT_DATABASE_URL, cut_after
 from erp_core.jobs import ScheduleRegistry, cron_next_after
 from erp_core.kernel.schema.writes import kernel_table
 from erp_core.kernel.tenant_status import TENANT_SUSPENDED
+from erp_core.queue import enqueue_job
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from erp_worker.database import CONNECT_SECONDS, Database, is_away, open_pool
-from erp_worker.runner import SCHEDULER_LOCK_KEY, enqueue_job, scheduled_tick_id, utcnow
+from erp_worker.runner import SCHEDULER_LOCK_KEY, scheduled_tick_id, utcnow
 
 SCHEDULE_STATE = kernel_table("events.schedule_state")
 
@@ -139,10 +140,6 @@ async def run_tick(
                             queue=spec.queue,
                             handler=str(spec),
                             tenant_id=tenant_id,
-                            payload={
-                                "scheduled_at": fire_time.isoformat(),
-                                "tick": fire_time.isoformat(),
-                            },
                             event_id=scheduled_tick_id(str(spec), tenant_id, fire_time),
                             while_suspended=spec.while_suspended,
                         )

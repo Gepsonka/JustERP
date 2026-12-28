@@ -95,6 +95,22 @@ registers with the tenant availability verdict;
 empty list and changes nothing. A pack disabled for the tenant fills no
 Company/document defaults and does not validate that tenant's tax ids.
 
+## Time zone
+
+A company can have a **Time zone**, such as `Europe/Budapest`. It applies to
+everybody who has not set one in their own profile, and to work without a
+person: scheduled jobs, service accounts and the numbers and dates of what they
+create. A person uses the zone of their default company, or of the first company
+of the tenant. While the company has none, people see the time of their device,
+and work without a person uses UTC. Set it for the business day to be right at
+night: an invoice that a job makes at 00:30 in Budapest is dated the day before
+in UTC.
+
+The abbreviations `CET`, `EET`, `MET` and `WET` are refused: they do not say whether
+summer time applies. Choose a city instead.
+
+Changing it changes what is shown from then on, never what is stored.
+
 ## Money display
 
 A display never hides stored precision. Whole amounts use CLDR's display

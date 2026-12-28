@@ -84,7 +84,8 @@ select is(substr(core.uuid_v7()::text, 15, 1), '7', 'uuid_v7 sets version 7');
 
 -- Outbox
 select columns_are('events', 'outbox',
-  array['id', 'tenant_id', 'event_type', 'entity_key', 'document_id', 'payload', 'created_at', 'dispatched_at'],
+  array['id', 'tenant_id', 'event_type', 'entity_key', 'document_id', 'payload', 'records', 'emptied_at',
+        'created_at', 'dispatched_at'],
   'outbox matches §13.1');
 
 select * from finish();

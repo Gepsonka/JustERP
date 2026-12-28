@@ -1,4 +1,4 @@
-import type { SlotProps } from "@justerp/engine";
+import { formatDateTime, parseMoment, useI18n, type SlotProps } from "@justerp/engine";
 import {
   Button,
   Card,
@@ -26,9 +26,8 @@ const STATUS_TONE: Record<DeliveryEntry["status"], StatusTone> = {
   dead: "danger",
 };
 
-function formatWhen(iso: string): string {
-  const date = new Date(iso);
-  return Number.isNaN(date.getTime()) ? iso : date.toLocaleString();
+function formatWhen(iso: string, language: string): string {
+  return parseMoment(iso) === null ? iso : formatDateTime(iso, language);
 }
 
 /**
@@ -49,7 +48,14 @@ export function WebhookDeliveriesPanel(props: SlotProps): JSX.Element | null {
   return <SubscriptionDeliveries subscriptionId={documentId} />;
 }
 
+/** Says why there is nothing to send again. */
+function RemovedContent(): JSX.Element {
+  const { t } = useI18n();
+  return <span className="w-full text-xs text-muted-foreground">{t("copies.removed")}</span>;
+}
+
 function SubscriptionDeliveries({ subscriptionId }: { subscriptionId: string }): JSX.Element {
+  const { language } = useI18n();
   const [deliveries, setDeliveries] = useState<DeliveryEntry[] | null>(null);
   const [secretConfigured, setSecretConfigured] = useState(false);
   const [keyProblem, setKeyProblem] = useState<KeyProblem | null>(null);
@@ -85,6 +91,7 @@ function SubscriptionDeliveries({ subscriptionId }: { subscriptionId: string }):
       await action();
       await reload();
     } catch (caught) {
+      await reload(); // what was refused may have changed; the reason below stays
       setError(caught instanceof Error ? caught.message : "Action failed.");
     } finally {
       setBusy(false);
@@ -206,7 +213,7 @@ function SubscriptionDeliveries({ subscriptionId }: { subscriptionId: string }):
                   {delivery.attempts} attempt{delivery.attempts === 1 ? "" : "s"}
                   {delivery.last_status_code !== null && ` · HTTP ${delivery.last_status_code}`}
                   {" · "}
-                  {formatWhen(delivery.created_at)}
+                  {formatWhen(delivery.created_at, language)}
                 </span>
                 {delivery.last_error !== null && delivery.last_error.length > 0 && (
                   <span
@@ -216,18 +223,20 @@ function SubscriptionDeliveries({ subscriptionId }: { subscriptionId: string }):
                     {delivery.last_error}
                   </span>
                 )}
-                {(delivery.status === "failed" || delivery.status === "dead") && (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    disabled={busy}
-                    onClick={() => void run(() => redeliver(delivery.delivery_id))}
-                    className="ms-auto"
-                  >
-                    Redeliver
-                  </Button>
-                )}
+                {delivery.emptied_at !== null && <RemovedContent />}
+                {delivery.emptied_at === null &&
+                  (delivery.status === "failed" || delivery.status === "dead") && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      disabled={busy}
+                      onClick={() => void run(() => redeliver(delivery.delivery_id))}
+                      className="ms-auto"
+                    >
+                      Redeliver
+                    </Button>
+                  )}
               </li>
             ))}
           </ul>

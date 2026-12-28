@@ -28,7 +28,7 @@ line per currency. The limits and "Other" go on counting groups.
 from __future__ import annotations
 
 import json
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
@@ -65,6 +65,7 @@ from erp_core.sdk.query import (
     row_to_document,
     strip_unreadable,
 )
+from erp_core.time_zones import iso_text
 
 from erp_reporting.currencies import (
     MAX_CURRENCIES,
@@ -357,7 +358,7 @@ async def _run_table(
             f""" WHERE "_base".tenant_id = $1 AND {" AND ".join(clauses)} AND ({may_see})""",
             *params[:filtered],
         )
-    numeric = await _numeric_columns(engine, bundle, cleaned["fields"])
+    types = await _column_types(engine, bundle, cleaned["fields"])
     shown = {"id", *names}
     items = [
         _shown_row(
@@ -366,7 +367,7 @@ async def _run_table(
                 **{name: row[alias] for alias, name in linked.items()},
             },
             shown,
-            numeric,
+            types,
         )
         for row in page
     ]
@@ -381,15 +382,15 @@ async def _run_table(
     }
 
 
-def _shown_row(document: dict[str, Any], shown: set[str], numeric: set[str]) -> dict[str, Any]:
+def _shown_row(
+    document: dict[str, Any], shown: set[str], types: Mapping[str, str]
+) -> dict[str, Any]:
     """The cells of a report line.
 
     Values in ``custom`` come along with every row; those nobody asked for stay here.
     """
     return {
-        name: _amount(value) if name in numeric else cell_value(value)
-        for name, value in document.items()
-        if name in shown
+        name: _cell(value, types.get(name)) for name, value in document.items() if name in shown
     }
 
 
@@ -420,9 +421,9 @@ async def _order(
     return f"{sql} ASC NULLS LAST, {order}", None if sort.is_dot else currency, ()
 
 
-async def _numeric_columns(engine: EngineHandle, bundle: ReadSpec, names: list[str]) -> set[str]:
-    """The columns that hold numbers; a custom one arrives as text or as a float."""
-    found: set[str] = set()
+async def _column_types(engine: EngineHandle, bundle: ReadSpec, names: list[str]) -> dict[str, str]:
+    """The field type of each column that has one."""
+    found: dict[str, str] = {}
     targets = {field.name: field.target for field in bundle.entity.fields}
     for name in names:
         link, dot, leaf = name.partition(".")
@@ -433,9 +434,18 @@ async def _numeric_columns(engine: EngineHandle, bundle: ReadSpec, names: list[s
                 continue
             spec = (await read_spec(engine.tx, engine.tenant_id, target))[0].spec
         declared = filter_fields(spec).get(leaf or link)
-        if declared is not None and declared.fieldtype in ("int", "decimal"):
-            found.add(name)
+        if declared is not None:
+            found[name] = declared.fieldtype
     return found
+
+
+def _cell(value: Any, fieldtype: str | None) -> Any:
+    """A value for the table; one of a custom field arrives as text or as a float."""
+    if fieldtype in ("int", "decimal"):
+        return _amount(value)
+    if fieldtype == "datetime" and isinstance(value, str):
+        return iso_text(value)
+    return cell_value(value)
 
 
 def _amount(value: Any) -> Any:

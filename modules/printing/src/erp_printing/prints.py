@@ -14,7 +14,7 @@ from __future__ import annotations
 import contextlib
 import json
 import logging
-from collections.abc import AsyncIterator, Collection
+from collections.abc import AsyncIterator, Collection, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any, Final, Literal, get_args
@@ -30,12 +30,13 @@ from erp_core.sdk import (
     audit_table,
     delete,
     delete_where,
+    enqueue_job,
     insert,
-    queue_send,
     register_document_rules,
     update,
     update_where,
 )
+from erp_core.time_zones import current_zone
 
 __all__ = [
     "BATCH_JOB",
@@ -208,12 +209,15 @@ async def hold_off_anonymization(connection: Any, *, tenant_id: UUID) -> None:
         raise busy from exc
 
 
-async def keep_input(connection: Any, *, tenant_id: UUID, print_id: UUID, content: Any) -> None:
-    """Keep what a queued print shows until it ends."""
+async def keep_input(
+    connection: Any, *, tenant_id: UUID, print_id: UUID, content: Mapping[str, Any]
+) -> None:
+    """Keep what a queued print shows until it ends, and in whose time zone."""
+    kept = json.dumps({**content, "time_zone": current_zone().key}, default=str)
     await insert(
         connection,
         PRINT_INPUT,
-        {"print_id": print_id, "content": json.dumps(content, default=str), "created_at": NOW},
+        {"print_id": print_id, "content": kept, "created_at": NOW},
         tenant_id=tenant_id,
     )
 
@@ -299,12 +303,9 @@ async def queue_print(connection: Any, handler: str, *, print_id: UUID, tenant_i
     On the ``long`` queue: there a print waits for its own company's prints of
     the same kind, and for nobody else's work.
     """
-    body = {
-        "handler": handler,
-        "tenant_id": str(tenant_id),
-        "payload": {"args": [str(print_id)]},
-    }
-    await queue_send(connection, PRINT_QUEUE, body)
+    await enqueue_job(
+        connection, queue=PRINT_QUEUE, handler=handler, tenant_id=tenant_id, args=[str(print_id)]
+    )
 
 
 class PrintStoppedError(Exception):

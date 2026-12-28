@@ -31,6 +31,7 @@ import asyncpg
 from erp_core.data import Component, acting_as
 from erp_core.db import CheckedConnection
 from erp_core.jobs import scheduled
+from erp_core.time_zones import earliest_today
 
 from erp_worker.runner import HandlerContext, RunnerSettings
 
@@ -121,9 +122,10 @@ async def drop_expired_partitions(connection: Any, retention_months: int | None 
     """Detach and drop the whole monthly partitions older than the retention window.
 
     Keeps the newest ``retention_months`` calendar months including the
-    current one; ``0``, a negative number or ``None`` keeps everything. The
-    DEFAULT partition, partitions whose bound cannot be read and current or
-    future partitions are never dropped. Returns the dropped partitions.
+    current one, which begins once the month before it is over everywhere;
+    ``0``, a negative number or ``None`` keeps everything. The DEFAULT
+    partition, partitions whose bound cannot be read and current or future
+    partitions are never dropped. Returns the dropped partitions.
     """
     if retention_months is None or retention_months <= 0:
         return []
@@ -144,12 +146,13 @@ async def _drop_expired(connection: Any, retention_months: int) -> list[str]:
         "SELECT c.relname,"
         " substring(pg_get_expr(c.relpartbound, c.oid) from 'TO \\(''([^'']+)''\\)')::timestamptz"
         "   AS upper_bound,"
-        " date_trunc('month', now()) - make_interval(months => $1 - 1) AS cutoff,"
+        " ($2::date - make_interval(months => $1 - 1)) AT TIME ZONE 'UTC' AS cutoff,"
         " now() AS now"
         " FROM pg_catalog.pg_inherits i JOIN pg_catalog.pg_class c ON c.oid = i.inhrelid"
         " WHERE i.inhparent = 'audit.change_log'::regclass"
         " ORDER BY c.relname",
         retention_months,
+        earliest_today().replace(day=1),
     )
     dropped: list[str] = []
     for row in rows:

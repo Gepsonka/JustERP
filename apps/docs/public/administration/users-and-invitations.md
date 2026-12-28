@@ -96,4 +96,6 @@ later release, and the flag carries no access changes yet.
 ## Per-user settings
 
 Default company, language, and time zone are stored per membership and
-edited by the user from their profile menu (see "Your profile").
+edited by the user from their profile menu (see "Your profile"). Without a
+time zone of their own, a user has the one of the
+[company](./languages.md#time-zone).

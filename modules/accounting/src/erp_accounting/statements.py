@@ -43,6 +43,7 @@ from uuid import UUID
 import asyncpg
 from erp_core import errors
 from erp_core.store import EntityStore
+from erp_core.time_zones import today
 
 from erp_accounting import rules
 
@@ -620,17 +621,15 @@ async def resolve_periods(
         )
     elif kind == "balance_sheet":
         periods.append(
-            StatementPeriod(
-                label=_period_label(None, date.today()), start_date=None, end_date=date.today()
-            )
+            StatementPeriod(label=_period_label(None, today()), start_date=None, end_date=today())
         )
     else:
-        today = date.today()
+        day = today()
         periods.append(
             StatementPeriod(
-                label=_period_label(date(today.year, 1, 1), today),
-                start_date=date(today.year, 1, 1),
-                end_date=today,
+                label=_period_label(date(day.year, 1, 1), day),
+                start_date=date(day.year, 1, 1),
+                end_date=day,
             )
         )
 

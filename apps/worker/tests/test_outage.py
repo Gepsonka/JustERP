@@ -31,6 +31,7 @@ from erp_core.events import EventHandlerRegistry, EventHandlerSpec, WorkerEvent
 from erp_core.jobs import JobRegistry, ScheduleRegistry, job
 from erp_core.metadata import indexes
 from erp_core.metadata.indexes import ensure_list_index, index_is_usable
+from erp_core.queue import enqueue_job
 from erp_core.testing.database_proxy import DatabaseProxy, database_proxy
 from erp_core.testing.schema import create_entity_table
 from erp_worker import database as outage
@@ -39,7 +40,7 @@ from erp_worker.database import Database, DatabaseAwayError, is_away, pauses, wa
 from erp_worker.dispatcher import DispatcherSettings, run_forever
 from erp_worker.health import answering
 from erp_worker.indexes import run_forever_index_builder
-from erp_worker.runner import RunnerSettings, enqueue_job, run_forever_runner
+from erp_worker.runner import RunnerSettings, run_forever_runner
 from erp_worker.scheduler import SchedulerSettings, run_forever_scheduler
 from erp_worker.stored_answers import run_forever_cleanup
 from pydantic import SecretStr
@@ -619,6 +620,28 @@ async def test_a_callback_after_the_commit_that_hangs_is_given_up(
 
     assert tx.committed
     assert "after_commit callbacks took over" in caplog.text
+
+
+async def test_a_time_zone_that_is_not_found_in_time_gives_the_connection_up(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """It is looked up before the job starts, and a job without an end blocks its queue."""
+
+    async def hangs(connection: Any, **_: Any) -> None:
+        await connection.execute("SELECT pg_sleep(600)")
+
+    monkeypatch.setattr("erp_core.db.person_time_zone", hangs)
+    async with asyncpg.create_pool(
+        DSN, min_size=1, max_size=1, connection_class=CheckedConnection
+    ) as pool:
+        async with asyncio.timeout(PATIENCE):
+            with pytest.raises(asyncpg.PostgresConnectionError) as failed:
+                async with engine_transaction_for_job(
+                    tenant_id=uuid.uuid4(), pool=pool, step_timeout=0.2
+                ):
+                    pytest.fail("the job started without its time zone")
+
+    assert is_away(failed.value)
 
 
 async def test_a_claim_that_was_cut_off_lets_the_others_claim(

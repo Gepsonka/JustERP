@@ -14,6 +14,7 @@ import {
   field,
   loadAgain,
   open,
+  openStored,
   press,
   queryClient,
   start,
@@ -461,6 +462,138 @@ describe("a save without an answer, of a new record", () => {
     await press("Discard");
     await expectForm(EMPTY);
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+});
+
+/** The right to read goes as well: the server tells that it was saved, and no more. */
+describe("a save without an answer, of a record that can no longer be opened", () => {
+  const OUT_OF_SIGHT = /you can no longer open this record. What you changed afterwards is not/;
+  const REFUSED_NOW = /^Not saved: .* What you typed is still here, so you can copy it/;
+  const NOT_THERE = /^Could not load this record\./;
+  const WAYS = ["hidden", "closed"] as const;
+
+  async function expectSaved(): Promise<void> {
+    await waitFor(() => expect(useUiStore.getState().toasts).toHaveLength(1));
+    expect(useUiStore.getState().toasts[0]).toMatchObject({
+      title: "Saved, but you can no longer open this record.",
+      stays: true,
+    });
+  }
+
+  const cases = WAYS.flatMap((way) =>
+    // The two only differ in the words of the refusal.
+    (way === "hidden" ? SOME : ["nothing", "the same field"]).flatMap((typed) =>
+      both.flatMap((arrived) =>
+        both.map((heard) => {
+          const end: End = !arrived ? "refused" : typed === "nothing" ? "saved" : "later";
+          const name = `${way}, ${word(arrived, "arrived")}, ${word(heard, "heard")}, ${typed} typed: ${end}`;
+          return { name, way, typed, arrived, heard, end };
+        }),
+      ),
+    ),
+  );
+
+  it.each(cases)("a stored one, $name", async ({ way, typed, arrived, heard, end }) => {
+    const row = await openAndChange("none");
+    await save(arrived ? "lost" : "unsent");
+    const { type: typeMore, to } = TYPINGS[typed] ?? NOTHING;
+    await typeMore();
+    backend.outOfSight = way;
+    if (heard) {
+      await loadAgain();
+      expect(await screen.findByText(NOT_THERE)).toBeInTheDocument();
+    }
+    await press("Try again");
+    if (end === "saved") {
+      await expectSaved();
+      expect(await screen.findByText(NOT_THERE)).toBeInTheDocument();
+      await expectUnsaved(false);
+      // It goes, unless the form had kept what was typed before anybody knew.
+      if (!heard) expect(screen.queryByLabelText(/^Phone/)).not.toBeInTheDocument();
+    } else {
+      const message = end === "later" ? OUT_OF_SIGHT : REFUSED_NOW;
+      expect(await screen.findByText(message)).toBeInTheDocument();
+      expect(useUiStore.getState().toasts).toEqual([]);
+      // Nobody can say what the server made of the total.
+      await expectForm({ ...FIRST, ...to(FIRST), total: BEFORE.total });
+      await expectUnsaved(true);
+      // Again, and it is still the same answer: nothing is done twice.
+      await press("Save");
+      expect(await screen.findByText(message)).toBeInTheDocument();
+    }
+    expect(backend.rows.map(contentOf)).toEqual([arrived ? FIRST : BEFORE]);
+    expect(row.version).toBe(arrived ? 3 : 1);
+  });
+
+  // Its answer was emptied, too: the server cannot tell any more what it was.
+  const emptied = WAYS.flatMap((way) =>
+    ["nothing", "the same field"].flatMap((typed) =>
+      both.map((isNew) => ({ way, typed, isNew, record: isNew ? "a new" : "a stored" })),
+    ),
+  );
+  it.each(emptied)("$record one, $way, anonymized, $typed typed", async ({ way, typed, isNew }) => {
+    if (isNew) {
+      open(null);
+      await type(/^Customer name/, "Acme");
+      await type(/^Phone/, "1");
+      await addRow("Bolt", "5");
+    } else await openAndChange("none");
+    await save("lost");
+    const { type: typeMore, to } = TYPINGS[typed] ?? NOTHING;
+    await typeMore();
+    backend.anonymize();
+    backend.outOfSight = way;
+    await press("Try again");
+    if (typed === "nothing") await expectSaved();
+    else {
+      expect(await screen.findByText(OUT_OF_SIGHT)).toBeInTheDocument();
+      expect(useUiStore.getState().toasts).toEqual([]);
+      const sent = isNew ? NEW : FIRST;
+      await expectForm({ ...sent, ...to(sent), total: isNew ? null : BEFORE.total });
+      await expectUnsaved(true);
+    }
+    expect(backend.rows).toHaveLength(1);
+    expect(backend.rows[0]).toMatchObject({ phone: null });
+  });
+
+  const newCases = WAYS.flatMap((way) => SOME.map((typed) => ({ way, typed })));
+  it.each(newCases)("a new one, $way, arrived, $typed typed", async ({ way, typed }) => {
+    open(null);
+    await type(/^Customer name/, "Acme");
+    await type(/^Phone/, "1");
+    await addRow("Bolt", "5");
+    await save("lost");
+    const { type: typeMore, to } = TYPINGS[typed] ?? NOTHING;
+    await typeMore();
+    backend.outOfSight = way;
+    await press("Try again");
+    if (typed === "nothing") {
+      await expectSaved();
+      await expectForm(EMPTY);
+    } else {
+      expect(await screen.findByText(OUT_OF_SIGHT)).toBeInTheDocument();
+      await expectForm({ ...NEW, ...to(NEW), total: null });
+      expect(screen.queryByRole("button", { name: "Open the record" })).not.toBeInTheDocument();
+      await press("Save");
+      expect(await screen.findByText(OUT_OF_SIGHT)).toBeInTheDocument();
+    }
+    expect(backend.rows.map(contentOf)).toEqual([NEW]);
+  });
+
+  it.each(WAYS)("an action, too (%s)", async (way) => {
+    const row = openStored();
+    backend.fates = ["lost"];
+    await press("Submit");
+    await press("Submit");
+    await screen.findByText(UNANSWERED);
+    backend.outOfSight = way;
+    await press("Try again");
+    await waitFor(() => expect(useUiStore.getState().toasts).toHaveLength(1));
+    expect(useUiStore.getState().toasts[0]?.title).toMatch(
+      /^This went through the first time .* you can no longer open the record\.$/,
+    );
+    expect(await screen.findByText("Could not load this record.")).toBeInTheDocument();
+    expect(row.docstatus).toBe(1);
   });
 });
 

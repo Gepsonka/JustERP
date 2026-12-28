@@ -12,7 +12,8 @@ Open a record type from the sidebar or the Home tiles to see its list:
 
 - **Search and filters.** Text fields get a search box (matches anywhere
   in the value); select fields such as status get a dropdown including an
-  **All** option. Only fields the module marks as filterable can be
+  **All** option. A date gets a calendar and shows the records of that
+  day, for a date with a time the day in your time zone. Only fields the module marks as filterable can be
   filtered.
 - **Sorting.** Click a column header to sort by it; click again to reverse.
   Custom (tenant-added) columns cannot be sorted. Each list has a default
@@ -85,9 +86,8 @@ request omits them until you type one explicitly. Change the fields and choose *
 write; if something is wrong the form shows the server message next to the
 offending field.
 
-A **date with a time** is shown in the time zone of your device, everywhere: in
-forms, lists, rows, the calendar and the activity. The system stores the moment
-itself, so a colleague in another time zone sees their own time for it.
+A **date with a time** is shown in your time zone, and a date alone is a day that
+no time zone moves. See [Dates and times](#dates-and-times).
 
 **To empty a field**, delete its text, or choose the **×** beside a date, a time
 or a link. A list of choices has **No value** at the top. With the keyboard,
@@ -146,6 +146,25 @@ below the rows and update when you save.
 
 If a cell is missing or wrong, **Save** takes you to it and says what to
 change.
+
+### Dates and times
+
+A date with a time is one moment, the same for everybody. You see and type it on
+the clock of your time zone, in forms, lists, rows, the calendar, the activity,
+reports, files, prints and e-mails; a colleague in another time zone sees their
+own time for it. Your time zone is the one in your [profile](./profile.md), else
+your company's, else the one of your device. It also decides which day "today"
+is, for example the date on a new invoice.
+
+A date without a time, such as a due date, is a day. It is the same day for
+everybody.
+
+When the clocks go forward, an hour is missing. If you type a time in it, it moves
+on by that hour, and a note below the field says so (02:30 becomes 03:30). When
+they go back, an hour comes twice. A time you type is the first of the two, the
+note says which one it is, and a time shown elsewhere has its offset behind it:
+"02:30 (UTC+1)". To get the second one, type a later time first, such as 03:30,
+and then change the hour to 02.
 
 ### The conflict banner
 

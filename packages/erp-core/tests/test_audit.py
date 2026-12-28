@@ -470,6 +470,7 @@ async def test_kernel_and_entity_tables_are_audited(
         "core.record_row",
         "meta.custom_entity",
         "meta.custom_entity_version",
+        "core.user_view_settings",  # an entity, here because its content is left out (#568)
     }
     assert set(KERNEL_AUDITED_TABLES) == kernel
     assert kernel <= audited_tables()

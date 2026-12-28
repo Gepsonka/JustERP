@@ -362,6 +362,7 @@ Required: `name`, `type`, `label`
 
 | Property | Type |
 | --- | --- |
+| `default` | `string \| integer \| number \| boolean \| null` |
 | `help_text` | `string \| null` |
 | `in_filter` | `boolean \| null` |
 | `in_list_view` | `boolean` |
@@ -379,6 +380,7 @@ Type: `object`
 
 | Property | Type |
 | --- | --- |
+| `default` | `string \| integer \| number \| boolean \| null` |
 | `help_text` | `string \| null` |
 | `in_filter` | `boolean \| null` |
 | `in_list_view` | `boolean \| null` |
@@ -395,6 +397,7 @@ Required: `name`, `type`, `label`
 
 | Property | Type |
 | --- | --- |
+| `default` | `string \| integer \| number \| boolean \| null` |
 | `help_text` | `string \| null` |
 | `in_filter` | `boolean` |
 | `in_list_view` | `boolean` |
@@ -1080,6 +1083,7 @@ Required: `id`, `template`, `subject`, `body_text`, `created_at`
 | `body_html` | `string \| null` |
 | `body_text` | `string` |
 | `created_at` | `string` |
+| `emptied_at` | `string \| null` |
 | `id` | `string` |
 | `link_entity` | `string \| null` |
 | `link_id` | `string \| null` |
@@ -1660,6 +1664,7 @@ Required: `id`, `name`, `slug`, `current`
 | `name` | `string` |
 | `slug` | `string` |
 | `status` | `'active' \| 'suspended'` |
+| `time_zone` | `string \| null` |
 
 ## `TenantModuleDisableOut`
 

@@ -56,6 +56,7 @@ async def _import(
     opening: str = "0",
     decimal_sign: str = ".",
     delimiter: str = ",",
+    zone: str = "UTC",
 ) -> Any:
     return await api_request(
         app,
@@ -77,6 +78,7 @@ async def _import(
                 "reference": "Reference",
             },
         },
+        headers={"Time-Zone": zone},
     )
 
 
@@ -407,6 +409,21 @@ async def test_overlapping_reexport_skips_lines_already_imported(
         await api_request(app, "GET", f"/api/v1/resource/{LINE}?limit=100&order_by=line_date")
     ).json()["items"]
     assert [line["description"] for line in lines] == ["Overlap", "New line"]
+
+
+@pytest.mark.parametrize("zone", ["Pacific/Kiritimati", "Pacific/Pago_Pago"])
+async def test_the_dates_of_a_statement_are_the_bank_s_in_every_zone(
+    payments_tenants: dict[str, Any], zone: str
+) -> None:
+    """A day without a time never moves, unlike a time in an import (issue #538)."""
+    app = app_for(payments_tenants["users"]["admin"], ("Tenant Admin",))
+    bank = await create_bank_account(app, account=payments_tenants["accounts"]["6700"])
+    answer = await _import(app, bank["id"], zone=zone)
+    assert answer.status_code == 200, answer.text
+    assert answer.json()["statement"]["statement_date"] == "2026-02-28"
+    path = f"/api/v1/resource/{LINE}?limit=100&order_by=line_date"
+    lines = (await api_request(app, "GET", path, headers={"Time-Zone": zone})).json()["items"]
+    assert [line["line_date"] for line in lines] == ["2026-02-15", "2026-02-16"]
 
 
 async def test_import_uses_explicit_money_separators_and_currency_places(

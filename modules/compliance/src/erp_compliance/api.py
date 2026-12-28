@@ -563,7 +563,7 @@ async def preview_anonymization(
         tx.connection,
         tenant_id=UUID(ctx.tenant_id),
         run_id=UUID(str(run["id"])),
-        preview={**preview["counts"], "ids": preview["ids"], "identity": preview["identity"]},
+        preview={**preview["counts"], **{k: preview[k] for k in ("ids", "kept_ids", "identity")}},
         preview_hash=preview["hash"],
         confirmation=preview["confirmation"],
     )

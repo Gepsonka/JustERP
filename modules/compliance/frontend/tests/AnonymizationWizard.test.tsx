@@ -100,7 +100,11 @@ describe("AnonymizationWizard", () => {
     mockApi((url) =>
       url.endsWith("/preview")
         ? { ...PREVIEW, files_left }
-        : { id: "run-1", status: "done", result: { total_rows: 1, entities: {}, files_left } },
+        : {
+            id: "run-1",
+            status: "done",
+            result: { total_rows: 1, entities: {}, files_left, saved_filters_deleted: 2 },
+          },
     );
     render(
       <I18nProvider initialLanguage={language}>
@@ -122,6 +126,7 @@ describe("AnonymizationWizard", () => {
       name: /^(Anonymization result|Anonimizálás eredménye)$/,
     });
     expect(result).toHaveTextContent(stay);
+    expect(result).toHaveTextContent(/2 (saved list filters .* were deleted|mentett listaszűrő)/);
   });
 
   it.each([
@@ -170,7 +175,9 @@ describe("AnonymizationWizard", () => {
     fireEvent.click(
       screen.getByRole("button", { name: /^(Execute anonymization|Anonimizálás végrehajtása)$/ }),
     );
-    expect(await screen.findByRole("alertdialog")).toHaveTextContent(count);
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog).toHaveTextContent(count);
+    expect(dialog).toHaveTextContent(off);
     fireEvent.click(screen.getByRole("button", { name: confirm }));
     const result = await screen.findByRole("region", {
       name: /^(Anonymization result|Anonimizálás eredménye)$/,

@@ -164,7 +164,7 @@ async def test_worker_renders_csv_to_s3_and_notifies(seed: dict[str, Any]) -> No
         await admin.close()
 
 
-def _event(tenant_id: UUID, run_id: UUID, *, attempts: int = 0) -> Any:
+def _event(tenant_id: UUID, run_id: UUID, payload: str | None = None, *, attempts: int = 0) -> Any:
     from erp_core.events import WorkerEvent
 
     return WorkerEvent(
@@ -173,7 +173,7 @@ def _event(tenant_id: UUID, run_id: UUID, *, attempts: int = 0) -> Any:
         event_type="reporting.export_requested",
         entity_key="reporting.ReportRun",
         document_id=run_id,
-        payload={"run_id": str(run_id)},
+        payload=json.loads(payload) if payload else {"run_id": str(run_id)},
         attempts=attempts,
     )
 
@@ -203,10 +203,14 @@ async def _run_handler(
     ctx = Ctx()
     ctx.connection = connection  # type: ignore[attr-defined]
     ctx.tenant_id = tenant_id  # type: ignore[attr-defined]
+    payload = await connection.fetchval(
+        "SELECT payload::text FROM events.outbox WHERE document_id = $1"
+        " AND event_type = 'reporting.export_requested'",
+        run_id,
+    )
+    event = _event(tenant_id, run_id, payload, attempts=attempts)
     async with connection.transaction():
-        outcome = await reporting_jobs.render_export(
-            _event(tenant_id, run_id, attempts=attempts), ctx
-        )  # type: ignore[arg-type]
+        outcome = await reporting_jobs.render_export(event, ctx)  # type: ignore[arg-type]
     assert isinstance(outcome, dict)
     return outcome, ctx.features
 

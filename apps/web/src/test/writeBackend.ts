@@ -91,6 +91,8 @@ export class WriteBackend {
   noWrite: NoWrite | null = null;
   /** The role never could change a record: a share lets the user do it, until it goes. */
   writesByShare = false;
+  /** The right to read goes as well: for the stored records, or for the whole type. */
+  outOfSight: "hidden" | "closed" | null = null;
   readOnlyFields: string[] = [];
   mayCreate = true;
   private lineIds = 0;
@@ -111,10 +113,16 @@ export class WriteBackend {
     const key = request.headers.get("Idempotency-Key");
     const stored = key === null ? undefined : this.answers.get(key);
     if (stored !== undefined && !this.isKept) {
-      return refusal(answers.gone.same_again, { record: stored.answer.id });
+      // Nothing is left to compare the content with.
+      return refusal(answers.gone[this.outOfSight ?? "none"].same_again, {
+        record: stored.answer.id,
+      });
     }
     if (stored !== undefined && stored.body !== text) {
       return refusal(answers.stored.none.other_with_the_key, { key: key ?? "" });
+    }
+    if (stored !== undefined && this.outOfSight !== null) {
+      return refusal(answers.stored[this.outOfSight].same_again);
     }
     const answer = stored?.answer ?? carryOut(JSON.parse(text) as Row);
     if (answer instanceof Response) return answer;
@@ -127,7 +135,8 @@ export class WriteBackend {
 
   private change(id: unknown, version: number, changes: Record<string, unknown>) {
     // Whoever may not change it is not told either that it has changed.
-    if (this.noWrite !== null) return refusal(answers.stored[this.noWrite].change);
+    const lost = this.outOfSight ?? this.noWrite;
+    if (lost !== null) return refusal(answers.stored[lost].change);
     const row = this.rows.find((item) => item.id === id);
     if (row?.version !== version) {
       const { status, body } = answers.stored.none.change_of_an_old_version;
@@ -186,6 +195,7 @@ export class WriteBackend {
   handlers() {
     return [
       http.get(`/api/v1/meta/${ENTITY}`, () => {
+        if (this.outOfSight === "closed") return refusal(answers.stored.closed.metadata);
         // Metadata knows the roles, but no single record: neither rules nor shares.
         const byRole = this.noWrite !== "role" && !this.writesByShare;
         return HttpResponse.json({
@@ -196,9 +206,12 @@ export class WriteBackend {
       }),
       http.get(`/api/v1/meta/${ENTITY}/views/form`, () => HttpResponse.json(formView)),
       http.get(`${BASE}/:id`, ({ params }) =>
-        HttpResponse.json(this.rows.find((row) => row.id === params.id)),
+        this.outOfSight === null
+          ? HttpResponse.json(this.rows.find((row) => row.id === params.id))
+          : refusal(answers.stored[this.outOfSight].read),
       ),
       http.get(`${BASE}/:id/rights`, () => {
+        if (this.outOfSight !== null) return refusal(answers.stored[this.outOfSight].rights);
         const rights = recordRights(meta, this.noWrite);
         const closed = [...rights.read_only_fields, ...this.readOnlyFields];
         return HttpResponse.json({ ...rights, read_only_fields: closed });

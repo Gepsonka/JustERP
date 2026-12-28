@@ -29,6 +29,7 @@ from erp_core import errors
 from erp_core.child_process import ChildCaller
 from erp_core.custom_entities.applied import entity_facts
 from erp_core.sdk import Table, audit_table, register_document_rules
+from erp_core.time_zones import current_zone
 
 from erp_printing.layout import DOCUMENT_CSS, print_texts
 from erp_printing.pdf import PageOptions
@@ -355,6 +356,8 @@ def build_template_context(
         # sandbox (issue #64); ``None`` keeps the historical English/ISO
         # output for callers that did not resolve a language.
         "locale": language,
+        # Times and ``now()`` are those of whoever prints (issue #538).
+        "time_zone": current_zone().key,
     }
 
 

@@ -31,6 +31,7 @@ __all__ = [
     "CUSTOM_ENTITY",
     "CUSTOM_ENTITY_COPY",
     "CUSTOM_ENTITY_VERSION",
+    "DEAD_LETTERS",
     "DELETED_CUSTOM_FIELD",
     "DOC_SHARE",
     "IDEMPOTENCY_KEY",
@@ -42,6 +43,7 @@ __all__ = [
     "SERVICE_ACCOUNT",
     "SERVICE_ACCOUNT_SECRET",
     "TENANT",
+    "TENANT_ERASURES",
     "TENANT_MEMBER",
     "TENANT_MODULE",
     "USER",
@@ -84,6 +86,9 @@ USER_PERMISSION: Final = kernel_table("core.user_permission")
 #: profile (unique through ``uq_user_role_via_profile``). No primary key.
 USER_ROLE: Final = kernel_table("core.user_role")
 
+#: How many anonymizations a tenant has had.
+TENANT_ERASURES: Final = kernel_table("core.tenant_erasures")
+
 #: Answers kept for repeated requests, per person or service account.
 IDEMPOTENCY_KEY: Final = kernel_table("core.idempotency_key")
 
@@ -121,6 +126,8 @@ ATTACHMENT: Final = kernel_table("core.attachment")
 # ---------------------------------------------------------------------------
 #: The transactional outbox: written with the change, stamped by the dispatcher.
 OUTBOX: Final = kernel_table("events.outbox")
+#: Messages whose handler failed for good, with its error.
+DEAD_LETTERS: Final = kernel_table("events.dead_letters")
 #: The audit trail (§19). Partitioned by ``created_at``, which is part of the key.
 #: Append-only: :mod:`erp_core.kernel.audit` writes it and guards it.
 CHANGE_LOG: Final = kernel_table("audit.change_log")

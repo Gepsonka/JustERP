@@ -46,6 +46,7 @@ rules keep their raw id key — the same visibility path as ``links.py``.
 
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from decimal import Decimal
 from typing import Any
@@ -56,6 +57,7 @@ from erp_core.custom_values import custom_value_sql
 from erp_core.engine import EngineHandle
 from erp_core.filters import FieldType
 from erp_core.sdk.query import OTHER_KEY, AmountCurrency
+from erp_core.time_zones import current_zone
 
 from erp_api.resource.common import (
     _FILTERABLE_TYPES,
@@ -103,21 +105,24 @@ def _field_expression(*, name: str, storage: str, fieldtype: FieldType) -> str:
     return f'"{column}"'
 
 
-def _finite_date(value: str) -> str:
-    """A date in SQL with the first and the last day as days.
+def _bucket_expression(expr: str, fieldtype: str, bucket: str) -> str:
+    """When the day, week, month or year of ``expr`` begins, as a ``timestamp``.
 
-    The driver stores ``0001-01-01`` and ``9999-12-31`` (often "until further
-    notice") as ``-infinity`` and ``infinity``, which belong to no bucket.
+    A point in time belongs to the day it is on the caller's clock; a date stays
+    the day it is. The driver stores ``0001-01-01`` and ``9999-12-31`` (often
+    "until further notice") as ``-infinity`` and ``infinity``, which belong to no
+    bucket: they and what lies beyond them count as those days.
     """
-    return (
-        f"CASE {value} WHEN 'infinity' THEN TIMESTAMPTZ '9999-12-31'"
-        f" WHEN '-infinity' THEN TIMESTAMPTZ '0001-01-01' ELSE {value} END"
-    )
-
-
-def _bucket_expression(expr: str, bucket: str) -> str:
     unit = _check_identifier("bucket", bucket)
-    return f"date_trunc('{unit}', ({expr})::timestamptz)"
+    zone = current_zone().key
+    if re.fullmatch(r"[A-Za-z0-9_+/-]+", zone) is None:  # pragma: no cover - known names only
+        raise errors.IntegrationError("Unusable time zone name")
+    day = f"({expr})::timestamp" if fieldtype == "date" else f"({expr}) AT TIME ZONE '{zone}'"
+    first, last = "TIMESTAMP '0001-01-01'", "TIMESTAMP '9999-12-31'"
+    return (
+        f"date_trunc('{unit}', CASE WHEN {day} >= {last} THEN {last}"
+        f" WHEN {day} < {first} THEN {first} ELSE {day} END)"
+    )
 
 
 def _resolve_group_field(
@@ -157,7 +162,11 @@ def _resolve_group_field(
             ],
         )
     is_date = field_type in ("date", "datetime")
-    raw = _field_expression(name=group_by, storage=storage, fieldtype=_FILTERABLE_TYPES[field_type])
+    raw = _field_expression(
+        name=group_by,
+        storage=storage,
+        fieldtype=_FILTERABLE_TYPES[field_type],
+    )
     if is_date:
         chosen = bucket or "month"
         if chosen not in _BUCKETS:
@@ -167,7 +176,11 @@ def _resolve_group_field(
                     {"field": "bucket", "message": "must be one of day, week, month, year"}
                 ],
             )
-        return _bucket_expression(_finite_date(raw), chosen), chosen, True
+        if storage == "custom" and field_type == "date":
+            # As stored: the first and the last day are days there already.
+            day = custom_value_sql(group_by, "date", tenant="$1", as_days=True)
+            return f"date_trunc('{chosen}', {day}::timestamp)", chosen, True
+        return _bucket_expression(raw, field_type, chosen), chosen, True
     if bucket is not None and bucket not in _BUCKETS:
         raise errors.ValidationError(
             f"Invalid bucket {bucket!r}: must be one of day, week, month, year",
@@ -271,7 +284,7 @@ def _date_groups(*, rows: list[Any], bucket: str) -> list[dict[str, Any]]:
             null_value = value
         elif isinstance(raw, datetime):
             dated.append((raw, value))
-        else:  # pragma: no cover - date_trunc always yields timestamptz
+        else:  # pragma: no cover - date_trunc always yields a timestamp
             raise errors.IntegrationError("Date bucket did not return a timestamp")
     dated.sort(key=lambda item: item[0])
     groups: list[dict[str, Any]] = [

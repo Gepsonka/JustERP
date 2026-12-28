@@ -1,8 +1,13 @@
 import { I18nProvider } from "@justerp/engine";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import type { ReactElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { WebhookDeliveriesPanel } from "../src/WebhookDeliveriesPanel.js";
 import "../src/index.js";
+
+function renderPanel(panel: ReactElement): ReturnType<typeof render> {
+  return render(<I18nProvider initialLanguage="en">{panel}</I18nProvider>);
+}
 
 const DELIVERIES = {
   secret_configured: true,
@@ -17,6 +22,7 @@ const DELIVERIES = {
       last_status_code: 500,
       last_error: "unexpected HTTP 500",
       created_at: new Date().toISOString(),
+      emptied_at: null,
       updated_at: new Date().toISOString(),
     },
     {
@@ -29,6 +35,7 @@ const DELIVERIES = {
       last_status_code: 200,
       last_error: null,
       created_at: new Date().toISOString(),
+      emptied_at: null,
       updated_at: new Date().toISOString(),
     },
   ],
@@ -57,13 +64,15 @@ beforeEach(() => {
 
 describe("WebhookDeliveriesPanel", () => {
   it("renders nothing for other entities", () => {
-    const { container } = render(<WebhookDeliveriesPanel entity="crm.Customer" documentId="x" />);
+    const { container } = renderPanel(
+      <WebhookDeliveriesPanel entity="crm.Customer" documentId="x" />,
+    );
     expect(container).toBeEmptyDOMElement();
   });
 
   it("lists deliveries with status, attempts and response code", async () => {
     mockFetch(() => DELIVERIES);
-    render(<WebhookDeliveriesPanel entity="webhooks.WebhookSubscription" documentId="s1" />);
+    renderPanel(<WebhookDeliveriesPanel entity="webhooks.WebhookSubscription" documentId="s1" />);
     expect((await screen.findAllByText("crm.Customer.created")).length).toBe(2);
     expect(screen.getByText("failed")).toBeInTheDocument();
     expect(screen.getByText("succeeded")).toBeInTheDocument();
@@ -73,18 +82,56 @@ describe("WebhookDeliveriesPanel", () => {
 
   it("redelivers a failed delivery and reloads the log", async () => {
     mockFetch(() => DELIVERIES);
-    render(<WebhookDeliveriesPanel entity="webhooks.WebhookSubscription" documentId="s1" />);
+    renderPanel(<WebhookDeliveriesPanel entity="webhooks.WebhookSubscription" documentId="s1" />);
     fireEvent.click(await screen.findByText("Redeliver"));
     await waitFor(() =>
       expect(fetchCalls).toContain("POST /api/v1/webhooks/deliveries/d1/redeliver"),
     );
   });
 
+  it("says that the content is gone instead of offering to send it again", async () => {
+    const [failed] = DELIVERIES.deliveries;
+    const emptied = { ...failed, status: "dead", last_error: null, emptied_at: "2026-12-27" };
+    mockFetch(() => ({ ...DELIVERIES, deliveries: [emptied] }));
+    render(
+      <I18nProvider>
+        <WebhookDeliveriesPanel entity="webhooks.WebhookSubscription" documentId="s1" />
+      </I18nProvider>,
+    );
+    expect(await screen.findByText(/^The content was removed/)).toBeInTheDocument();
+    expect(screen.queryByText("Redeliver")).not.toBeInTheDocument();
+  });
+
+  it("shows why the server refused and what the delivery is like now", async () => {
+    const detail = "The content of this delivery was removed, so it cannot be sent again";
+    const [failed] = DELIVERIES.deliveries;
+    let gone = false;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((_url: string, init?: RequestInit) => {
+        if (init?.method === "POST") {
+          gone = true;
+          return Promise.resolve(Response.json({ detail }, { status: 409 }));
+        }
+        const delivery = { ...failed, emptied_at: gone ? "2026-12-27" : null };
+        return Promise.resolve(Response.json({ ...DELIVERIES, deliveries: [delivery] }));
+      }),
+    );
+    render(
+      <I18nProvider>
+        <WebhookDeliveriesPanel entity="webhooks.WebhookSubscription" documentId="s1" />
+      </I18nProvider>,
+    );
+    fireEvent.click(await screen.findByText("Redeliver"));
+    expect(await screen.findByRole("alert")).toHaveTextContent(detail);
+    expect(screen.queryByText("Redeliver")).not.toBeInTheDocument();
+  });
+
   it("sends a test event from the panel", async () => {
     mockFetch((url) =>
       url.endsWith("/secret/rotate") ? { secret: "x" } : { ...DELIVERIES, deliveries: [] },
     );
-    render(<WebhookDeliveriesPanel entity="webhooks.WebhookSubscription" documentId="s1" />);
+    renderPanel(<WebhookDeliveriesPanel entity="webhooks.WebhookSubscription" documentId="s1" />);
     fireEvent.click(await screen.findByText("Send test event"));
     await waitFor(() =>
       expect(fetchCalls).toContain("POST /api/v1/webhooks/subscriptions/s1/test"),
@@ -96,7 +143,7 @@ describe("WebhookDeliveriesPanel", () => {
     Object.assign(navigator, {
       clipboard: { writeText: vi.fn().mockResolvedValue(undefined) },
     });
-    render(<WebhookDeliveriesPanel entity="webhooks.WebhookSubscription" documentId="s1" />);
+    renderPanel(<WebhookDeliveriesPanel entity="webhooks.WebhookSubscription" documentId="s1" />);
     fireEvent.click(await screen.findByText("Rotate secret"));
     expect(await screen.findByText("whsec_abc")).toBeInTheDocument();
     expect(screen.getByText(/shown once/)).toBeInTheDocument();
@@ -134,7 +181,7 @@ describe("WebhookDeliveriesPanel", () => {
 
   it("asks for a secret when none is provisioned", async () => {
     mockFetch(() => ({ ...DELIVERIES, secret_configured: false, deliveries: [] }));
-    render(<WebhookDeliveriesPanel entity="webhooks.WebhookSubscription" documentId="s1" />);
+    renderPanel(<WebhookDeliveriesPanel entity="webhooks.WebhookSubscription" documentId="s1" />);
     expect(await screen.findByText("Provision secret")).toBeInTheDocument();
   });
 });

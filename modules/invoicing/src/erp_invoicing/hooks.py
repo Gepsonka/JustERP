@@ -21,7 +21,7 @@ so the totals are not recalculated, relocked and rewritten twice.
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from typing import Any, Final
 from uuid import UUID
 
@@ -45,6 +45,7 @@ from erp_invoicing.currency import (
     valid_currency_code,
 )
 from erp_invoicing.documents import (
+    check_posting_date,
     parent_write_table,
     recalculate,
     to_date,
@@ -62,6 +63,9 @@ __all__ = ["HOOK_EVENTS", "PLAN_ATTR", "entity_hooks", "validate_settings"]
 PLAN_ATTR: Final = "_invoicing_posting_plan"
 #: Set when a draft update states another exchange rate than the stored one.
 NEW_RATE_ATTR: Final = "_invoicing_new_rate"
+
+#: Most years that issued invoices can be kept for.
+MAX_RETENTION_YEARS: Final = 100
 
 #: The registered hook events, in lifecycle order.
 HOOK_EVENTS: tuple[HookEvent, ...] = (
@@ -156,6 +160,9 @@ def _build(entity: str) -> dict[HookEvent, Hook]:
         """
         await reset_status(doc, ctx)
         if isinstance(doc, dict):
+            # An amendment copies the date of the original, so it can be corrected.
+            if ctx.amended_from is None:
+                check_posting_date(doc.get("posting_date"))
             await follow_party(doc, ctx, kind=kind, stored=None)
 
     async def lock_sources(doc: Any, ctx: Any) -> None:
@@ -192,8 +199,9 @@ def _build(entity: str) -> dict[HookEvent, Hook]:
             return
         engine, tenant_id, document_id = _request_state(ctx, entity)
         stored = await engine.tx.connection.fetchrow(
-            f"SELECT status, owner_id, docstatus, exchange_rate, tax_number, {kind.party_field},"
-            f" {kind.party_id_field}, {', '.join(ADDRESS_FIELDS)} FROM {kind.parent_table}"
+            f"SELECT status, owner_id, docstatus, exchange_rate, posting_date, tax_number,"
+            f" {kind.party_field}, {kind.party_id_field}, {', '.join(ADDRESS_FIELDS)}"
+            f" FROM {kind.parent_table}"
             " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL",
             document_id,
             tenant_id,
@@ -228,6 +236,9 @@ def _build(entity: str) -> dict[HookEvent, Hook]:
                 ],
             )
         if int(stored["docstatus"]) == 0:
+            # A draft with such a date from before can still be changed, but not submitted.
+            if to_date(doc.get("posting_date")) != stored["posting_date"]:
+                check_posting_date(doc.get("posting_date"))
             await follow_party(doc, ctx, kind=kind, stored=stored)
 
     async def validate_details(doc: Any, ctx: Any) -> None:
@@ -492,6 +503,27 @@ async def book_for_journal_entry(doc: Any, ctx: Any) -> None:
     )
 
 
+def _check_retention_years(doc: Mapping[str, Any]) -> None:
+    """Name the field and its range; the database check repeats the rule."""
+    years = doc.get("retention_years")
+    if years is None or 1 <= int(years) <= MAX_RETENTION_YEARS:
+        return
+    limit = {"limit": str(MAX_RETENTION_YEARS)}
+    raise errors.ValidationError(
+        "Invalid invoicing.InvoiceSettings document: retention_years is out of range",
+        field_errors=[
+            {
+                "field": "retention_years",
+                "code": "invoicing.error.retention_years",
+                "message": f"must be from 1 to {MAX_RETENTION_YEARS}",
+                **limit,
+            }
+        ],
+        code="invoicing.error.retention_years",
+        params=limit,
+    )
+
+
 async def validate_settings(doc: Any, ctx: Any) -> None:
     """Normalize and validate the tenant's base currency (issue #60 review).
 
@@ -501,6 +533,7 @@ async def validate_settings(doc: Any, ctx: Any) -> None:
     """
     if not isinstance(doc, dict):
         return
+    _check_retention_years(doc)
     raw = doc.get("base_currency")
     if raw is None or str(raw).strip() == "":
         # Empty is the stored fact "no explicit choice": the effective base

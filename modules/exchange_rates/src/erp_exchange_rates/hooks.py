@@ -7,7 +7,7 @@ from typing import Any, Final
 
 from erp_core import errors
 from erp_core.data.write_hooks import WriteWhen
-from erp_core.sdk import WriteEvent, WriteHook, queue_send, update, update_where, write_hooks
+from erp_core.sdk import WriteEvent, WriteHook, enqueue_job, update, update_where, write_hooks
 from erp_core.services import get_service_registry
 
 from erp_exchange_rates.companies import (
@@ -154,11 +154,7 @@ async def reset_state(event: WriteEvent) -> None:
 
 async def _fetch_soon(connection: Any, tenant_id: Any) -> None:
     """Let the worker look what is due, without waiting for the hour."""
-    await queue_send(
-        connection,
-        REQUEST_QUEUE,
-        {"handler": FETCH_DUE_JOB, "tenant_id": str(tenant_id), "payload": {}},
-    )
+    await enqueue_job(connection, queue=REQUEST_QUEUE, handler=FETCH_DUE_JOB, tenant_id=tenant_id)
 
 
 async def follow_company(event: WriteEvent) -> None:
@@ -265,14 +261,12 @@ async def refuse_log_change(_doc: dict[str, Any], _ctx: Any) -> None:
 
 async def queue_fetch(doc: dict[str, Any], ctx: Any) -> None:
     """Hand the new ``RateFetch`` to the worker (sent when the request commits)."""
-    await queue_send(
+    await enqueue_job(
         ctx.engine.tx.connection,
-        REQUEST_QUEUE,
-        {
-            "handler": FETCH_NOW_JOB,
-            "tenant_id": str(ctx.tenant_id),
-            "payload": {"kwargs": {"run_name": doc["name"]}},
-        },
+        queue=REQUEST_QUEUE,
+        handler=FETCH_NOW_JOB,
+        tenant_id=ctx.tenant_id,
+        kwargs={"run_name": doc["name"]},
     )
 
 

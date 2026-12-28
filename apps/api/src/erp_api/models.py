@@ -169,6 +169,9 @@ class WriteSpec:
 
     def __init__(self, entity: CompiledEntity) -> None:
         definitions: dict[str, Any] = {}
+        #: Defaults of read-only custom fields, which no write model takes. A
+        #: column has its default in the database; these are written by hand.
+        self.fixed_defaults: dict[str, Any] = {}
         self.entity_key: str = entity.key
         #: What a person knows each field by, for messages about it.
         self.labels: dict[str, str] = {item.name: item.label for item in entity.fields}
@@ -260,6 +263,8 @@ class WriteSpec:
                 # write model so creates and patches keep rejecting it.
                 self.read_only.add(item.name)
                 self._store(item)
+                if item.storage == "custom" and item.default is not None:
+                    self.fixed_defaults[item.name] = item.default
                 continue
             if item.allow_on_submit:
                 self.allow_on_submit.add(item.name)
@@ -269,6 +274,13 @@ class WriteSpec:
             default = _stored_default(item)
             if item.required and default is None:
                 definitions[item.name] = (annotation, Field())
+            elif item.storage == "custom" and default is not None:
+                # Read as a sent value would be, so both are stored alike (a
+                # column default is the database's own).
+                definitions[item.name] = (
+                    annotation,
+                    Field(default=default, validate_default=True),
+                )
             else:
                 definitions[item.name] = (annotation, Field(default=default))
             self._store(item)

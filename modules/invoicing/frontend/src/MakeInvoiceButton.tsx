@@ -1,4 +1,4 @@
-import { useI18n, type RecordActionSlotProps, useMayCreate } from "@justerp/engine";
+import { useI18n, type RecordActionSlotProps, useMayCreate, today } from "@justerp/engine";
 import {
   Button,
   Dialog,
@@ -67,14 +67,6 @@ function configFor(entity: string | undefined): SourceConfig | null {
     default:
       return null;
   }
-}
-
-/** Local calendar date (UTC would prefill yesterday/tomorrow near midnight). */
-function today(): string {
-  const now = new Date();
-  const month = String(now.getMonth() + 1).padStart(2, "0");
-  const day = String(now.getDate()).padStart(2, "0");
-  return `${now.getFullYear()}-${month}-${day}`;
 }
 
 /**

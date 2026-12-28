@@ -99,7 +99,7 @@ _SHARED_COLUMNS: Final = frozenset(
     {"entity_id", *(column for columns in COPY_COLUMNS.values() for column in columns)}
 )
 
-#: Kernel tables audited outside the entity catalogue, with the keys their
+#: Kernel tables audited outside the entity catalogue, or with keys that their
 #: diffs leave out (``core.tenant_asset`` stores up to 256 KiB of bytes; the
 #: hash of a secret is nobody's business).
 #: ``meta.permission`` and ``meta.record_rule`` hold global rows too: only
@@ -121,6 +121,8 @@ KERNEL_AUDITED_TABLES: Final[Mapping[str, frozenset[str]]] = {
     "core.service_account": frozenset({"version"}),
     # The hash never reaches the trail, and using a secret is no change to it.
     "core.service_account_secret": frozenset({"secret_hash", "last_used_at"}),
+    # Saved filters look for people: a copy here would outlive their anonymization.
+    "core.user_view_settings": frozenset({"settings"}),
     "meta.customization": frozenset(),
     "meta.deleted_custom_field": frozenset(),
     "meta.permission": frozenset(),
