@@ -1,0 +1,19 @@
+{
+  "_meta": {
+    "language": "hu",
+    "source": "en",
+    "provenance": "Machine-assisted Hungarian first draft (issue #605), pending native-speaker review; not yet reviewed by a native speaker.",
+    "completeness": "complete",
+    "namespace": "webhooks",
+    "cldr": "47"
+  },
+  "webhooks.nav.section.core": "Alap",
+  "webhooks.WebhookSubscription.label": "Webhook-feliratkozás",
+  "webhooks.WebhookSubscription.fields.title.label": "Feliratkozás neve",
+  "webhooks.WebhookSubscription.fields.target_url.label": "Cél-URL",
+  "webhooks.WebhookSubscription.fields.event_types.label": "Eseménytípusok",
+  "webhooks.WebhookSubscription.fields.active.label": "Aktív",
+  "webhooks.error.key_missing": "Ez a kiszolgáló nem tud webhookokat aláírni: a JUSTERP_WEBHOOK_SECRET_KEY nincs beállítva. A kiszolgáló üzemeltetőjének kell beállítania.",
+  "webhooks.error.key_invalid": "Ez a kiszolgáló nem tud webhookokat aláírni: a JUSTERP_WEBHOOK_SECRET_KEY nem érvényes kulcs. A kiszolgáló üzemeltetőjének kell kijavítania.",
+  "webhooks.error.secret_unreadable": "Az aláíró titkot egy másik kiszolgálókulccsal tárolták, ezért már nem olvasható. Cserélje le a titkot, és adja meg az újat a fogadó félnek."
+}

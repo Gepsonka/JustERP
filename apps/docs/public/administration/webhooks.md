@@ -33,6 +33,29 @@ secret immediately, so update the receiver first when a zero-downtime
 rotation matters. Disabling or deleting a subscription parks its
 pending deliveries as dead — a disabled subscription delivers nothing.
 
+## The server's key
+
+Webhooks need a key on the server, `JUSTERP_WEBHOOK_SECRET_KEY`: it encrypts the
+signing secrets in the database. Whoever runs the server sets it once, for the API
+and the worker alike (see
+[Self-hosting](../deployment/self-hosting.md#configuration) and
+[Kubernetes](../deployment/kubernetes.md#secrets)):
+
+```bash
+openssl rand -base64 32 | tr '+/' '-_'
+```
+
+- **No key, or one that is not valid:** the subscription form says so. Secrets can't
+  be provisioned or rotated, and the API refuses a new subscription with a `503`
+  (`feature_unavailable`). The API and the worker name the variable in their log when
+  they start. Everything else works.
+- **The key was changed or lost:** the stored secrets can't be read any more, and
+  nothing can bring them back but the old key. The subscription form says so. Choose
+  **Rotate secret** on each subscription and give the new secret to its receiver.
+- **Deliveries in the meantime** count as failed attempts, with the reason in the
+  delivery log. They are tried again on the usual schedule, so those of the last
+  hours still arrive once the key is back or the secret is rotated.
+
 ## Verifying deliveries
 
 Every POST carries:

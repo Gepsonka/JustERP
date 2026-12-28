@@ -10,6 +10,7 @@ import {
 } from "@justerp/ui";
 import { Copy, FlaskConical, KeyRound, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useState, type JSX } from "react";
+import { KeyNotice, type KeyProblem } from "./KeyNotice.js";
 import {
   fetchDeliveries,
   redeliver,
@@ -51,6 +52,9 @@ export function WebhookDeliveriesPanel(props: SlotProps): JSX.Element | null {
 function SubscriptionDeliveries({ subscriptionId }: { subscriptionId: string }): JSX.Element {
   const [deliveries, setDeliveries] = useState<DeliveryEntry[] | null>(null);
   const [secretConfigured, setSecretConfigured] = useState(false);
+  const [keyProblem, setKeyProblem] = useState<KeyProblem | null>(null);
+  // The notice on a missing key stands above, by the event types.
+  const serverHasKey = keyProblem === null || keyProblem === "secret_unreadable";
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [shownSecret, setShownSecret] = useState<string | null>(null);
@@ -61,6 +65,7 @@ function SubscriptionDeliveries({ subscriptionId }: { subscriptionId: string }):
       const result = await fetchDeliveries(subscriptionId);
       setDeliveries(result.deliveries);
       setSecretConfigured(result.secretConfigured);
+      setKeyProblem(result.keyProblem);
       setError(null);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Load failed.");
@@ -123,7 +128,7 @@ function SubscriptionDeliveries({ subscriptionId }: { subscriptionId: string }):
             type="button"
             variant="outline"
             size="sm"
-            disabled={busy}
+            disabled={busy || keyProblem !== null}
             onClick={() => void run(() => sendTestEvent(subscriptionId))}
           >
             <FlaskConical className="size-4" aria-hidden="true" />
@@ -133,7 +138,7 @@ function SubscriptionDeliveries({ subscriptionId }: { subscriptionId: string }):
             type="button"
             variant="outline"
             size="sm"
-            disabled={busy}
+            disabled={busy || !serverHasKey}
             onClick={() => void onRotate()}
           >
             <KeyRound className="size-4" aria-hidden="true" />
@@ -149,12 +154,13 @@ function SubscriptionDeliveries({ subscriptionId }: { subscriptionId: string }):
           >
             <RefreshCw className="size-4" aria-hidden="true" />
           </Button>
-          {!secretConfigured && (
+          {!secretConfigured && serverHasKey && (
             <span className="text-sm text-muted-foreground">
               No signing secret yet: provision one before deliveries can succeed.
             </span>
           )}
         </div>
+        {keyProblem === "secret_unreadable" && <KeyNotice problem={keyProblem} />}
         {shownSecret !== null && (
           <div
             role="alert"
