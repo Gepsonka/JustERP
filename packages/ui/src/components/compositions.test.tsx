@@ -178,12 +178,9 @@ describe("Sonner toasts", () => {
       toast("Saved", { duration: 100 });
     });
     expect(await screen.findByText("Saved")).toBeInTheDocument();
-    await waitFor(
-      () => {
-        expect(screen.queryByText("Saved")).not.toBeInTheDocument();
-      },
-      { timeout: 3000 },
-    );
+    await waitFor(() => {
+      expect(screen.queryByText("Saved")).not.toBeInTheDocument();
+    });
   });
 });
 

@@ -201,7 +201,7 @@ describe("a form while nobody knows whether it can be saved", () => {
     renderForm("n-1");
     expect(await title()).toHaveAttribute("readonly");
     expect(screen.queryByTestId("form-lock-reason")).not.toBeInTheDocument();
-    expect(await screen.findByText(UNKNOWN, {}, { timeout: 3000 })).toBeInTheDocument();
+    expect(await screen.findByText(UNKNOWN)).toBeInTheDocument();
     expect(screen.queryByText(READ_ONLY)).not.toBeInTheDocument();
     arrive();
     await waitFor(async () => expect(await title()).not.toHaveAttribute("readonly"));
@@ -215,7 +215,7 @@ describe("a form while nobody knows whether it can be saved", () => {
     useBackend(roles);
     answerRights(answer);
     renderForm("n-1");
-    expect(await screen.findByText(UNKNOWN, {}, { timeout: 3000 })).toBeInTheDocument();
+    expect(await screen.findByText(UNKNOWN)).toBeInTheDocument();
     expect(await title()).toHaveAttribute("readonly");
   });
 
