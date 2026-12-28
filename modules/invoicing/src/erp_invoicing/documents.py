@@ -26,6 +26,7 @@ from uuid import UUID
 
 import asyncpg
 from erp_core import errors
+from erp_core.countries import document_language
 from erp_core.line_amounts import NOTHING, LineAmounts, price_amounts
 from erp_core.sdk import NOW, Table, update
 from erp_core.tax import (
@@ -294,6 +295,7 @@ async def _tax_context(
         party_tax_number=text_or_none(header.get("tax_number")),
         party_tax_status=text_or_none(header.get("tax_status")),
         company_id=UUID(str(company["id"])) if company is not None else None,
+        language=await document_language(connection, tenant_id=tenant_id, document=header),
         connection=connection,
     )
 

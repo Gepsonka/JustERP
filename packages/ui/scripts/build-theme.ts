@@ -1,8 +1,8 @@
 /**
  * Theme build: config file -> CSS custom properties, with a contrast check.
  *
- *   pnpm --filter @justerp/ui build:theme                      write src/styles/theme.css from themes/justerp.theme.json
- *   pnpm --filter @justerp/ui build:theme --check              fail if src/styles/theme.css is out of date
+ *   pnpm --filter @justerp/ui build:theme                      write src/styles/theme.css and erp-core's copy from themes/justerp.theme.json
+ *   pnpm --filter @justerp/ui build:theme --check              fail if one of the two is out of date
  *   pnpm --filter @justerp/ui build:theme --theme <file>       validate a user theme and print its CSS
  *
  * User-theme examples are committed next to their config so E2E can load
@@ -14,7 +14,7 @@
  * (`tests/theme-examples.test.ts` fails when a committed example is stale.)
  *   pnpm --filter @justerp/ui build:theme --tokens <out.json>  export the default theme as a design-system token list
  */
-import { readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -29,6 +29,8 @@ import {
 const PKG = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const BASE_PATH = resolve(PKG, "themes/justerp.theme.json");
 const CSS_PATH = resolve(PKG, "src/styles/theme.css");
+/** The server needs the theme where this package isn't installed. */
+const SERVER_PATH = resolve(PKG, "../erp-core/src/erp_core/metadata/justerp.theme.json");
 
 function arg(flag: string): string | undefined {
   const i = process.argv.indexOf(flag);
@@ -117,8 +119,11 @@ if (override) {
 } else if (process.argv.includes("--check")) {
   if (readFileSync(CSS_PATH, "utf8") !== css)
     fail("src/styles/theme.css is out of date: run `pnpm --filter @justerp/ui build:theme`");
-  console.log("theme.css is up to date");
+  if (readFileSync(SERVER_PATH, "utf8") !== readFileSync(BASE_PATH, "utf8"))
+    fail(`${SERVER_PATH} is out of date: run \`pnpm --filter @justerp/ui build:theme\``);
+  console.log("theme.css and the server's copy are up to date");
 } else {
   writeFileSync(CSS_PATH, css);
-  console.log(`wrote ${CSS_PATH}`);
+  copyFileSync(BASE_PATH, SERVER_PATH);
+  console.log(`wrote ${CSS_PATH} and ${SERVER_PATH}`);
 }

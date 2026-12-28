@@ -23,16 +23,45 @@ unaffected.
 
 A sales or purchase invoice line names a **Tax category**:
 
-| Category         | Meaning                           | Rate used           |
-| ---------------- | --------------------------------- | ------------------- |
-| `standard`       | Standard VAT                      | 27%                 |
-| `reduced18`      | Reduced rate                      | 18%                 |
-| `reduced5`       | Reduced rate                      | 5%                  |
-| `zero`           | Zero-rated VAT                    | 0%                  |
-| `exempt`         | Exempt (tárgyi adómentes / AAM)   | 0%, reason stored   |
-| `reverse_charge` | Reverse charge (fordított adózás) | 27%, buyer accounts |
-| `intra_eu`       | Intra-EU supply                   | 0%, reason stored   |
-| `export`         | Export                            | 0%, reason stored   |
+| Category          | Meaning                                                                  | Rate used           |
+| ----------------- | ------------------------------------------------------------------------ | ------------------- |
+| `standard`        | Standard VAT                                                             | 27%                 |
+| `reduced18`       | Reduced rate                                                             | 18%                 |
+| `reduced5`        | Reduced rate                                                             | 5%                  |
+| `zero`            | Zero-rated VAT                                                           | 0%                  |
+| `exempt`          | Small business exemption (alanyi adómentes, AAM)                         | 0%, reason stored   |
+| `exempt_activity` | Exempt activity, such as teaching or health care (tárgyi adómentes, TAM) | 0%, reason stored   |
+| `reverse_charge`  | Reverse charge (fordított adózás)                                        | 27%, buyer accounts |
+| `intra_eu`        | Intra-EU supply                                                          | 0%, reason stored   |
+| `export`          | Export                                                                   | 0%, reason stored   |
+
+### The reason on the invoice
+
+Every category without charged VAT has a reason, which is stored with the
+invoice and printed on it:
+
+| Category          | In Hungarian                  | In English                         |
+| ----------------- | ----------------------------- | ---------------------------------- |
+| `exempt`          | Alanyi adómentes (AAM)        | Small business VAT exemption (AAM) |
+| `exempt_activity` | Tárgyi adómentes (TAM)        | VAT-exempt activity (TAM)          |
+| `reverse_charge`  | Fordított adózás              | Reverse charge                     |
+| `intra_eu`        | Közösségen belüli értékesítés | Intra-EU supply                    |
+| `export`          | Export                        | Export                             |
+
+- It is written in the language of the invoice, which is the language of
+  your company.
+- A submitted invoice keeps the reason it was issued with.
+- To print a text of your own, fill in **Exemption reason** in **Tax
+  Categories**. It is printed as you wrote it, in every language. Empty it
+  to go back to the standard text.
+- The code and the treatment of a seeded category can't be changed. Add a
+  category of your own for another case.
+
+AAM and TAM are codes of the Hungarian tax authority (NAV), from the
+interface specification of its Online Számla system. AAM is for a seller
+who chose the exemption for small businesses; TAM is for what is exempt by
+its nature, such as teaching or health care. Ask your accountant which one
+applies to you.
 
 Leave the category empty to use the pack's **Default category**
 (Hungarian VAT Settings, seeded as `standard`). The default can also
@@ -72,7 +101,7 @@ optional **Valid to**. To change a rate, close the old row and add the
 next one; a document dated in the old range keeps the old rate. A
 submitted invoice keeps its stored tax rows forever, even if the rate
 or the active provider changes later. The pack seeds 27%, 18%, 5%, 0%
-and the exempt, reverse-charge, intra-EU and export categories on
+and the two exempt, the reverse-charge, intra-EU and export categories on
 install; every seeded row is marked **Seeded** and can be inspected in
 **Accounting → Tax Rates** and **Tax Categories**.
 

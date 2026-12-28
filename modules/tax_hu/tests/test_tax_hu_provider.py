@@ -10,11 +10,14 @@ from __future__ import annotations
 
 from datetime import date
 from decimal import Decimal
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
 import pytest
+from erp_core import errors
 from erp_core.tax import TaxContext, TaxLineInput, assert_provider_contract
+from erp_tax_hu import _guard_seeded_category
 from erp_tax_hu import module as tax_hu_module
 from erp_tax_hu.provider import HungarianTaxProvider
 
@@ -57,8 +60,8 @@ async def test_install_seeds_categories_and_rates_idempotently(
     rates = await admin.fetchval(
         "SELECT count(*) FROM tax_hu.tax_rate WHERE tenant_id = $1", tenant["tenant_id"]
     )
-    assert categories == 8
-    assert rates == 8
+    assert categories == 9
+    assert rates == 9
 
 
 async def test_standard_reduced_and_zero_rates(tax_hu_tenant: dict[str, Any]) -> None:
@@ -101,6 +104,81 @@ async def test_exempt_intra_eu_and_export_store_the_reason(
     }
     assert all(total.exemption_reason for total in result.totals)
     assert str(result.tax_total) == "0"
+
+
+async def _reasons(tenant: dict[str, Any], *codes: str, **overrides: Any) -> list[str | None]:
+    lines = [TaxLineInput(net_amount=Decimal(1000), tax_category=code) for code in codes]
+    return [line.exemption_reason for line in (await _calculate(tenant, lines, **overrides)).lines]
+
+
+async def test_the_reason_is_written_in_the_language_of_the_document(
+    tax_hu_tenant: dict[str, Any],
+) -> None:
+    codes = ("exempt", "exempt_activity", "reverse_charge", "intra_eu", "export", "standard")
+    assert await _reasons(tax_hu_tenant, *codes, language="hu") == [
+        "Alanyi adómentes (AAM)",
+        "Tárgyi adómentes (TAM)",
+        "Fordított adózás",
+        "Közösségen belüli értékesítés",
+        "Export",
+        None,
+    ]
+    english = [
+        "Small business VAT exemption (AAM)",
+        "VAT-exempt activity (TAM)",
+        "Reverse charge",
+        "Intra-EU supply",
+        "Export",
+        None,
+    ]
+    for language in ("en", "en-GB", "de"):  # no German catalog: English, never the key
+        assert await _reasons(tax_hu_tenant, *codes, language=language) == english
+
+
+async def test_the_text_of_the_tenant_wins_in_every_language(
+    tax_hu_tenant: dict[str, Any],
+) -> None:
+    tenant = tax_hu_tenant
+    await tenant["admin"].execute(
+        "UPDATE tax_hu.tax_category SET exemption_reason = 'Our text'"
+        " WHERE tenant_id = $1 AND code = 'exempt'",
+        tenant["tenant_id"],
+    )
+    assert await _reasons(tenant, "exempt", language="hu") == ["Our text"]
+    assert await _reasons(tenant, "exempt", language="en") == ["Our text"]
+    # A category of their own says only what they wrote, whatever its code.
+    await tenant["admin"].execute(
+        "UPDATE tax_hu.tax_category SET exemption_reason = NULL, is_system = false"
+        " WHERE tenant_id = $1 AND code = 'exempt'",
+        tenant["tenant_id"],
+    )
+    assert await _reasons(tenant, "exempt", language="hu") == [None]
+
+
+async def test_a_seeded_category_keeps_its_code_and_treatment(
+    tax_hu_tenant: dict[str, Any],
+) -> None:
+    tenant = tax_hu_tenant
+    row = await tenant["admin"].fetchrow(
+        "SELECT id FROM tax_hu.tax_category WHERE tenant_id = $1 AND code = 'exempt'",
+        tenant["tenant_id"],
+    )
+    ctx = SimpleNamespace(
+        tenant_id=tenant["tenant_id"],
+        document_id=row["id"],
+        engine=SimpleNamespace(tx=SimpleNamespace(connection=tenant["admin"])),
+    )
+    same = {"code": "exempt", "treatment": "exempt", "exemption_reason": "Our text"}
+    await _guard_seeded_category(same, ctx)
+    for field, value in (("code", "aam"), ("code", ""), ("treatment", "vat"), ("treatment", None)):
+        with pytest.raises(errors.ValidationError) as refused:
+            await _guard_seeded_category({**same, field: value}, ctx)
+        [entry] = refused.value.field_errors
+        assert (entry["field"], entry["code"]) == (field, "tax_hu.error.seeded_category")
+    await tenant["admin"].execute(
+        "UPDATE tax_hu.tax_category SET is_system = false WHERE id = $1", row["id"]
+    )
+    await _guard_seeded_category({**same, "code": "aam"}, ctx)
 
 
 async def test_reverse_charge_computes_tax_but_does_not_charge_it(

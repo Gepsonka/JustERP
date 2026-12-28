@@ -22,6 +22,7 @@ from typing import Any, Final
 from uuid import UUID
 
 from erp_core import errors
+from erp_core.i18n import module_translate
 from erp_core.tax import (
     TaxAccounts,
     TaxBreakdown,
@@ -79,6 +80,15 @@ class _Category:
     code: str
     treatment: str
     exemption_reason: str | None
+    is_system: bool
+
+    def reason(self, language: str) -> str | None:
+        """Why no tax is charged: the tenant's own text, else the pack's in ``language``."""
+        if self.treatment == "vat":
+            return None
+        if self.exemption_reason or not self.is_system:
+            return self.exemption_reason
+        return module_translate("tax_hu", f"tax_hu.reason.{self.code}", language=language)
 
 
 @dataclass(frozen=True, slots=True)
@@ -127,7 +137,7 @@ class HungarianTaxProvider:
 
     async def _categories(self, connection: Any, tenant_id: UUID) -> dict[str, _Category]:
         rows = await connection.fetch(
-            "SELECT id, code, treatment, exemption_reason FROM tax_hu.tax_category"
+            "SELECT id, code, treatment, exemption_reason, is_system FROM tax_hu.tax_category"
             " WHERE tenant_id = $1 AND active AND deleted_at IS NULL",
             tenant_id,
         )
@@ -137,6 +147,7 @@ class HungarianTaxProvider:
                 code=str(row["code"]),
                 treatment=str(row["treatment"]),
                 exemption_reason=text_or_none(row["exemption_reason"]),
+                is_system=bool(row["is_system"]),
             )
             for row in rows
         }
@@ -253,7 +264,7 @@ class HungarianTaxProvider:
             tax_amount=tax,
             account_role="output" if context.transaction_kind == "sale" else "input",
             reverse_charge=reverse,
-            exemption_reason=category.exemption_reason if treatment != "vat" else None,
+            exemption_reason=category.reason(context.language),
             charged=not reverse,
         )
 

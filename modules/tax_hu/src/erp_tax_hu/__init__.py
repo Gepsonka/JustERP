@@ -66,16 +66,18 @@ TAX_RATE_TABLE = Table(
     ),
 )
 
-#: Stable seed categories: code, treatment, exemption reason.
+#: Stable seed categories: code, treatment. What an invoice prints as the reason
+#: is ``tax_hu.reason.<code>`` in the catalogs, in the language of the invoice.
 CATEGORIES = (
-    ("standard", "vat", None),
-    ("reduced18", "vat", None),
-    ("reduced5", "vat", None),
-    ("zero", "vat", None),
-    ("exempt", "exempt", "Tárgyi adómentes (AAM)"),
-    ("reverse_charge", "reverse_charge", "Fordított adózás (reverse charge)"),
-    ("intra_eu", "intra_eu", "Intra-EU supply"),
-    ("export", "export", "Export"),
+    ("standard", "vat"),
+    ("reduced18", "vat"),
+    ("reduced5", "vat"),
+    ("zero", "vat"),
+    ("exempt", "exempt"),
+    ("exempt_activity", "exempt"),
+    ("reverse_charge", "reverse_charge"),
+    ("intra_eu", "intra_eu"),
+    ("export", "export"),
 )
 
 #: Seed rates: code, category code, percentage.
@@ -85,6 +87,7 @@ RATES = (
     ("HU-5", "reduced5", "5"),
     ("HU-0", "zero", "0"),
     ("HU-EXEMPT", "exempt", "0"),
+    ("HU-EXEMPT-ACTIVITY", "exempt_activity", "0"),
     ("HU-REVERSE", "reverse_charge", "27"),
     ("HU-INTRA-EU", "intra_eu", "0"),
     ("HU-EXPORT", "export", "0"),
@@ -112,6 +115,34 @@ async def _validate_category(doc: Any, ctx: Any) -> None:
             field_errors=[{"field": "treatment", "message": "use a known treatment"}],
         )
     doc["treatment"] = treatment
+
+
+async def _guard_seeded_category(doc: Any, ctx: Any) -> None:
+    """Rates, defaults and the printed reason of a seeded category go by its code."""
+    document_id = getattr(ctx, "document_id", None)
+    if not isinstance(doc, dict) or document_id is None:
+        return
+    stored = await _request_connection(ctx).fetchrow(
+        "SELECT code, treatment, is_system FROM tax_hu.tax_category"
+        " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL",
+        UUID(str(document_id)),
+        UUID(str(ctx.tenant_id)),
+    )
+    if stored is None or not bool(stored["is_system"]):
+        return
+    for field in ("code", "treatment"):
+        if field in doc and str(doc[field] or "").strip() != str(stored[field]):
+            raise errors.ValidationError(
+                f"Invalid {TAX_CATEGORY} document: the {field} of a seeded category is read-only",
+                field_errors=[
+                    {
+                        "field": field,
+                        "code": "tax_hu.error.seeded_category",
+                        "message": "a seeded category keeps it; add a category of your own",
+                    }
+                ],
+                code="tax_hu.error.seeded_category",
+            )
 
 
 def _as_date(value: object) -> date | None:
@@ -259,6 +290,7 @@ class HungaryTaxModule(Module):
             protocol=CountryPack,
         )
         ctx.hooks.register(TAX_CATEGORY, "validate", _validate_category)
+        ctx.hooks.register(TAX_CATEGORY, "before_update", _guard_seeded_category)
         ctx.hooks.register(TAX_RATE, "validate", _validate_rate)
         ctx.hooks.register(TAX_RATE, "before_update", _guard_seeded_rate)
         ctx.hooks.register(TAX_SETTINGS, "validate", _validate_settings)
@@ -269,7 +301,7 @@ class HungaryTaxModule(Module):
         connection = tenant_ctx.connection
         category_ids: dict[str, object] = {}
         new_categories: list[dict[str, Any]] = []
-        for code, treatment, reason in CATEGORIES:
+        for code, treatment in CATEGORIES:
             existing = await connection.fetchval(
                 "SELECT id FROM tax_hu.tax_category"
                 " WHERE tenant_id = $1 AND lower(code) = lower($2) AND deleted_at IS NULL",
@@ -287,7 +319,7 @@ class HungaryTaxModule(Module):
                     "name": docname,
                     "code": code,
                     "treatment": treatment,
-                    "exemption_reason": reason,
+                    "exemption_reason": None,
                     "active": True,
                     "is_system": True,
                     "owner_id": None,
