@@ -442,33 +442,16 @@ class ThemeValidationError(Exception):
         self.issues = issues
 
 
-def _repo_root() -> Path:
-    return Path(__file__).resolve().parents[5]
-
-
 def load_base_theme() -> dict[str, Any]:
-    """Load the built-in ``justerp`` theme (single source of truth)."""
-    candidates = [
-        _repo_root() / "packages" / "ui" / "themes" / "justerp.theme.json",
-    ]
-    for path in candidates:
-        if not path.is_file():
-            continue
-        try:
-            with path.open(encoding="utf-8") as fh:
-                data = json.load(fh)
-        except (OSError, ValueError, UnicodeError) as exc:
-            raise ThemeValidationError(
-                [ThemeIssue(path="$", message=f"base theme is unreadable: {exc}")]
-            ) from exc
-        if not isinstance(data, dict):
-            raise ThemeValidationError(
-                [ThemeIssue(path="$", message="base theme is not an object")]
-            )
-        return data
-    raise ThemeValidationError(
-        [ThemeIssue(path="$", message="built-in justerp theme is not available")]
-    )
+    """The built-in ``justerp`` theme.
+
+    ``packages/ui/themes/justerp.theme.json`` is where it is edited; ``pnpm
+    --filter @justerp/ui build:theme`` puts the copy into this package, which an
+    installation has without the repository around it (issue #633).
+    """
+    text = Path(__file__).with_name("justerp.theme.json").read_text(encoding="utf-8")
+    data: dict[str, Any] = json.loads(text)
+    return data
 
 
 def validate_theme_override(payload: Any) -> ResolvedTheme:
@@ -629,9 +612,8 @@ def brand_tokens(
     Merges the company layer over the tenant layer and returns the brand
     identity plus the light-mode letterhead colors. A corrupt stored
     layer degrades to the tenant theme (then the built-in theme) instead
-    of raising — a bad theme row must never block a document or a
-    notification — but an unreadable base theme still raises, exactly
-    like the theme API: the whole tenant is broken then.
+    of raising: a bad theme row must never block a document or a
+    notification.
     """
     merged = merge_theme_overrides(tenant_layer, company_layer)
     resolved = None
