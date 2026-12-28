@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import AsyncIterator, Awaitable, Callable
+from dataclasses import replace
 from decimal import Decimal
 from typing import Any
 from uuid import UUID, uuid4
@@ -16,6 +17,8 @@ import pytest
 import pytest_asyncio
 from erp_core.metadata.compiler import invalidate_all_cached
 from erp_core.permissions import RIGHTS
+from erp_invoicing import source_access
+from erp_invoicing.sources import document_source
 from invoicing_helpers import (
     api_request,
     app_for,
@@ -386,8 +389,14 @@ async def test_both_links_are_named_when_both_are_refused(sales_tenant: dict[str
     assert [error["field"] for error in refused.json()["errors"]] == list(header)
 
 
-async def test_without_sales_the_answer_is_the_same(invoicing_tenants: dict[str, Any]) -> None:
-    biller = app_for(invoicing_tenants["users"]["manager"], ("Invoicing Manager",))
+@pytest.mark.parametrize(
+    ("user", "role"), [("manager", "Invoicing Manager"), ("admin", "Tenant Admin")]
+)
+async def test_without_sales_the_answer_is_the_same(
+    invoicing_tenants: dict[str, Any], user: str, role: str
+) -> None:
+    """Also for an administrator, who has a right to the orders once Sales is switched on."""
+    biller = app_for(invoicing_tenants["users"][user], (role,))
     for entity, header in (
         (SALES_INVOICE, "sales_order"),
         (SALES_INVOICE, "delivery_note"),
@@ -395,6 +404,19 @@ async def test_without_sales_the_answer_is_the_same(invoicing_tenants: dict[str,
         (PURCHASE_INVOICE, "purchase_receipt"),
     ):
         await _refused_alike(biller, entity, header, [str(uuid4())])
+
+
+async def test_the_answer_is_the_same_where_sales_is_not_installed(
+    invoicing_tenants: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A server without the module does not even know the entity."""
+    monkeypatch.setattr(
+        source_access,
+        "document_source",
+        lambda kind: replace(document_source(kind), order_key="sales.NotInstalled"),
+    )
+    biller = app_for(invoicing_tenants["users"]["admin"], ("Tenant Admin",))
+    await _refused_alike(biller, SALES_INVOICE, "sales_order", [])
 
 
 async def test_a_stored_link_stays_for_somebody_who_may_not_read_the_order(
