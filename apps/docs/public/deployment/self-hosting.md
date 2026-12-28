@@ -95,7 +95,8 @@ the lock. The build generates, under the out directory:
   migrations (`erp db migrate`) and the module migrations before `api`,
   `worker` and `auth` start; `web` and `rustfs` complete it. It refuses to
   start until `AUTH_SECRET`, `AUTH_INTERNAL_SECRET`, `S3_ACCESS_KEY` and
-  `S3_SECRET_KEY` are set (long random values), and webhooks also need `JUSTERP_WEBHOOK_SECRET_KEY` (see
+  `S3_SECRET_KEY` are set (long random values). With the
+  `webhooks` module, set `JUSTERP_WEBHOOK_SECRET_KEY` as well (see
   [Configuration](#configuration)). The
   sidecar's ports are not published: `web` reaches the public listener
   (8001) and `api` and `worker` the internal one (8002) on the compose
@@ -183,9 +184,10 @@ The names match the settings classes exactly:
 | `JUSTERP_WEBHOOK_ALLOW_HOSTS`                                                                                                                                                        | `api`, `worker`                 | Host names, addresses and ranges in your own network that [webhooks](../administration/webhooks.md#receiver-requirements) may be sent to (comma-separated).                                                                                                                                                                                                                                                                                                                                                                   |
 | `JUSTERP_MODULE_STORE`                                                                                                                                                               | `api`, `worker`                 | Shared persistent volume for runtime-installed module Python libs (default `/data/module-store` in the image; empty means the per-process temp dir, dev only). API and worker must mount the same volume or the worker never sees what the API installed.                                                                                                                                                                                                                                                                     |
 
-The generated Compose file passes on every setting that JustERP and its modules read,
-also those that aren't in this table. Put them into a `.env` file next to it, or into the
-environment of `docker compose`. In
+The generated Compose file passes on every setting that JustERP and the modules in the
+distribution read, also those that aren't in this table
+([`settings` in `module.yaml`](../authoring/definition.md) names a module's). Put them into a
+`.env` file next to it, or into the environment of `docker compose`. In
 the Helm chart `CHILD_PROCESSES` and `PRINTING_PDF_MEMORY_MB` are `childProcesses` and
 `printingPdfMemoryMb`. A value that is not a whole number above zero
 counts as not set, with a warning in the log.
@@ -398,6 +400,9 @@ Whoever signs out in that time leaves the app at once, but their session on the
 server only ends when `auth` answers. The app repeats the sign-out until then
 and says so on the sign-in page. Nobody is signed in with the old session in
 the meantime, also not after a reload.
+
+Administrators can deactivate and remove members in that time. The member is out
+at once, and their sessions are ended when `auth` is back.
 
 ### Withdrawing a signing key
 

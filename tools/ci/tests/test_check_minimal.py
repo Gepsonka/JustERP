@@ -403,6 +403,30 @@ def _passing_full_build(tmp_path: Path, root: Path) -> Path:
     return build
 
 
+def test_a_setting_of_an_unselected_module_is_caught(tmp_path: Path) -> None:
+    """Issue #605; one that a selected module names as well is fine."""
+    settings = "settings:\n  - name: SHARED_KEY\n"
+    root = _full_repo_with_other(
+        tmp_path, f"name: other\nversion: 0.1.0\n{settings}  - name: ONLY_KEY\n"
+    )
+    (root / "modules" / "fakeprobe" / "module.yaml").write_text(
+        FAKE_MANIFEST.rstrip("\n") + "\n" + settings, encoding="utf-8"
+    )
+    build = _passing_full_build(tmp_path, root)
+    compose = build / "docker-compose.yml"
+    clean = compose.read_text(encoding="utf-8")
+    compose.write_text(clean + "# SHARED_KEY\n", encoding="utf-8")
+    assert check.check_build(build, "full", root) == []
+    compose.write_text(clean + "# ONLY_KEY\n", encoding="utf-8")
+    failures = check.check_build(build, "full", root)
+    assert [f for f in failures if "other (setting 'ONLY_KEY')" in f], failures
+    # The sign-in service, part of every distribution, reads it as well.
+    config = root / "apps" / "auth" / "src" / "config.ts"
+    config.parent.mkdir(parents=True)
+    config.write_text("const key = env.ONLY_KEY;\n", encoding="utf-8")
+    assert check.check_build(build, "full", root) == []
+
+
 def test_shared_debian_package_between_selected_and_unselected(tmp_path: Path) -> None:
     """A system package shared with a selected module is not a leak trace."""
     root = _full_repo_with_other(

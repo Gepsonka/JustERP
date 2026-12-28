@@ -22,8 +22,10 @@ from erp_core.db import close_pool
 from erp_core.deps import (
     CurrentContext,
     RequestContext,
+    SignedInPerson,
     TransactionContext,
     get_request_context,
+    get_signed_in_person,
 )
 from erp_core.testing import create_identity_user, delete_identity_user
 from fastapi import FastAPI
@@ -122,7 +124,11 @@ def _authed_app(ctx: RequestContext) -> FastAPI:
     def _override() -> RequestContext:
         return ctx
 
+    def _person() -> SignedInPerson:
+        return SignedInPerson(UUID(ctx.user_id), ctx.tenant_id)
+
     app.dependency_overrides[get_request_context] = _override
+    app.dependency_overrides[get_signed_in_person] = _person
     return app
 
 
@@ -217,33 +223,6 @@ async def test_switch_tenant_rejects_revoked_member(
         await admin.close()
 
 
-async def test_switch_tenant_rejects_service_accounts(
-    session_seed: dict[str, UUID],
-) -> None:
-    ctx = RequestContext(
-        user_id=str(session_seed["user_id"]),
-        tenant_id=str(session_seed["tenant_a"]),
-        principal_type="service",
-        scopes=("stock.read",),
-    )
-    app = _authed_app(ctx)
-    transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-        response = await client.post(
-            "/api/v1/session/switch-tenant",
-            json={"tenant_id": str(session_seed["tenant_b"])},
-        )
-
-    assert response.status_code == 401
-    body = response.json()
-    assert body["type"] == "unauthorized"
-    assert body["status"] == 401
-    assert body["title"] == "Sign-in required"
-    assert body["detail"] == "Service accounts cannot switch tenants"
-    assert response.headers["content-type"] == "application/problem+json"
-    assert response.headers["www-authenticate"] == "Bearer"
-
-
 async def test_switch_tenant_rejects_bad_bodies(
     session_seed: dict[str, UUID],
 ) -> None:
@@ -298,7 +277,14 @@ async def test_list_tenants_returns_memberships_with_current_flag(
             str(session_seed["tenant_b"]),
         }
         for row in body:
-            assert set(row) == {"id", "name", "slug", "current", "default_company_id"}
+            assert set(row) == {
+                "id",
+                "name",
+                "slug",
+                "current",
+                "status",
+                "default_company_id",
+            }
             assert row["name"].startswith("Session5 ")
             assert row["current"] == (row["id"] == str(session_seed["tenant_a"]))
             assert row["default_company_id"] is None

@@ -14,9 +14,12 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
+import textwrap
 import tomllib
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from importlib import metadata as importlib_metadata
 from pathlib import Path
@@ -35,7 +38,12 @@ from erp_core.modules.features import (
     format_degradation,
     resolve_feature_providers,
 )
-from erp_core.modules.manifest import ModuleManifest, load_manifest, validate_against_schema
+from erp_core.modules.manifest import (
+    DeploymentSetting,
+    ModuleManifest,
+    load_manifest,
+    validate_against_schema,
+)
 from erp_core.modules.resolver import resolve, resolve_auto_install
 from erp_core.schema import (
     SchemaError,
@@ -1766,7 +1774,8 @@ EXPOSE 80
 """
 
 
-#: Settings for which the program has a default, by the services that read them.
+#: The platform's settings for which the program has a default, by the services that
+#: read them; those of a module are listed in its ``module.yaml``.
 #: The Compose file names them without a value: a container has one only when the
 #: operator set it. ``test_module_settings.py`` compares them with the code.
 _BACKEND_SETTINGS: Final = (
@@ -1777,42 +1786,12 @@ _BACKEND_SETTINGS: Final = (
     "ATTACHMENTS_PENDING_TTL_HOURS",
     "ATTACHMENTS_RETENTION_DAYS",
     "ATTACHMENTS_URL_EXPIRY_SECONDS",
-    "COMPLIANCE_DEFAULT_RETENTION_DAYS",
-    "COMPLIANCE_DOWNLOAD_URL_TTL_SECONDS",
-    "COMPLIANCE_EXPORT_CHUNK_ROWS",
-    "COMPLIANCE_EXTRA_TABLE_PAGE_ROWS",
-    "COMPLIANCE_MAX_ATTACHMENT_BYTES",
-    "COMPLIANCE_MAX_CONCURRENT_REQUESTS",
-    "COMPLIANCE_MAX_EXPORT_BYTES",
-    "COMPLIANCE_PREVIEW_TTL_MINUTES",
-    "COMPLIANCE_SCOPE_PAGE_ROWS",
-    "COMPLIANCE_SIDE_POOL_ACQUIRE_TIMEOUT_S",
-    "COMPLIANCE_SIDE_POOL_MAX_SIZE",
-    "COMPLIANCE_STREAM_CHUNK_BYTES",
-    "COMPLIANCE_SUBJECT_INLINE_MAX_BYTES",
     "ERP_TENANT_SQL_GUARD",
     "JUSTERP_FRONTEND_BUNDLES_DIR",
     "JUSTERP_FRONTEND_SIGNING_KEY_ID",
     "JUSTERP_FRONTEND_SIGNING_PREVIOUS_PUBLIC_KEY",
     "JUSTERP_FRONTEND_SIGNING_PUBLIC_KEY",
     "JUSTERP_FRONTEND_SIGNING_REQUIRED",
-    "JUSTERP_WEBHOOK_ALLOW_HOSTS",
-    "JUSTERP_WEBHOOK_ALLOW_HTTP",
-    "JUSTERP_WEBHOOK_DELIVERY_LOG_RETENTION_DAYS",
-    "TRANSFER_ATOMIC_MAX_ROWS",
-    "TRANSFER_DRY_RUN_ROWS",
-    "TRANSFER_ERROR_REPORT_MAX_ROWS",
-    "TRANSFER_EXPORT_DEFAULT_ROWS",
-    "TRANSFER_EXPORT_MAX_ROWS",
-    "TRANSFER_MAX_IMPORT_COLUMNS",
-    "TRANSFER_MAX_IMPORT_ROWS",
-    "TRANSFER_MAX_RESULT_BYTES",
-    "TRANSFER_MAX_UPLOAD_BYTES",
-    "TRANSFER_MAX_XLSX_ARCHIVE_FILES",
-    "TRANSFER_MAX_XLSX_UNCOMPRESSED_BYTES",
-    "TRANSFER_PREVIEW_ROWS",
-    "TRANSFER_RESULT_TTL_DAYS",
-    "TRANSFER_SAMPLE_VALUES",
 )
 _API_SETTINGS: Final = (
     "CORS_ALLOW_ORIGINS",
@@ -1826,16 +1805,6 @@ _API_SETTINGS: Final = (
     "RATE_LIMIT_TENANT_WINDOW_SECONDS",
     "RATE_LIMIT_WINDOW_SECONDS",
     "STRICT_GLOBAL_DECORATORS",
-)
-#: The mail relay: notifications (worker) and sign-in mail (auth).
-_MAIL_SETTINGS: Final = (
-    "JUSTERP_SMTP_FROM_ADDRESS",
-    "JUSTERP_SMTP_HOST",
-    "JUSTERP_SMTP_PASSWORD",
-    "JUSTERP_SMTP_PORT",
-    "JUSTERP_SMTP_TIMEOUT_SECONDS",
-    "JUSTERP_SMTP_USERNAME",
-    "JUSTERP_SMTP_USE_STARTTLS",
 )
 _WORKER_SETTINGS: Final = (
     "AUDIT_RETENTION_MONTHS",
@@ -1854,14 +1823,44 @@ _AUTH_SETTINGS: Final = (
     "AUTH_SIGNUP_ENABLED",
     "AUTH_SIGN_IN_RATE_LIMIT",
     "AUTH_TRUSTED_ORIGINS",
+    # The mail relay; the notifications module reads the same names.
+    "JUSTERP_SMTP_FROM_ADDRESS",
+    "JUSTERP_SMTP_HOST",
+    "JUSTERP_SMTP_PASSWORD",
+    "JUSTERP_SMTP_PORT",
+    "JUSTERP_SMTP_TIMEOUT_SECONDS",
+    "JUSTERP_SMTP_USERNAME",
+    "JUSTERP_SMTP_USE_STARTTLS",
 )
 
 
-def _when_set(*groups: tuple[str, ...]) -> str:
+def _settings_of_modules(
+    order: list[str], fetched: dict[str, FetchedModule]
+) -> dict[str, DeploymentSetting]:
+    """What the selected modules' manifests name under ``settings``, by variable."""
+    manifests = _load_fetched_manifests({name: fetched[name] for name in order})
+    return {setting.name: setting for name in order for setting in manifests[name].settings}
+
+
+def _when_set(*groups: Iterable[str]) -> str:
     """Environment entries without a value, which Compose passes on when they are set."""
-    names = sorted(name for group in groups for name in group)
-    note = "      # Passed on when they are set; the program has defaults."
-    return "\n".join([note, *(f"      {name}:" for name in names)])
+    entries = [f"      {name}:\n" for name in sorted(name for group in groups for name in group)]
+    if not entries:
+        return ""
+    note = "      # Passed on when they are set; the program has defaults.\n"
+    return "".join([note, *entries])
+
+
+def _settings_comment(settings: Mapping[str, DeploymentSetting]) -> str:
+    """The described settings as comment lines for the top of the Compose file."""
+    return "".join(
+        f"# {line}\n"
+        for name, setting in sorted(settings.items())
+        if setting.description
+        for line in textwrap.wrap(
+            f"{name}: {setting.description}", 78, break_long_words=False, break_on_hyphens=False
+        )
+    )
 
 
 def render_compose(
@@ -1878,8 +1877,8 @@ def render_compose(
     and module migrations before ``auth``, ``api`` and ``worker`` start.
     Every service gets each setting that its program reads, or
     ``test_module_settings.py`` says why not.
+    The settings of modules come from the manifests of the selected ones.
     """
-    _ = fetched
     admin_default = "postgresql://postgres:postgres@db:5432/justerp"
     # The sign-in service's own database (issue #362): `migrate` creates it
     # next to the main one (`<main>_identity`), the sidecar alone uses it.
@@ -1911,6 +1910,8 @@ def render_compose(
         else ""
     )
     modules_comment = ", ".join(order)
+    declared = _settings_of_modules(order, fetched)
+    settings_comment = _settings_comment(declared)
     store_default = "/data/module-store"
     # A lookup whose packet gets lost is repeated after 1 s, not 5 (the
     # repository's docker-compose.yml says why).
@@ -1927,10 +1928,11 @@ def render_compose(
       S3_ACCESS_KEY: ${S3_ACCESS_KEY:?set S3_ACCESS_KEY}
       S3_SECRET_KEY: ${S3_SECRET_KEY:?set S3_SECRET_KEY}
 """
-    api_settings = _when_set(_BACKEND_SETTINGS, _API_SETTINGS)
-    worker_settings = _when_set(_BACKEND_SETTINGS, _WORKER_SETTINGS, _MAIL_SETTINGS)
-    auth_settings = _when_set(_AUTH_SETTINGS, _MAIL_SETTINGS)
-    return f"""# {_header(dist)}
+    module_settings = _when_set(declared)
+    api_settings = _when_set(_BACKEND_SETTINGS, _API_SETTINGS, declared)
+    worker_settings = _when_set(_BACKEND_SETTINGS, _WORKER_SETTINGS, declared)
+    auth_settings = _when_set(_AUTH_SETTINGS)
+    text = f"""# {_header(dist)}
 # Modules: {modules_comment}.
 # Starts a working stack on its own Postgres 17 (`db`, data in the `pgdata`
 # volume): `migrate` applies the platform and module migrations, then
@@ -1943,8 +1945,7 @@ def render_compose(
 # JWT_JWKS_URL only needs to be reachable from inside the container.
 # AUTH_SECRET, AUTH_INTERNAL_SECRET, S3_ACCESS_KEY and S3_SECRET_KEY have no
 # defaults on purpose: set them (long random values) before `docker compose up`.
-# Webhooks also need JUSTERP_WEBHOOK_SECRET_KEY (`openssl rand -base64 32 | tr
-# '+/' '-_'`), and mail needs JUSTERP_SMTP_HOST; the rest works without them.
+# Mail needs JUSTERP_SMTP_HOST; the rest works without it.
 # Files are kept in `rustfs` (data in the `rustfs-data` volume). Browsers upload
 # and download there directly: set S3_PUBLIC_URL to the address they reach it
 # under. For another S3 storage set S3_ENDPOINT_URL and drop the `rustfs`
@@ -1957,7 +1958,7 @@ def render_compose(
 # `worker` mount. The path is FIXED at /data/module-store (the image creates
 # and owns it): do not override `JUSTERP_MODULE_STORE` here, or the two
 # containers would write to different, non-persistent directories.
-name: {dist.name}
+{settings_comment}name: {dist.name}
 services:
   api:
     image: {backend_tag(dist)}
@@ -1975,10 +1976,8 @@ services:
       ENGINE_INTERNAL_PORT: "8003"
       LOG_LEVEL: ${{LOG_LEVEL:-INFO}}
       CHILD_PROCESSES: ${{CHILD_PROCESSES:-2}}
-      JUSTERP_WEBHOOK_SECRET_KEY: ${{JUSTERP_WEBHOOK_SECRET_KEY:-}}
       JUSTERP_MODULE_STORE: {store_default}
-{storage}{api_settings}
-    ports:
+{storage}{api_settings}    ports:
       - "${{API_PORT:-8000}}:8000"
     depends_on:
       migrate:
@@ -2000,11 +1999,8 @@ services:
       WORKER_SHUTDOWN_GRACE_SECONDS: ${{WORKER_SHUTDOWN_GRACE_SECONDS:-5}}
       LOG_LEVEL: ${{LOG_LEVEL:-INFO}}
       CHILD_PROCESSES: ${{CHILD_PROCESSES:-2}}
-      JUSTERP_WEBHOOK_SECRET_KEY: ${{JUSTERP_WEBHOOK_SECRET_KEY:-}}
-      PRINTING_PDF_MEMORY_MB: ${{PRINTING_PDF_MEMORY_MB:-2048}}
       WORKER_HEALTH_PORT: "8004"
-{storage}{worker_settings}
-    # Restarts it also when it ends itself: a job blocked it for five minutes.
+{storage}{worker_settings}    # Also when it ends itself: a job blocked it for five minutes.
     restart: on-failure
     # Unhealthy while the database is away; nothing restarts it for that.
     healthcheck:
@@ -2039,8 +2035,7 @@ services:
       ENGINE_INTERNAL_URL: ${{ENGINE_INTERNAL_URL:-http://api:8003}}
       JWT_AUD: ${{JWT_AUD:-authenticated}}
       JWT_ISS: ${{JWT_ISS:-{public_default}/auth}}
-{auth_settings}
-    depends_on:
+{auth_settings}    depends_on:
       migrate:
         condition: service_completed_successfully
   web:
@@ -2059,9 +2054,7 @@ services:
       ERP_ROLE: migrate
       DATABASE_URL: ${{DATABASE_URL:-{admin_default}}}
       IDENTITY_DATABASE_URL: ${{IDENTITY_DATABASE_URL:-}}
-      # For `erp config apply`, which stores the signing secrets of webhooks.
-      JUSTERP_WEBHOOK_SECRET_KEY: ${{JUSTERP_WEBHOOK_SECRET_KEY:-}}
-    restart: "no"
+{module_settings}    restart: "no"
     depends_on:
       db:
         condition: service_healthy
@@ -2099,6 +2092,15 @@ volumes:
   rustfs-data:
   module-store:
 """
+    platform = {*_BACKEND_SETTINGS, *_API_SETTINGS, *_WORKER_SETTINGS}
+    for name in declared:
+        # With a value: the generator wrote it, for the platform itself.
+        if name in platform or re.search(rf"^      {name}: ", text, flags=re.MULTILINE):
+            raise BuildError(
+                f"distribution build failed: a module lists {name} under 'settings' in its "
+                "module.yaml, but it is a setting of the platform. Remove it there."
+            )
+    return text
 
 
 def render_helm_values(

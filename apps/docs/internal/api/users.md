@@ -42,9 +42,11 @@ invitations_unsafe_auth_configuration` unless sign-up is disabled
   `language`, `time_zone`), deactivation audit (`deactivated_at`,
   `deactivated_by`). Membership itself is still defined by
   `core.user_role` rows; this table is state and history (rows are never
-  deleted, and a trigger creates one with every grant). The per-request
-  membership check (`erp_core.db`) requires `is_active`, so deactivation
-  takes effect on the next request; `core.user` stays global (display
+  deleted, and a write hook creates one with every grant). The per-request
+  check (`erp_core.db.require_open_membership`) asks with one query whether the
+  member is active and the tenant open, so deactivating and
+  [suspending](/deployment/suspending-a-company) take effect on the next
+  request, without the sign-in service; `core.user` stays global (display
   name, language/time zone live on the membership instead).
 - `core.invitation` — tenant, normalized-lowercase email, `role_ids`,
   optional role/module profile, `user_type`, `status`
@@ -147,13 +149,19 @@ provisions without email through `create_user` and reports the
 invitation as pending but undelivered), `create_user`, `auth_config`,
 `get_user`, `update_user`, `delete_user`, `send_recovery_email` (for
 force-reset, link to `/reset-password?token=…`) and `revoke_sessions`.
-Tests inject a fake via `set_admin_client`; `platform.py` reuses the same
+`apps/api/tests/test_sidecar_contract.py` runs this client and the directory
+against a real sidecar. Other tests inject a fake via `set_admin_client`; `platform.py` reuses the same
 client (its `set_auth_user_creator` seam is unchanged).
 
 Self-service `POST /profile/sign-out-everywhere` revokes all of the
-caller's sessions through the sidecar; admin sign-out and deactivation of
-another user go through the identity directory's `revoke_sessions` (the
-sidecar's `POST /users/{id}/revoke-sessions`). Profile password
+caller's sessions through the sidecar; an admin's sign-out of another user
+goes through the identity directory's `revoke_sessions` (the sidecar's `POST
+/users/{id}/revoke-sessions`). Deactivating and removing a member don't call the
+sidecar at all. They send the job `core.end_sessions` in their own transaction
+(`erp_core.kernel.session_end`): the worker ends the sessions the person
+had at that moment, unless they still work in another tenant (a suspended one
+counts), and tries every minute while the sidecar is
+away. The per-request check is what keeps the member out. Profile password
 changes need the current password and sign out other devices; email
 changes are two-step (a confirmation mail to the current address, then a
 verification link to the new one, which applies the change).

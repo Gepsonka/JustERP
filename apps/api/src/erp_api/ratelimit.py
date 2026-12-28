@@ -37,7 +37,7 @@ import threading
 import time
 from collections import OrderedDict, deque
 
-from erp_core.deps import CurrentContext
+from erp_core.deps import CurrentContext, CurrentPerson
 from fastapi import HTTPException, Request, Response
 
 #: Paths that never count against any bucket (no auth, no tenant data, or
@@ -161,12 +161,32 @@ async def require_rate_limit(request: Request, ctx: CurrentContext, response: Re
     back off before the next 429. The injected ``response`` carries the
     headers on success; the raised ``429`` carries them on rejection.
     """
+    _enforce(
+        request,
+        response,
+        principal_key=f"principal:{ctx.tenant_id}:{ctx.principal_type}:{ctx.user_id}",
+        tenant_key=f"tenant:{ctx.tenant_id}",
+    )
+
+
+async def require_person_rate_limit(
+    request: Request, person: CurrentPerson, response: Response
+) -> None:
+    """:func:`require_rate_limit` for the session routes, which need no tenant.
+
+    A bucket of the person's own: the tenant their token names may have put
+    them out, so its bucket is none of theirs.
+    """
+    _enforce(request, response, principal_key=f"person:{person.user_id}", tenant_key=None)
+
+
+def _enforce(
+    request: Request, response: Response, *, principal_key: str, tenant_key: str | None
+) -> None:
     settings = request.app.state.rate_limit_settings
     if not settings.rate_limit_enabled:
         return
     limiter: RateLimiter = request.app.state.rate_limiter
-    principal_key = f"principal:{ctx.tenant_id}:{ctx.principal_type}:{ctx.user_id}"
-    tenant_key = f"tenant:{ctx.tenant_id}"
     principal_miss = limiter.check(
         principal_key,
         limit=settings.rate_limit_max_requests,
@@ -174,7 +194,7 @@ async def require_rate_limit(request: Request, ctx: CurrentContext, response: Re
     )
     tenant_miss = (
         None
-        if principal_miss is not None
+        if principal_miss is not None or tenant_key is None
         else limiter.check(
             tenant_key,
             limit=settings.rate_limit_tenant_max_requests,

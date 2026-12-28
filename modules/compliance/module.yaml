@@ -28,6 +28,20 @@ uses:
   - feature: reporting.forget_files
     fallback: skip
     reason: Finished report files can show an anonymized person when reporting is enabled
+settings:
+  - name: COMPLIANCE_DEFAULT_RETENTION_DAYS
+  - name: COMPLIANCE_DOWNLOAD_URL_TTL_SECONDS
+  - name: COMPLIANCE_EXPORT_CHUNK_ROWS
+  - name: COMPLIANCE_EXTRA_TABLE_PAGE_ROWS
+  - name: COMPLIANCE_MAX_ATTACHMENT_BYTES
+  - name: COMPLIANCE_MAX_CONCURRENT_REQUESTS
+  - name: COMPLIANCE_MAX_EXPORT_BYTES
+  - name: COMPLIANCE_PREVIEW_TTL_MINUTES
+  - name: COMPLIANCE_SCOPE_PAGE_ROWS
+  - name: COMPLIANCE_SIDE_POOL_ACQUIRE_TIMEOUT_S
+  - name: COMPLIANCE_SIDE_POOL_MAX_SIZE
+  - name: COMPLIANCE_STREAM_CHUNK_BYTES
+  - name: COMPLIANCE_SUBJECT_INLINE_MAX_BYTES
 # Export jobs and anonymization runs are plain module tables, so the menu
 # links the module's own pages. The server also reads this list to decide
 # whether the web app mounts them: without an entry they are "not found".

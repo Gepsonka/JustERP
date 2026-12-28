@@ -249,8 +249,9 @@ is cut off or dies: the job is `queued` again, and the failure cannot be written
 down. So the handler raises only while another attempt follows. Its work runs in
 a savepoint, so a database error does not stop the failure from being stored.
 What is left `queued` for good is ended by `printing.end_overdue_prints`, every
-ten minutes per tenant; it skips rows a worker has locked. It also deletes input
-whose print is gone.
+ten minutes per tenant; it skips rows a worker has locked.
+`printing.delete_leftovers` deletes input whose print is gone and the files of
+failed prints. It also runs while the tenant is suspended.
 
 **Anonymization stops prints.** Compliance calls the `printing.end_waiting`
 feature at the end of a run. It ends all waiting prints of the tenant and

@@ -20,7 +20,9 @@ import pytest
 import yaml
 from erp_cli import build as build_module
 from erp_cli.common import repo_root
+from erp_core.modules.manifest import load_manifest
 from settings_in_code import (
+    fetched_modules,
     module_packages,
     names_in,
     python_modules,
@@ -52,9 +54,7 @@ NOT_PASSED_ON: dict[str, dict[str, str]] = {
         **_DEVELOPMENT,
         **_MIGRATE_ONLY,
         "JUSTERP_DEV_MODULES": "`erp dev` sets it",
-        "PRINTING_PDF_MEMORY_MB": "PDFs are made by the worker",
         "WEB_CONCURRENCY": "the API refuses more than one process per container",
-        **dict.fromkeys(build_module._MAIL_SETTINGS, "the worker sends the mail"),
     },
     "worker": {
         **_DEVELOPMENT,
@@ -78,9 +78,21 @@ NOT_IN_CODE = {
 
 
 def _generated() -> dict[str, Any]:
-    text = build_module.render_compose(_demo_distribution(), [], {}, "build", "..")
-    services: dict[str, Any] = yaml.safe_load(text)["services"]
+    """The services of a distribution with every module."""
+    services: dict[str, Any] = yaml.safe_load(_compose(*module_packages()))["services"]
     return services
+
+
+def _compose(*modules: str) -> str:
+    """The Compose file of a distribution with these modules."""
+    fetched = {name: found for name, found in fetched_modules().items() if name in modules}
+    return build_module.render_compose(_demo_distribution(), [*modules], fetched, "build", "..")
+
+
+def _declared(module: str) -> list[str]:
+    """What the module's manifest names under ``settings``."""
+    manifest = load_manifest(ROOT / "modules" / module / "module.yaml")
+    return [setting.name for setting in manifest.settings]
 
 
 @pytest.fixture(scope="module")
@@ -122,8 +134,32 @@ def test_the_generated_compose_file_passes_them_on(needed: set[str], service: st
     """To ``migrate`` as well, which runs commands such as ``erp config apply``."""
     environment = _generated()[service]["environment"]
     assert needed <= set(environment)
-    # The rest of the stack starts without them.
-    assert {environment[name] for name in needed} == {f"${{{name}:-}}" for name in needed}
+    # Without a value: the rest of the stack starts without them.
+    assert {environment[name] for name in needed} == {None}
+
+
+def test_the_generated_compose_file_has_only_the_settings_of_its_modules() -> None:
+    """A distribution without webhooks named their key, in the environment and a comment."""
+    declared = {name: set(_declared(name)) for name in module_packages()}
+    assert declared["webhooks"]
+    assert declared["printing"]
+    everything = set().union(*declared.values())
+    mail = everything & read_by_sidecar()
+    assert mail
+    for selected in ([], *([name] for name in declared)):
+        text = _compose(*selected)
+        expected = set().union(*(declared[name] for name in selected))
+        found = {name for name in everything if re.search(rf"\b{name}\b", text)}
+        # The sign-in service has the mail relay in every distribution.
+        assert found - mail == expected - mail
+        for service in ("api", "worker", "migrate"):
+            environment = yaml.safe_load(text)["services"][service]["environment"]
+            assert everything & set(environment) == expected, service
+
+
+def test_a_module_lists_every_setting_it_reads_and_no_other() -> None:
+    for module, package in module_packages().items():
+        assert set(_declared(module)) == set(read_by(package.__name__)) - set(_DEVELOPMENT), module
 
 
 @pytest.mark.parametrize("service", ["api", "worker", "auth"])
@@ -150,14 +186,15 @@ def test_settings_with_a_default_are_passed_on_only_when_they_are_set() -> None:
     services = _generated()
     optional = {
         "api": build_module._BACKEND_SETTINGS + build_module._API_SETTINGS,
-        "worker": build_module._BACKEND_SETTINGS
-        + build_module._WORKER_SETTINGS
-        + build_module._MAIL_SETTINGS,
-        "auth": build_module._AUTH_SETTINGS + build_module._MAIL_SETTINGS,
+        "worker": build_module._BACKEND_SETTINGS + build_module._WORKER_SETTINGS,
+        "auth": build_module._AUTH_SETTINGS,
     }
     for service, names in optional.items():
         environment = services[service]["environment"]
         assert {environment[name] for name in names} == {None}, service
+    declared = {name for module in module_packages() for name in _declared(module)}
+    for service in ("api", "worker", "migrate"):
+        assert {services[service]["environment"][name] for name in declared} == {None}, service
 
 
 @pytest.mark.parametrize("deployment", ["api", "worker"])
@@ -198,7 +235,7 @@ def real() -> set[str]:
     real = {*read_by_modules(), *read_by_sidecar(), *NOT_IN_CODE}
     for package in ("erp_core", "erp_api", "erp_worker", "erp_cli"):
         real.update(read_by(package))
-    compose = build_module.render_compose(_demo_distribution(), [], {}, "build", "..")
+    compose = _compose(*module_packages())
     for text in (compose, (ROOT / "docker-compose.yml").read_text(encoding="utf-8")):
         real.update(re.findall(r"\$\{([A-Z][A-Z0-9_]+)", text))
     # The MCP server hands its variables around by name.

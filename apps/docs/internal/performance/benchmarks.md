@@ -103,13 +103,18 @@ otherwise, because the tool explained a hand-written copy of the query without
 ### Pages read
 
 Times depend on what else the machine does; the number of 8 kB pages a query
-reads does not. `erp-bench bench` therefore counts them for five lists (no
-filter, the frequent status, the status of the new 1%, the status of the dormant
-1% and their owner) and ends with exit code 1 if one reads more than 100. With
-the list indexes ([ADR 0006](../adr/0006-index-management.md), decision 7) each
-reads 24 or fewer. A list that walks through its tenant's rows reads thousands.
-`tools/bench/tests/test_pages_read.py` checks the same with 50,000 customers in
-CI, also that the check fails without the indexes.
+reads does not. `erp-bench bench` therefore counts them for ten lists and ends
+with exit code 1 if one reads more than 100. Five have no filter or one value:
+no filter, the frequent status, the status of the new 1%, the status of the
+dormant 1% and their owner. With the list indexes
+([ADR 0006](../adr/0006-index-management.md), decision 7) each reads 24 or fewer.
+Three are read in parts (decision 8): several statuses, all but some statuses,
+and own documents or shared ones. The last two have another condition besides:
+all but one status, of one owner; and own or shared, all but one status. These
+must not be read a status at a time. The five read at most 44. A list that walks through
+its tenant's rows reads thousands. `tools/bench/tests/test_pages_read.py` checks
+the same with 50,000 customers in CI, also that the check fails without the
+indexes or without the parts.
 
 ### Earlier runs
 

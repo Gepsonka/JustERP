@@ -134,6 +134,16 @@ async def test_the_default_list_of_every_entity_reads_its_index(admin: asyncpg.C
     assert not wrong
 
 
+@asynccontextmanager
+async def _rolled_back(connection: Any) -> AsyncIterator[None]:
+    savepoint = connection.transaction()
+    await savepoint.start()
+    try:
+        yield
+    finally:
+        await savepoint.rollback()
+
+
 async def test_the_lists_of_a_status_and_of_own_documents_read_their_index(
     admin: asyncpg.Connection,
 ) -> None:
@@ -169,8 +179,13 @@ async def test_the_lists_of_a_status_and_of_own_documents_read_their_index(
         filters = value and json.dumps({"field": column, "op": "=", "value": value})
         async with _engine(tenant_id, *roles) as engine:
             _, query = await _page(engine, entity, filters=filters)
-            plan = await index_plan(engine.tx.connection.unscoped, query)
-        table = entities[entity][0].split(".")[1]
+            schema, table = entities[entity][0].split(".")
+            connection = engine.tx.connection.unscoped
+            async with _rolled_back(connection):
+                # In an almost empty table it costs the same, so either could be in the plan.
+                general = bounded_identifier(f"ix_{table}_tenant_id_modified")
+                await connection.execute(f'DROP INDEX "{schema}"."{general}"')
+                plan = await index_plan(connection, query)
         reads = [step.get("Index Name") for step in plan]
         if _step_names(plan) != ["Limit", "Index Scan"] or reads[1] != list_index_name(
             table, column
