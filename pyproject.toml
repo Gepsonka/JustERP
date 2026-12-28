@@ -122,6 +122,7 @@ ignore = [
 # written, and the class is only read once.
 "modules/*/src/*/definitions/*.py" = ["D100", "D101", "D205", "D415", "RUF012"]
 "modules/*/backend/src/*/definitions/*.py" = ["D100", "D101", "D205", "D415", "RUF012"]
+"examples/*/modules/*/src/*/definitions/*.py" = ["D100", "D101", "D205", "D415", "RUF012"]
 "packages/erp-core/src/erp_core/kernel/definitions/*.py" = ["D100", "D101", "D205", "D415", "RUF012"]
 "tools/license-check/*.py" = ["T201", "INP001"]
 "deploy/**/*.py" = ["T201", "INP001"]
