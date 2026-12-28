@@ -138,8 +138,9 @@ def _limit(cpu_seconds: int, memory_bytes: int) -> None:
         # A dump of the memory would leave the document on the disk.
         (resource.RLIMIT_CORE, 0, 0),
     ):
-        # Refused by some systems, and above a limit the parent already has.
-        with contextlib.suppress(OSError, ValueError):
+        # Refused by some systems, above a limit the parent already has, and
+        # beyond any number the system knows, which limits nothing.
+        with contextlib.suppress(OSError, ValueError, OverflowError):
             resource.setrlimit(limit, (soft, hard))
     if sys.platform == "darwin":
         # macOS accepts RLIMIT_AS and ignores it.

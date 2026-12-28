@@ -86,6 +86,11 @@ async def test_a_child_answers() -> None:
     assert not live_children
 
 
+async def test_a_limit_beyond_every_number_of_the_system_does_no_harm() -> None:
+    """A setting with a few zeros too many must not make every PDF fail."""
+    assert await run_child(SCRIPT, b"answer", limits(megabytes=10**15), "echo") == b"answer"
+
+
 async def test_what_a_library_prints_is_no_part_of_the_answer() -> None:
     assert await run_child(SCRIPT, b"answer", limits(), "noisy") == b"answer"
 
@@ -205,7 +210,9 @@ async def test_a_name_from_the_child_cannot_forge_a_log() -> None:
     assert text.isprintable()
 
 
-async def test_a_helper_that_left_the_group_does_not_hold_the_call(tmp_path: Path) -> None:
+async def test_a_helper_that_left_the_group_does_not_hold_the_call(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
     """It has the pipes of the child, and asyncio waits for the end of those."""
     told, seconds = tmp_path / "pids", 1.0
     while not _written(told):
@@ -215,6 +222,7 @@ async def test_a_helper_that_left_the_group_does_not_hold_the_call(tmp_path: Pat
     child, helper = await _pids(told)
     assert await _gone(child)
     os.kill(helper, signal.SIGKILL)  # still there: the call did not wait for its 45 seconds
+    assert "does not end" not in caplog.text  # nor for the time a killed child may take
 
 
 async def _running(count: int) -> None:
@@ -223,9 +231,9 @@ async def _running(count: int) -> None:
             await asyncio.sleep(0.01)
 
 
-async def test_three_children_run_at_once_and_one_for_each_tenant(tmp_path: Path) -> None:
+async def test_two_children_run_at_once_and_one_for_each_tenant(tmp_path: Path) -> None:
     go_on = tmp_path / "go on"
-    a, b, c, d = (UUID(int=number) for number in range(1, 5))
+    a, b, c = (UUID(int=number) for number in range(1, 4))
 
     def ask(tenant: UUID) -> asyncio.Task[bytes]:
         work = run_child(SCRIPT, str(go_on).encode(), limits(), "wait for", tenant=tenant)
@@ -241,11 +249,11 @@ async def test_three_children_run_at_once_and_one_for_each_tenant(tmp_path: Path
     await finds_no_place(a)
     assert len(live_children) == 1
     assert await run_child(SCRIPT, b"mine", limits(), "echo", tenant=b, wait_seconds=60) == b"mine"
-    # Three tenants fill the process. Whoever comes now starts nothing.
-    tasks += [ask(b), ask(c)]
-    await _running(3)
-    await finds_no_place(d)
-    assert len(live_children) == 3
+    # Two tenants fill the process. Whoever comes now starts nothing.
+    tasks += [ask(b)]
+    await _running(2)
+    await finds_no_place(c)
+    assert len(live_children) == 2
     go_on.touch()
     assert await asyncio.gather(*tasks) == [b"done"] * len(tasks)
     assert not live_children
@@ -272,9 +280,9 @@ async def test_a_tenant_that_gave_up_leaves_its_place_free(tmp_path: Path) -> No
     go_on = str(tmp_path / "go on").encode()
     others = [
         asyncio.create_task(run_child(SCRIPT, go_on, limits(), "wait for", tenant=UUID(int=n)))
-        for n in (1, 2, 3)
+        for n in (1, 2)
     ]
-    await _running(3)
+    await _running(2)
     with pytest.raises(ChildBusyError):
         await run_child(SCRIPT, b"?", limits(), "echo", tenant=UUID(int=4), wait_seconds=0.05)
     (tmp_path / "go on").touch()

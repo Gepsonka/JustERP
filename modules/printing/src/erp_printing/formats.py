@@ -81,14 +81,17 @@ def new_format_name() -> str:
     return f"PRINTF-{uuid4().hex}"
 
 
-async def check_format(values: Mapping[str, Any], *, tenant_id: UUID) -> None:
+async def check_format(
+    values: Mapping[str, Any], *, tenant_id: UUID, holds_connection: bool = False
+) -> None:
     """Refuse an impossible paper size and templates that do not compile.
 
     ``values`` may be a part of a format; only what it has is checked. The
     templates only compile (in the killable child), so just syntax errors and
     unknown filters or tests fail here. What the sandbox blocks while a template
     runs, such as an ``include``, a private attribute or a bomb, is accepted
-    and fails at render.
+    and fails at render. That takes up to a second, and longer with others
+    before it, so call it without a connection where possible.
     """
     paper_size, orientation = values.get("paper_size"), values.get("orientation")
     if paper_size is not None and paper_size not in PAPER_SIZES:
@@ -106,8 +109,12 @@ async def check_format(values: Mapping[str, Any], *, tenant_id: UUID) -> None:
             "Custom paper needs custom_width_mm and custom_height_mm (50-2000)"
         )
     templates = [str(values[part]) for part in TEMPLATE_PARTS if values.get(part)]
+    if not templates:
+        return
     try:
-        await validate_templates_async(*templates, caller=waiting_request(tenant_id))
+        await validate_templates_async(
+            *templates, caller=waiting_request(tenant_id, holds_connection=holds_connection)
+        )
     except (TemplateStoppedError, ChildBusyError) as exc:
         raise stopped_problem(exc) from exc
     except PrintTemplateError as exc:
@@ -124,7 +131,7 @@ async def check_format_document(doc: dict[str, Any], ctx: Any) -> None:
             f"unknown entity {entity_key!r}",
             field_errors=[{"field": "entity_key", "message": "unknown entity"}],
         ) from exc
-    await check_format(doc, tenant_id=ctx.tenant_id)
+    await check_format(doc, tenant_id=ctx.tenant_id, holds_connection=True)
 
 
 _VERSION_SQL: Final = (

@@ -160,6 +160,13 @@ the job in hand finish; it sets `WORKER_SHUTDOWN_GRACE_SECONDS`, and the
 worker pods' `terminationGracePeriodSeconds` is 30, or that value plus 10
 when that is more.
 
+## Worker health
+
+Each worker pod answers `/health` and `/ready` on port 8004. While the database
+is away the pods wait, not ready, and go on by themselves; so do not add a
+liveness probe on `/ready`. A pod that a job blocks for five minutes ends
+itself, and Kubernetes restarts its container.
+
 ## Logs
 
 `logLevel` (default `INFO`) sets `LOG_LEVEL`, the level of the api and worker
@@ -168,7 +175,7 @@ pods' log on stderr.
 ## Heavy work and memory
 
 The pods of the `long` pool make the PDFs, each one up to `childProcesses`
-(default 3) at a time with at most `printingPdfMemoryMb` (default 2048) each.
+(default 2) at a time with at most `printingPdfMemoryMb` (default 2048) each.
 Set the pool's `resources` for that, or lower the two on small nodes. More
 replicas print for more tenants at once.
 

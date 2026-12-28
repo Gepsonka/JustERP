@@ -1,6 +1,6 @@
-"""Stub api/auth server: `GET /health` -> 200 `{"status": "ok"}`, else 404.
+"""Stub server: `GET /health` and `/ready` -> 200 `{"status": "ok"}`, else 404.
 
-Listens on `$PORT` (the backend stub's api role) or `$AUTH_PORT` (the auth
+Listens on `$PORT` (the backend stub's api and worker roles) or `$AUTH_PORT` (the auth
 stub, configured like the real sidecar), default 8000.
 """
 
@@ -10,11 +10,11 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 
 class Handler(BaseHTTPRequestHandler):
-    """Health endpoint of the stub API server."""
+    """Health endpoints of the stub server."""
 
     def do_GET(self) -> None:
-        """Answer `GET /health` with 200 `{"status": "ok"}`, anything else with 404."""
-        if self.path == "/health":
+        """Answer `GET /health` and `/ready` with 200, anything else with 404."""
+        if self.path in ("/health", "/ready"):
             body = json.dumps({"status": "ok"}).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")

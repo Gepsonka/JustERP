@@ -28,7 +28,6 @@ and refused it — retrying would just repeat the refusal).
 
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 import random
@@ -43,6 +42,7 @@ from erp_core.jobs import JobRegistry, ScheduleRegistry, job, scheduled
 
 from erp_webhooks.config import get_webhook_settings
 from erp_webhooks.service import (
+    EXPIRED,
     STATUS_DEAD,
     STATUS_SUCCEEDED,
     create_delivery,
@@ -61,6 +61,7 @@ from erp_webhooks.signing import (
 )
 from erp_webhooks.ssrf import (
     deliver_checked,
+    in_webhook_thread,
     normalize_allowed_hosts,
     validate_target_url,
 )
@@ -271,6 +272,16 @@ async def deliver(ctx: Any, delivery_id: str) -> None:
         )
         return
 
+    if row["expired"]:
+        await mark_terminal(
+            connection,
+            tenant_id=ctx.tenant_id,
+            delivery_row_id=UUID(str(row["id"])),
+            status=STATUS_DEAD,
+            error=EXPIRED,
+        )
+        return
+
     try:
         target = validate_target_url(
             str(row["target_url"]),
@@ -327,7 +338,7 @@ async def deliver(ctx: Any, delivery_id: str) -> None:
         "User-Agent": "JustERP-webhooks/1.0",
     }
     try:
-        status_code, response = await asyncio.to_thread(
+        status_code, response = await in_webhook_thread(
             deliver_checked,
             target,
             body,
@@ -411,6 +422,7 @@ async def _record_failure(
     queue="default",
     timeout=300.0,
     retries=1,
+    while_suspended=True,
     base_delay_seconds=60.0,
     backoff="constant",
     registry=jobs,

@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Awaitable, Callable
 from typing import Any
 from uuid import UUID
 
 import asyncpg
 import pytest
+from erp_core.child_process import ChildCaller
 from erp_core.data import TenantConnection
+from erp_core.db import get_pool
 from erp_core.sdk import In, update, update_where
+from erp_printing import formats
 from erp_printing.fixtures import DefaultFormat, seed_formats
 from erp_printing.formats import VERSIONED
 from erp_printing.service import PRINT_FORMAT
@@ -291,6 +295,59 @@ async def test_two_entities_can_use_the_same_title(shop: Shop) -> None:
         json={"entity": CUSTOMER, "title": "Letter", "template": "<p>x</p>"},
     )
     assert "Letter" in answer["detail"]
+
+
+# -- the check of the templates --------------------------------------------
+
+
+async def _connections_during_the_check(
+    monkeypatch: pytest.MonkeyPatch, saving: Callable[[], Awaitable[Any]]
+) -> tuple[list[int], list[float]]:
+    """How many connections are in use while the templates compile, and how long it may wait."""
+    pool = await get_pool()
+    used: list[int] = []
+    waits: list[float] = []
+
+    async def checked(*_templates: str, caller: ChildCaller) -> None:
+        used.append(pool.get_size() - pool.get_idle_size())
+        waits.append(caller.wait_seconds)
+
+    with monkeypatch.context() as during:
+        during.setattr(formats, "validate_templates_async", checked)
+        await saving()
+    return used, waits
+
+
+async def test_a_format_is_checked_before_the_connection_that_saves_it(
+    shop: Shop, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A few saves at once would otherwise take every connection of the API (issue #522)."""
+    made = await shop.format("Mine")
+    for saving in (
+        lambda: shop.format("New"),
+        lambda: _edit(shop, made["id"], template="<p>changed</p>"),
+        lambda: _restore(shop, made["id"], 1),
+    ):
+        used, waits = await _connections_during_the_check(monkeypatch, saving)
+        assert (used, waits) == ([0], [3.0])
+    assert (await _edit(shop, made["id"], title="Only the title"))["title"] == "Only the title"
+
+
+async def test_a_format_saved_as_a_record_hardly_waits_with_its_connection(
+    shop: Shop, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    used, waits = await _connections_during_the_check(
+        monkeypatch, lambda: _create(shop, "Record", record=True, status=201)
+    )
+    assert (used, waits) == ([1], [0.3])
+
+
+async def test_a_refused_format_is_not_saved(shop: Shop) -> None:
+    made = await shop.format("Mine")
+    path = f"{API}/formats/{made['id']}"
+    body = {"template": "{% if %}", "title": "Broken"}
+    await shop.call(shop.admin, "PATCH", path, status=400, json=body)
+    assert (await shop.call(shop.admin, "GET", path, status=200))["title"] == "Mine"
 
 
 # -- shipped formats -------------------------------------------------------

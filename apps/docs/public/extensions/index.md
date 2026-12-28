@@ -169,6 +169,9 @@ async def notify_on_submit(event: object, ctx: object) -> None: ...
   later and is retried, so make it idempotent.
 - `@scheduled` parses its cron expression at import time — a bad
   expression fails the install, not the night shift.
+- In a [suspended company](../deployment/suspending-a-company.md) jobs and events
+  wait and schedules are skipped. A schedule that only deletes what has expired
+  says `while_suspended=True` and runs all the same.
 - `@on_event` subscribes to outbox events (retries with backoff, so
   handlers must be idempotent).
 

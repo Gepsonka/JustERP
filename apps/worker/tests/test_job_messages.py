@@ -17,11 +17,13 @@ from typing import Any
 import pytest
 from erp_core import queue as job_queue
 from erp_core.jobs import JobRegistry, ScheduleRegistry, discover_jobs, get_jobs
+from erp_core.kernel import session_end
 from erp_core.metadata import custom_fields
 from erp_core.modules.discovery import discover_modules
 from erp_core.modules.registration import register_modules
 from erp_core.registries import module_entries
 from erp_worker import custom_fields as custom_field_jobs
+from erp_worker import sessions as _sessions  # noqa: F401  registers its job
 
 TENANT = uuid.uuid4()
 RECORD = uuid.uuid4()
@@ -62,6 +64,10 @@ async def _send_email() -> None:
     )
 
 
+async def _end_sessions() -> None:
+    await session_end.send_end_sessions(NO_DATABASE, tenant_id=TENANT, user_id=RECORD)
+
+
 async def _print(job: str) -> None:
     prints = _module("erp_printing.prints")
     await prints.queue_print(NO_DATABASE, getattr(prints, job), print_id=RECORD, tenant_id=TENANT)
@@ -78,6 +84,7 @@ async def _deliver() -> None:
 SENDERS: dict[str, Callable[[], Awaitable[None]]] = {
     custom_fields.CLEAR_VALUES_JOB: _clear_values,
     custom_fields.DROP_INDEX_JOB: _drop_index,
+    session_end.END_SESSIONS_JOB: _end_sessions,
     "exchange_rates.fetch_now": _fetch_now,
     "notifications.send_email": _send_email,
     "printing.render_pdf": lambda: _print("RENDER_JOB"),
@@ -116,7 +123,7 @@ async def test_every_registered_job_takes_the_message_it_is_sent(
     for name in get_jobs().names:
         if name.startswith("core."):
             jobs.setdefault(name, get_jobs().get(name)[1])
-    assert custom_fields.CLEAR_VALUES_JOB in jobs
+    assert {custom_fields.CLEAR_VALUES_JOB, session_end.END_SESSIONS_JOB} <= jobs.keys()
 
     for name, fn in sorted(jobs.items()):
         signature = inspect.signature(fn)
@@ -130,6 +137,20 @@ async def test_every_registered_job_takes_the_message_it_is_sent(
         assert message["handler"] == name
         call = message["payload"]
         signature.bind(None, *call.get("args", []), **call.get("kwargs", {}))
+
+
+async def test_a_job_that_runs_although_the_tenant_is_suspended_says_so(
+    sent: list[dict[str, Any]],
+) -> None:
+    for while_suspended in (False, True):
+        await job_queue.enqueue_job(
+            NO_DATABASE,
+            queue="default",
+            handler="t598.job",
+            tenant_id=TENANT,
+            while_suspended=while_suspended,
+        )
+    assert [message.get(job_queue.WHILE_SUSPENDED) for message in sent] == [None, True]
 
 
 @pytest.mark.parametrize(

@@ -18,6 +18,7 @@ from __future__ import annotations
 import os
 from collections.abc import AsyncIterator, Iterable
 from contextlib import asynccontextmanager
+from datetime import datetime
 from typing import Any, Protocol
 from urllib.parse import quote
 from uuid import UUID
@@ -175,10 +176,13 @@ class DatabaseIdentityDirectory:
             for row in rows
         ]
 
-    async def revoke_sessions(self, user_id: UUID) -> int:
-        """Delete every session of the user; the number deleted."""
+    async def revoke_sessions(self, user_id: UUID, *, before: datetime | None = None) -> int:
+        """Delete the user's sessions, only older ones with ``before``; the number deleted."""
         async with self._connect() as connection:
             status = await connection.execute(
-                "DELETE FROM identity.session WHERE user_id = $1", user_id
+                "DELETE FROM identity.session"
+                " WHERE user_id = $1 AND ($2::timestamptz IS NULL OR created_at < $2)",
+                user_id,
+                before,
             )
         return int(status.split()[-1])

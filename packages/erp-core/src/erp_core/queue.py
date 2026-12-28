@@ -10,7 +10,8 @@ semantics:
   once; a negative delay too);
 - :func:`enqueue_job` sends a job, the one way to do it (:func:`job_message`
   is what it sends);
-- :func:`read` claims up to ``qty`` visible messages, oldest first, in one
+- :func:`read` claims up to ``qty`` visible messages, oldest first, but none of
+  a suspended tenant (issue #397: they wait until it is reopened), in one
   statement: ``FOR UPDATE SKIP LOCKED`` (concurrent consumers never get the
   same message), ``read_ct`` incremented, and the visibility pushed ``vt``
   seconds forward, so a message reappears if its consumer dies before
@@ -64,6 +65,7 @@ from erp_core.kernel.schema.writes import kernel_table, write_table
 
 __all__ = [
     "MAX_QUEUE_NAME_LENGTH",
+    "WHILE_SUSPENDED",
     "QueueError",
     "QueueMessage",
     "archive",
@@ -73,6 +75,8 @@ __all__ = [
     "enqueue_job",
     "extend",
     "job_message",
+    "names",
+    "neglected",
     "pop",
     "read",
     "release",
@@ -86,10 +90,25 @@ MAX_QUEUE_NAME_LENGTH: Final = 47
 
 _NAME: Final = re.compile(r"[a-zA-Z_][a-zA-Z0-9_]*")
 
+#: Marks a message, set to ``true``, that is read although its tenant is suspended.
+WHILE_SUSPENDED: Final = "while_suspended"
+
+#: A condition for a message ``c`` that may be worked on now. ``NOT IN`` and not
+#: ``NOT EXISTS``: Postgres then asks for the few suspended tenants once and
+#: still walks the messages in order.
+_NOT_SUSPENDED_SQL: Final = (
+    f"(c.message->>'{WHILE_SUSPENDED}' = 'true' OR COALESCE(c.message->>'tenant_id', '')"  # noqa: S608 constants
+    " NOT IN (SELECT t.id::text FROM core.tenant t WHERE t.status = 'suspended'))"
+)
+
 #: The registry of known queues.
 QUEUES: Final = kernel_table("queue.queues")
 #: Which tenant had a place when (:func:`claim_in_turn`).
 TURNS: Final = kernel_table("queue.turns")
+
+#: How long Postgres waits for the next statement of a claim before it gives up
+#: on the worker, which would otherwise hold the queue's lock for hours.
+_CLAIM_IDLE_MILLISECONDS: Final = 5_000
 
 _DIALECT: Final = postgresql.asyncpg.dialect()  # type: ignore[no-untyped-call]
 
@@ -193,6 +212,7 @@ def job_message(
     args: Sequence[Any] = (),
     kwargs: Mapping[str, Any] | None = None,
     event_id: UUID | None = None,
+    while_suspended: bool = False,
 ) -> dict[str, Any]:
     """The message that has the worker call the job ``handler``: ``fn(ctx, *args, **kwargs)``."""
     call: dict[str, Any] = {}
@@ -208,6 +228,8 @@ def job_message(
     }
     if event_id is not None:
         message["event_id"] = str(event_id)
+    if while_suspended:
+        message[WHILE_SUSPENDED] = True
     return message
 
 
@@ -221,13 +243,22 @@ async def enqueue_job(
     kwargs: Mapping[str, Any] | None = None,
     event_id: UUID | None = None,
     delay_seconds: float = 0,
+    while_suspended: bool = False,
 ) -> int:
     """Enqueue a ``@job`` call on ``queue`` in the caller's transaction; returns its id.
 
     The one way to send a job, for the kernel, the worker and the modules.
     ``event_id`` has it delivered once when the caller has a natural key for it.
+    ``while_suspended`` runs it although the tenant is suspended.
     """
-    message = job_message(handler, tenant_id, args=args, kwargs=kwargs, event_id=event_id)
+    message = job_message(
+        handler,
+        tenant_id,
+        args=args,
+        kwargs=kwargs,
+        event_id=event_id,
+        while_suspended=while_suspended,
+    )
     return await send(connection, queue, message, delay_seconds=delay_seconds)
 
 
@@ -290,7 +321,8 @@ async def read(connection: Any, queue: str, *, vt: int, qty: int) -> list[QueueM
     the statement runs, so concurrent readers never get the same message;
     each gets ``read_ct + 1`` and becomes invisible until ``vt`` seconds
     from now (wall clock). Returns the claimed messages with their new
-    ``read_ct`` and ``vt``.
+    ``read_ct`` and ``vt``. The messages of a suspended tenant stay where they
+    are and hold up nobody else's.
     """
     _allowed(connection, "read")
     messages, _ = _tables(_checked(queue))
@@ -304,7 +336,7 @@ async def read(connection: Any, queue: str, *, vt: int, qty: int) -> list[QueueM
             messages,
             "WITH claimed AS ("  # noqa: S608 quoted name of a checked queue
             f" SELECT c.msg_id FROM {messages.qualified} AS c"
-            " WHERE c.vt <= clock_timestamp()"
+            f" WHERE c.vt <= clock_timestamp() AND {_NOT_SUSPENDED_SQL}"
             " ORDER BY c.msg_id LIMIT $1 FOR UPDATE SKIP LOCKED)"
             f" UPDATE {messages.qualified} AS q"
             " SET vt = clock_timestamp() + make_interval(secs => $2::double precision),"
@@ -318,18 +350,49 @@ async def read(connection: Any, queue: str, *, vt: int, qty: int) -> list[QueueM
     return sorted((QueueMessage.from_row(row) for row in rows), key=lambda m: m.msg_id)
 
 
+async def names(connection: Any) -> list[str]:
+    """The registered queues."""
+    _allowed(connection, "read")
+    rows = await connection.fetch("SELECT name FROM queue.queues ORDER BY name")
+    return [str(row["name"]) for row in rows]
+
+
+async def neglected(connection: Any, queue: str, *, seconds: float) -> int:
+    """How many messages of ``queue`` have waited for ``seconds`` while no worker took any."""
+    _allowed(connection, "read")
+    messages, archived = _tables(_checked(queue))
+    with _known(queue):
+        number = await connection.fetchval(
+            f"SELECT count(*) FROM {messages.qualified}"  # noqa: S608 quoted names of a checked queue
+            " WHERE vt <= clock_timestamp() - make_interval(secs => $1::double precision)"
+            f" AND NOT EXISTS (SELECT 1 FROM {messages.qualified}"
+            " WHERE read_ct > 0 AND vt > clock_timestamp())"
+            f" AND NOT EXISTS (SELECT 1 FROM {archived.qualified}"
+            " WHERE archived_at > clock_timestamp() - make_interval(secs => $1::double precision))",
+            float(seconds),
+        )
+    return int(number)
+
+
 async def claim_in_turn(
-    connection: Any, queue: str, *, vt: int, skip: Collection[str] = ()
+    connection: Any,
+    queue: str,
+    *,
+    vt: int,
+    skip: Collection[str] = (),
+    kinds: Mapping[str, str] | None = None,
 ) -> QueueMessage | None:
     """Claim the one job of ``queue`` whose turn it is, for ``vt`` seconds.
 
     For a queue that runs several jobs at once. A job is passed over while
 
     - its handler is in ``skip``, because the caller has no place for it;
-    - another job of the same tenant and handler is running, in any process.
+    - another job of the same tenant and handler is running, in any process;
+    - its tenant is suspended, as with :func:`read`.
 
-    Among the others a tenant with nothing running comes first, then the one
-    whose last turn is longest ago, then the oldest message.
+    Among the others a tenant with nothing running of the same kind comes first,
+    then the one whose last turn is longest ago, then the oldest message.
+    ``kinds`` names the kind of each handler; those it leaves out are of one kind.
 
     All of that is in the tables, so it holds between workers and after a crash.
     A message is running while its lease lasts, so claim only what starts at
@@ -340,6 +403,12 @@ async def claim_in_turn(
     messages, _ = _tables(_checked(queue))
     with _known(queue):
         async with connection.transaction():
+            # A worker cut off from the network keeps no other one from claiming.
+            await connection.execute(
+                f"SET LOCAL idle_in_transaction_session_timeout = {_CLAIM_IDLE_MILLISECONDS}"
+            )
+            # With thousands waiting Postgres would compile the query, for longer than it runs.
+            await connection.execute("SET LOCAL jit = off")
             await connection.execute(
                 "SELECT 1 FROM queue.queues WHERE name = $1 FOR NO KEY UPDATE", queue
             )
@@ -351,14 +420,16 @@ async def claim_in_turn(
                 f" FROM {messages.qualified} WHERE read_ct > 0 AND vt > clock_timestamp()),"
                 " waiting AS ("
                 " SELECT msg_id, message->>'tenant_id' AS tenant, message->>'handler' AS handler"
-                f" FROM {messages.qualified} WHERE vt <= clock_timestamp()),"
+                f" FROM {messages.qualified} AS c"
+                f" WHERE c.vt <= clock_timestamp() AND {_NOT_SUSPENDED_SQL}),"
                 " claimed AS ("
                 " SELECT w.msg_id FROM waiting AS w"
                 " LEFT JOIN queue.turns AS t ON t.queue = $1 AND t.tenant_id::text = w.tenant"
                 " WHERE coalesce(w.handler, '') <> ALL($2::text[])"
                 " AND NOT EXISTS (SELECT 1 FROM running AS r"
                 " WHERE r.tenant = w.tenant AND r.handler = w.handler)"
-                " ORDER BY EXISTS (SELECT 1 FROM running AS r WHERE r.tenant = w.tenant),"
+                " ORDER BY EXISTS (SELECT 1 FROM running AS r WHERE r.tenant = w.tenant"
+                " AND $4::jsonb ->> r.handler IS NOT DISTINCT FROM $4::jsonb ->> w.handler),"
                 " t.started_at NULLS FIRST, w.msg_id LIMIT 1)"
                 f" UPDATE {messages.qualified} AS q"
                 " SET vt = clock_timestamp() + make_interval(secs => $3::double precision),"
@@ -368,6 +439,7 @@ async def claim_in_turn(
                 queue,
                 list(skip),
                 float(vt),
+                json.dumps(dict(kinds or {})),
                 op="update",
             )
             if not rows:

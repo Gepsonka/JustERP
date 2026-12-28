@@ -206,14 +206,15 @@ Printing decides none of this: it says that a batch is `bulk` work and a single
 print is not. The rules belong to the `long` queue
 ([Architecture §13.3](/root/ARCHITECTURE#133-background-jobs)):
 
-| Rule                                                                                              | Holds for              |
-| ------------------------------------------------------------------------------------------------- | ---------------------- |
-| A tenant has one single print and one batch or list running, never more                           | the whole installation |
-| A tenant with nothing running comes first, then the one whose last start is longest ago           | the whole installation |
-| Three jobs run at once (`CHILD_PROCESSES`); batches leave one place free, and so do single prints | each worker            |
+| Rule                                                                                                 | Holds for              |
+| ---------------------------------------------------------------------------------------------------- | ---------------------- |
+| A tenant has one single print and one batch or list running, never more                              | the whole installation |
+| A tenant with nothing of that kind running comes first, then the one whose last start is longest ago | the whole installation |
+| Two jobs run at once (`CHILD_PROCESSES`); batches leave one place free, and so do single prints      | each worker            |
 
-- With a batch of its own running, a tenant's single print comes after the work
-  of tenants with nothing running.
+- A kind is what shares places: batches and lists with the other bulk work, single
+  prints with the other quick jobs. So a running batch holds back the tenant's
+  next bulk job while others wait for one, but none of its single prints.
 - With `CHILD_PROCESSES=1` a worker has one place for everything, so a print waits
   for a batch. Run a second worker then.
 - After a worker died, its prints count as running until their lease ends (a
@@ -248,8 +249,9 @@ is cut off or dies: the job is `queued` again, and the failure cannot be written
 down. So the handler raises only while another attempt follows. Its work runs in
 a savepoint, so a database error does not stop the failure from being stored.
 What is left `queued` for good is ended by `printing.end_overdue_prints`, every
-ten minutes per tenant; it skips rows a worker has locked. It also deletes input
-whose print is gone.
+ten minutes per tenant; it skips rows a worker has locked.
+`printing.delete_leftovers` deletes input whose print is gone and the files of
+failed prints. It also runs while the tenant is suspended.
 
 **Anonymization stops prints.** Compliance calls the `printing.end_waiting`
 feature at the end of a run. It ends all waiting prints of the tenant and
@@ -364,9 +366,9 @@ other half, inside the child. What the runner promises:
   around it, and so can a flaw in a C library, such as the one that reads fonts.
 - **Its memory is limited** with `RLIMIT_AS`. macOS ignores that limit, so there
   a thread in the child watches its size.
-- **Three run at once** in one worker or API process, and one for each tenant and
+- **Two run at once** in one worker or API process, and one for each tenant and
   kind of work (`ChildCaller.kind`). So a tenant with heavy previews waits for
-  itself and not everybody for it. Only three tenants with heavy work at the same
+  itself and not everybody for it. Only two tenants with heavy work at the same
   moment keep a fourth waiting.
 - **Nobody waits long.** Who gets no place in time gets `ChildBusyError`. A person
   waits 3 seconds, then the answer is a 409 with `details.reason` = `busy`. The
@@ -377,8 +379,8 @@ other half, inside the child. What the runner promises:
   characters.
 
 `CHILD_PROCESSES` and `PRINTING_PDF_MEMORY_MB` change the number of places and
-the memory of `_pdf_child.py`. The worker makes up to three PDFs at a time, so it
-needs room for three; the API makes none, and needs 512 MiB for each place.
+the memory of `_pdf_child.py`. The worker makes up to two PDFs at a time, so it
+needs room for two; the API makes none, and needs 512 MiB for each place.
 
 A child per print costs about half a second, nearly all of it for loading
 WeasyPrint; the layout of a normal page takes less than 0.1 s. That is why one

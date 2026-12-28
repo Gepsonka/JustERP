@@ -66,6 +66,18 @@ Fan-out, the retry, "send a test event" and "redeliver" all call
 `erp_webhooks.delivery.queue_delivery`, which sends the job with
 `sdk.enqueue_job` (`ARCHITECTURE.md` §13.3).
 
+## Places and old deliveries
+
+The worker makes up to three deliveries at once (`WEBHOOK_PLACES` in
+`erp_worker.runner`), one for each company, so a slow receiver holds up only the
+deliveries of its own company. They are shared out like the jobs of the queue
+`long` (`erp_worker.places`).
+
+`webhooks.deliver` does not send a delivery that was due more than 24 hours ago,
+for example because no worker served the queue. It ends as `dead` with a
+`last_error` that begins with `expired:`. The time counts from
+`next_attempt_at`, so later attempts and **Redeliver** are not affected.
+
 ## Retention and dead letters
 
 `webhooks.prune` runs daily on the `default` queue and deletes

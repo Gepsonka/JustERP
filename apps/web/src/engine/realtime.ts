@@ -2,6 +2,7 @@ import {
   parseRealtimeHint,
   resourceKeys,
   settingsKeys,
+  TENANT_SUSPENDED,
   useSessionStore,
   type RealtimeHint,
 } from "@justerp/engine";
@@ -45,6 +46,11 @@ export interface SseChannelOptions {
   maxBackoffMs?: number;
 }
 
+async function isSuspended(refused: Response): Promise<boolean> {
+  const body: unknown = await refused.json().catch(() => null);
+  return (body as { type?: unknown } | null)?.type === TENANT_SUSPENDED;
+}
+
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => {
     setTimeout(resolve, ms);
@@ -71,7 +77,8 @@ async function defaultRefreshToken(): Promise<string | null> {
  * a 401 refreshes the token at most once per failing round (a second
  * consecutive 401 backs off with the attempt counter kept, so a token the
  * API keeps rejecting never becomes a tight fetch + refresh loop);
- * 403/404 stop (the caller cannot read the entity). Every reconnect that
+ * 403/404 stop (the caller cannot read the entity), except for a suspended
+ * tenant, which is asked again like one that does not answer. Every reconnect that
  * follows a successful connection fires the `onReconnect` callbacks so
  * the hook can revalidate what hints may have missed.
  */
@@ -162,6 +169,11 @@ export function createSseChannelFactory(options?: SseChannelOptions): ChannelFac
               refreshedSinceBackoff = true;
               if (overrideToken !== null && overrideToken !== "") continue;
             }
+            await backoff();
+            continue;
+          }
+          // Hints come again once a suspended tenant is reopened.
+          if (response.status === 403 && (await isSuspended(response))) {
             await backoff();
             continue;
           }

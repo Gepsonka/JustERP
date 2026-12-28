@@ -360,6 +360,20 @@ describe("recovery, updates and sessions", () => {
     expect(bodyOf(revoked).revoked).toBe(2);
     expect((await publicCall(target.auth, "/token", { cookie: first })).status).toBe(401);
   });
+
+  it("leaves sessions alone that began after the given time", async () => {
+    const target = memoryAuth();
+    const id = await provision(target, "back@example.com");
+    const path = `/users/${id}/revoke-sessions`;
+    const old = cookieFrom(await signIn(target, "back@example.com"));
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const before = new Date().toISOString();
+    const recent = cookieFrom(await signIn(target, "back@example.com"));
+    expect(bodyOf(await internal(target)("POST", path, { before })).revoked).toBe(1);
+    expect((await publicCall(target.auth, "/token", { cookie: old })).status).toBe(401);
+    expect((await publicCall(target.auth, "/token", { cookie: recent })).status).toBe(200);
+    expect((await internal(target)("POST", path, { before: "yesterday" })).status).toBe(422);
+  });
 });
 
 describe("access tokens", () => {

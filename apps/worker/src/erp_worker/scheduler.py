@@ -20,22 +20,28 @@ import contextlib
 import logging
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Final
 from uuid import UUID
 
 import asyncpg
 from erp_core.data import upsert
-from erp_core.db import DEFAULT_DATABASE_URL, CheckedConnection
+from erp_core.db import DEFAULT_DATABASE_URL, cut_after
 from erp_core.jobs import ScheduleRegistry, cron_next_after
 from erp_core.kernel.schema.writes import kernel_table
+from erp_core.kernel.tenant_status import TENANT_SUSPENDED
 from erp_core.queue import enqueue_job
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from erp_worker.database import CONNECT_SECONDS, Database, is_away, open_pool
 from erp_worker.runner import SCHEDULER_LOCK_KEY, scheduled_tick_id, utcnow
 
 SCHEDULE_STATE = kernel_table("events.schedule_state")
 
 logger = logging.getLogger(__name__)
+
+#: So long one tick may take, for all tenants together.
+TICK_SECONDS: Final = 600.0
 
 
 class SchedulerSettings(BaseSettings):
@@ -66,14 +72,15 @@ async def run_tick(
     interval_seconds: float = 30.0,
     tenant_ids: list[UUID] | None = None,
 ) -> TickResult:
-    """Enqueue every due schedule once per active tenant (advisory-locked).
+    """Enqueue every due schedule once per tenant (advisory-locked).
+
+    A suspended tenant gets only the schedules that run ``while_suspended``.
 
     Takes ``pg_try_advisory_lock``; a lost race returns an empty tick. New
     schedules (no state) look back one interval so only a boundary crossed
     since the last tick fires — never a backfill storm. ``tenant_ids``
     scopes the fan-out (mirrors :func:`dispatch_batch
-    <erp_worker.dispatcher.dispatch_batch>`); ``None`` means all active
-    tenants.
+    <erp_worker.dispatcher.dispatch_batch>`); ``None`` means all of them.
     """
     resolved_now = now if now is not None else utcnow()
     locked = await connection.fetchval("SELECT pg_try_advisory_lock($1)", SCHEDULER_LOCK_KEY)
@@ -85,14 +92,11 @@ async def run_tick(
             return TickResult(enqueued=0, schedules=())
         if tenant_ids is not None:
             tenants = await connection.fetch(
-                "SELECT id FROM core.tenant"
-                " WHERE status = 'active' AND id = ANY($1::uuid[]) ORDER BY id",
+                "SELECT id, status FROM core.tenant WHERE id = ANY($1::uuid[]) ORDER BY id",
                 tenant_ids,
             )
         else:
-            tenants = await connection.fetch(
-                "SELECT id FROM core.tenant WHERE status = 'active' ORDER BY id"
-            )
+            tenants = await connection.fetch("SELECT id, status FROM core.tenant ORDER BY id")
         if not tenants:
             return TickResult(enqueued=0, schedules=())
         fired: list[str] = []
@@ -127,13 +131,18 @@ async def run_tick(
                     last = last_by_tenant.get(tenant_id)
                     if last is not None and last >= fire_time:
                         continue
-                    await enqueue_job(
-                        connection,
-                        queue=spec.queue,
-                        handler=str(spec),
-                        tenant_id=tenant_id,
-                        event_id=scheduled_tick_id(str(spec), tenant_id, fire_time),
-                    )
+                    # A tick a suspended tenant misses counts as done, or all of
+                    # them would run when it is reopened.
+                    runs = spec.while_suspended or tenant_row["status"] != TENANT_SUSPENDED
+                    if runs:
+                        await enqueue_job(
+                            connection,
+                            queue=spec.queue,
+                            handler=str(spec),
+                            tenant_id=tenant_id,
+                            event_id=scheduled_tick_id(str(spec), tenant_id, fire_time),
+                            while_suspended=spec.while_suspended,
+                        )
                     await upsert(
                         connection,
                         SCHEDULE_STATE,
@@ -142,7 +151,7 @@ async def run_tick(
                         update=["last_enqueued_at"],
                         tenant_id=tenant_id,
                     )
-                    enqueued += 1
+                    enqueued += runs
                 fired.append(str(spec))
         if fired:
             logger.info("scheduler enqueued %d job(s): %s", enqueued, ", ".join(fired))
@@ -156,38 +165,37 @@ async def run_forever_scheduler(
     *,
     schedules: ScheduleRegistry | None = None,
     stop_event: asyncio.Event,
+    database: Database | None = None,
 ) -> None:
-    """Tick schedules until ``stop_event`` is set."""
+    """Tick schedules until ``stop_event`` is set; while the ``database`` is away, wait."""
     from erp_core.jobs import get_schedules
 
     resolved = settings or SchedulerSettings()
     resolved_schedules = schedules if schedules is not None else get_schedules()
-    pool = await asyncpg.create_pool(
-        resolved.database_url.get_secret_value(),
-        min_size=1,
-        max_size=resolved.pool_max_size,
-        statement_cache_size=0,
-        connection_class=CheckedConnection,
-    )
-    try:
+    link = (database or Database()).link("scheduler", stop_event)
+    dsn = resolved.database_url.get_secret_value()
+    async with open_pool(dsn, max_size=resolved.pool_max_size) as pool:
         logger.info(
             "scheduler started",
             extra={"interval": resolved.schedule_interval_seconds},
         )
         while not stop_event.is_set():
-            async with pool.acquire() as connection:
+            async with link.trying(), pool.acquire(timeout=CONNECT_SECONDS) as connection:
                 try:
-                    await run_tick(
-                        connection,
-                        resolved_schedules,
-                        interval_seconds=resolved.schedule_interval_seconds,
-                    )
-                except Exception:
+                    with cut_after(connection, TICK_SECONDS):
+                        await run_tick(
+                            connection,
+                            resolved_schedules,
+                            interval_seconds=resolved.schedule_interval_seconds,
+                        )
+                except Exception as exc:
+                    if is_away(exc):
+                        raise
                     logger.exception("scheduler tick failed")
+            if link.is_lost:
+                continue  # it has waited
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(
                     stop_event.wait(), timeout=resolved.schedule_interval_seconds
                 )
-    finally:
-        await pool.close()
-        logger.info("scheduler stopped")
+    logger.info("scheduler stopped")

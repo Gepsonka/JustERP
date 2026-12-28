@@ -743,7 +743,8 @@ the engine. Since SDK 1.4.0:
 - `await sdk.enqueue_job(connection, queue="default", handler=MY_JOB, tenant_id=ctx.tenant_id, args=[str(row_id)])`
   (since 1.30.0) has the worker
   call `my_job(ctx, *args, **kwargs)` and returns the message's id; the message
-  exists only if the transaction commits. It is the one way to send a job:
+  exists only if the transaction commits, and `while_suspended=True` runs it
+  although the company is suspended. It is the one way to send a job:
   `queue_send` refuses a new message with a `handler` whose `payload` holds
   anything but `args` and `kwargs`.
 - `await sdk.queue_send(connection, "default", body, delay_seconds=0)`

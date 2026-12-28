@@ -42,7 +42,8 @@ PATIENCE = 60
 #: Long enough for several looks at the queue: who may start would have.
 A_WHILE = 3 * 1.0
 
-BATCH, PRINT, FETCH = "test.batch", "test.print", "test.fetch"
+BATCH, IMPORT = "test.batch", "test.import"
+PRINT, FETCH = "test.print", "test.fetch"
 A, B, C = (UUID(int=0x541 + number) for number in range(3))
 
 
@@ -58,6 +59,7 @@ class Office:
         self.held: set[str] = set()
         for name, options in (
             (BATCH, {"bulk": True}),
+            (IMPORT, {"bulk": True}),
             (PRINT, {}),
             (FETCH, {"bulk": True, "transaction": False}),
         ):
@@ -105,9 +107,12 @@ class Office:
 
     async def claim(self) -> tuple[UUID, int] | None:
         """What a worker claims next: whose job, and its message."""
+        kinds = Places(self.jobs, self.queue, 3).kinds
         with acting_as(Component.WORKER):
             async with self.pool.acquire() as connection:
-                message = await job_queue.claim_in_turn(connection, self.queue, vt=3600)
+                message = await job_queue.claim_in_turn(
+                    connection, self.queue, vt=3600, kinds=kinds
+                )
         if message is None:
             return None
         return UUID(json.loads(message.message or "")["tenant_id"]), message.msg_id
@@ -207,6 +212,39 @@ async def test_the_worker_shares_out_the_long_queue(
             await worker
 
 
+async def test_a_slow_receiver_holds_up_only_its_own_company(
+    office: Office, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The worker shares out ``webhooks`` too, with a fixed number of places (issue #597)."""
+    monkeypatch.setattr(runner, "WEBHOOKS_QUEUE", office.queue)
+    monkeypatch.setenv("CHILD_PROCESSES", "1")
+    monkeypatch.setenv("WORKER_POOL_MAX_SIZE", "1")
+    stop = asyncio.Event()
+    await office.ask(A, PRINT, "slow", "behind it")
+    await office.ask(B, PRINT, "other")
+    await office.ask(C, PRINT, "third")
+    with acting_as(Component.WORKER):
+        worker = asyncio.create_task(
+            run_forever_runner(
+                RunnerSettings(queues=(office.queue,)),
+                jobs=office.jobs,
+                stop_event=stop,
+                watch=lambda _consumer: None,
+            )
+        )
+    try:
+        await office.until("start slow", "start other")
+        office.let_go("other", "third")
+        await office.until("end other", "end third")
+        assert "start behind it" not in office.log
+        office.let_go("slow", "behind it")
+        await office.until("end behind it")
+    finally:
+        stop.set()
+        async with asyncio.timeout(PATIENCE):
+            await worker
+
+
 async def test_a_company_has_one_of_each_kind_running(office: Office) -> None:
     await office.ask(A, BATCH, "batch 1", "batch 2")
     await office.ask(A, PRINT, "print 1", "print 2")
@@ -284,19 +322,51 @@ async def test_the_turn_survives_the_worker(office: Office) -> None:
     assert office.started() == ["a1", "b1", "a2"]
 
 
-async def test_nobody_gets_a_second_place_while_another_company_waits(office: Office) -> None:
+async def test_nobody_gets_a_second_bulk_place_while_another_company_waits(office: Office) -> None:
     """Also when the other one's last turn was later."""
     await office.ask(A, BATCH, "a batch")
-    async with office.worker(places=2):
-        await office.until("start a batch")
-        await office.ask(B, PRINT, "b1")
-        await office.until("start b1")
-        await office.ask(A, PRINT, "a print")
-        await office.ask(B, PRINT, "b2")
-        office.let_go("b1", "b2", "a print")
-        await office.until("end a print")
-        assert office.started() == ["a batch", "b1", "b2", "a print"]
-        office.let_go("a batch")
+    assert await _whose(office) == A
+    await office.ask(B, PRINT, "b print")  # B's last turn is later than A's
+    assert await _whose(office) == B
+    await office.ask(A, IMPORT, "a import")
+    await office.ask(B, IMPORT, "b import")
+    assert [await _whose(office), await _whose(office)] == [B, A]
+
+
+@pytest.mark.parametrize("running", [BATCH, FETCH])
+async def test_a_running_batch_holds_back_no_single_print_of_the_company(
+    office: Office, running: str
+) -> None:
+    """Whoever's last turn is longest ago comes first, as if nothing else ran."""
+    await office.ask(A, running, "running")
+    assert await _whose(office) == A
+    await office.ask(B, FETCH if running == BATCH else BATCH, "b")
+    assert await _whose(office) == B
+    await office.pool.execute(  # B's is done
+        f"DELETE FROM queue.q_{office.queue} WHERE message->>'tenant_id' = $1",  # noqa: S608
+        str(B),
+    )
+    await office.ask(B, PRINT, "b print")
+    await office.ask(A, PRINT, "a print")
+    assert [await _whose(office), await _whose(office)] == [A, B]
+
+
+async def test_a_message_that_comes_later_is_not_a_running_one(office: Office) -> None:
+    await enqueue_job(
+        office.pool,
+        queue=office.queue,
+        handler=PRINT,
+        tenant_id=A,
+        args=["later"],
+        delay_seconds=3600,
+    )
+    await office.ask(A, PRINT, "now")
+    assert await _whose(office) == A
+
+
+async def _whose(office: Office) -> UUID | None:
+    claimed = await office.claim()
+    return None if claimed is None else claimed[0]
 
 
 async def test_two_workers_share_one_order(office: Office) -> None:
@@ -412,6 +482,17 @@ def _running(places: Places, handlers: Iterable[str]) -> Places:
     for handler in handlers:
         places.take(handler)
     return places
+
+
+def test_jobs_of_one_kind_leave_no_place_free() -> None:
+    jobs = JobRegistry()
+
+    async def nothing() -> None: ...
+
+    jobs.register(JobSpec(name=PRINT, queue="webhooks"), nothing)
+    places = _running(Places(jobs, "webhooks", 2), [PRINT])
+    assert places.without_room() == set()
+    assert _running(places, [PRINT]).without_room() == {PRINT}
 
 
 @pytest.mark.parametrize(
