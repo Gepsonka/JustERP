@@ -619,6 +619,12 @@ async def test_a_run_whose_process_was_killed_ends_as_failed(
             ended.append((shown.json()["status"], shown.json()["error"]))
         # The first one may still be at work.
         assert ended == [("running", None), ("failed", "interrupted")]
+        # It was at work after all.
+        await compliance_tables.finish_run(
+            admin, tenant_id=tenant_a["tenant_id"], run_id=UUID(runs[1]), result={}
+        )
+        shown = await request(app, "GET", f"/api/v1/compliance/anonymizations/{runs[1]}")
+        assert (shown.json()["status"], shown.json()["error"]) == ("done", None)
     finally:
         await admin.close()
 

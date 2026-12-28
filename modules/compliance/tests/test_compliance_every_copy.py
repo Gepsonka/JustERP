@@ -32,6 +32,7 @@ from compliance_testkit import (
     _enable,
     anonymize,
     app_for,
+    at_most,
     execute,
     person,
     places_of,
@@ -501,6 +502,40 @@ async def test_a_saved_filter_goes_with_the_person_it_leads_to(
     assert done.status_code == 200, done.text
     assert await world.filter_names() == ([name, "Kept"] if stays else ["Kept"])
     assert done.json()["result"]["saved_filters_deleted"] == (0 if stays else 1)
+
+
+@pytest.mark.parametrize(
+    ("condition", "stays"),
+    [
+        (where("email", "like", "%" * 24 + "q"), True),
+        (where("email", "like", "%_" * 20 + "q"), True),
+        (where("email", "like", "%" * 24 + "@%"), True),
+        (where("email", "like", "%" * 24 + "a%n%a%.%n%a%g%y%@%"), False),
+        (where("given", "=", "x " * 2_000), True),
+        # A wide backslash becomes a plain one when accents and forms are left out.
+        (where("given", "like", "%\uff3c"), True),
+    ],
+)
+async def test_no_filter_keeps_the_process_busy(
+    world: World, anna: UUID, condition: dict[str, Any], stays: bool
+) -> None:
+    await world.save_filters({"name": "Slow", "filter": condition})
+    with at_most(30):
+        await anonymize(world.app, "t71.Person", str(anna))
+    assert await world.filter_names() == (["Slow"] if stays else [])
+
+
+async def test_a_short_name_counts_as_a_whole_word(world: World, anna: UUID) -> None:
+    """Also between other words, and with letters that are no accents for Unicode."""
+    person = {**ANNA, "email": "x@example.com", "phone": "", "town": "Vác"}
+    chosen = {**person, "nickname": "李伟", "given": "Łukasz Øster", "town": "Li"}
+    await Sent(world.app, PERSON_PATH, {**person, "nickname": "Oliver", "given": "Lime"}).first()
+    made = await Sent(world.app, PERSON_PATH, chosen).first()
+    gone = ["Li's orders", "orders of Li", "Li, Oliver", "李伟 orders", "Lukasz", "Calls to oster"]
+    kept = ["Oliver", "Lime", "Lista", "Top 5"]
+    await world.save_filters(*({"name": name, "filter": NEW} for name in [*gone, *kept]))
+    await anonymize(world.app, "t71.Person", made["id"])
+    assert await world.filter_names() == kept
 
 
 async def test_a_deleted_record_does_not_keep_a_filter(world: World, anna: UUID) -> None:

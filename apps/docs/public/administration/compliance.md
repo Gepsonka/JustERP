@@ -215,7 +215,7 @@ The run also empties every other copy that JustERP keeps of the records in scope
 
   A condition that finds nobody can still show the person. So its texts, and the name of
   the filter, are also compared by whole words with all values that the person has or had,
-  former names, addresses and numbers too. Upper case and accents don't matter, and phone
+  former names, addresses and numbers too. Upper case and accents don't matter, "ł" counts as "l", and phone
   numbers are the same if their last eight digits are: `Kovacs Anna`, `06305550199` for
   "+36 30 555 0199" and the name before a wedding go. "Annual contracts" stays when an Ann
   is erased, and so does a filter for a first name or a town that somebody else has. When

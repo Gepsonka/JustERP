@@ -40,17 +40,29 @@ _PHONE_DIGITS: Final = 7
 LAST_DIGITS: Final = 8
 _PHONE: Final = re.compile(r"\+?\d[\d\s()./-]*\d")
 _ACCENTS: Final = re.compile("[\u0300-\u036f]")
+#: Letters whose stroke or form is no accent for Unicode, and what people type instead.
+_LETTERS: Final = {"ł": "l", "ø": "o", "đ": "d", "ð": "d", "ħ": "h", "ŧ": "t", "\u0131": "i"}
+_LIGATURES: Final = {"æ": "ae", "œ": "oe", "ß": "ss", "þ": "th"}
+_TYPED: Final = str.maketrans(_LETTERS | _LIGATURES)
+#: No name has more words. A longer value is still found by some of its words.
+_LONGEST: Final = 20
+#: Stands in the tree of known values where one ends. No word looks like it.
+_END: Final = " "
 _PLACEHOLDER: Final = re.compile(r"\[[a-z ]+\]")
 
 
 def folded(text: str) -> str:
     """``text`` in lower case without accents."""
-    return _ACCENTS.sub("", unicodedata.normalize("NFKD", text.lower()))
+    return _ACCENTS.sub("", unicodedata.normalize("NFKD", text.lower())).translate(_TYPED)
 
 
 def folded_sql(text: str) -> str:
     """:func:`folded` in SQL."""
-    return f"regexp_replace(normalize(lower({text}), NFKD), '[\\u0300-\\u036f]', '', 'g')"
+    sql = f"regexp_replace(normalize(lower({text}), NFKD), '[\\u0300-\\u036f]', '', 'g')"
+    sql = f"translate({sql}, '{''.join(_LETTERS)}', '{''.join(_LETTERS.values())}')"
+    for letter, typed in _LIGATURES.items():
+        sql = f"replace({sql}, '{letter}', '{typed}')"
+    return sql
 
 
 def words(text: str, *, local: bool = False) -> str:
@@ -89,20 +101,30 @@ class KnownValues:
             for word in words(text, local=True).split():
                 self._records[word].add((record_id, field))
             self._numbers[field].update(phone_numbers(text))
+        self._trees = {field: _tree(known) for field, known in self._words.items()}
         self._joined = {field: "\n".join(known) for field, known in self._words.items()}
         self._digits = {field: "\n".join(known) for field, known in self._numbers.items()}
 
-    def named_in(self, field: str, wanted: str) -> bool:
-        """Whether ``wanted`` (:func:`words`) has a whole value, or is a part of one."""
+    def named_in(self, field: str, wanted: str) -> list[str]:
+        """The names in ``wanted`` (:func:`words`): all of it as a part of a value, or whole values.
+
+        A text can be long and full of short words, so each word is looked at
+        :data:`_LONGEST` times at most.
+        """
         if wanted in self._joined.get(field, ""):
-            return True
-        parts, known = wanted.split(), self._words.get(field, set())
-        return any(
-            len(part) > 4 and part in known  # noqa: PLR2004 two letters are no name
-            for start in range(len(parts))
-            for end in range(start + 1, len(parts) + 1)
-            if (part := f" {' '.join(parts[start:end])} ")
-        )
+            return [wanted]
+        tree = self._trees.get(field, {})
+        asked = wanted.split()
+        found: set[str] = set()
+        for start in range(len(asked)):
+            node = tree
+            for word in asked[start : start + _LONGEST]:
+                if word not in node:
+                    break
+                node = node[word]
+                if _END in node:
+                    found.add(node[_END])
+        return sorted(found, key=len, reverse=True)
 
     def has_number(self, field: str, digits: str) -> bool:
         """Whether a value is this phone number, or a part of it is."""
@@ -117,6 +139,23 @@ class KnownValues:
             for record_id, field in self._records.get(word, ()):
                 found[record_id].add((field, word))
         return {frozenset(one) for one in found.values()}
+
+
+def _tree(known: Iterable[str]) -> dict[str, Any]:
+    """The values word by word, to find them in a text in one pass.
+
+    One or two digits are no name but a number in "Top 5".
+    """
+    tree: dict[str, Any] = {}
+    for value in known:
+        parts = value.split()
+        if not 0 < len(parts) <= _LONGEST or re.fullmatch(r" \d\d? ", value):
+            continue
+        node = tree
+        for word in parts:
+            node = node.setdefault(word, {})
+        node[_END] = value
+    return tree
 
 
 async def read_history(

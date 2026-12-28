@@ -16,7 +16,10 @@ from __future__ import annotations
 import io
 import json
 import os
+import signal
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 from uuid import UUID
 
@@ -447,3 +450,19 @@ async def anonymize(app: Any, entity: str, document_id: str) -> None:
     scope = {"kind": "subject", "entity": entity, "document_id": document_id}
     done = await execute(app, await previewed(app, scope), scope)
     assert done.status_code == 200, done.text
+
+
+@contextmanager
+def at_most(seconds: int) -> Iterator[None]:
+    """Break off what blocks the whole process; a time limit of asyncio could not."""
+
+    def broken_off(_signal: int, _frame: object) -> None:
+        raise TimeoutError(f"still busy after {seconds} seconds")
+
+    before = signal.signal(signal.SIGALRM, broken_off)
+    signal.alarm(seconds)
+    try:
+        yield
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, before)

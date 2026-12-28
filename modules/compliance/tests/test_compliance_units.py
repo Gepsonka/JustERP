@@ -11,8 +11,10 @@ from datetime import date, datetime
 from decimal import Decimal
 from uuid import UUID
 
+from compliance_testkit import at_most
 from erp_compliance.anonymize import EntityPersonals, PersonalColumn, PersonalCustom, _scrub_markers
 from erp_compliance.common import jsonable
+from erp_compliance.known_values import KnownValues, words
 
 
 def test_jsonable_is_lossless() -> None:
@@ -83,3 +85,21 @@ def test_scrub_markers_cover_unwritten_fields() -> None:
     # Markers are row-stable: the scrub reproduces the written value.
     again, _ = _scrub_markers("row-1", personals, {})
     assert again["code"] == columns["code"]
+
+
+def test_a_long_text_of_short_words_is_searched_at_once() -> None:
+    """Every run of its words was a text of its own: 4 KB took seconds."""
+    record = UUID(int=1)
+    known = KnownValues([(record, "given", "a " * 15 + "b"), (record, "town", "Li")])
+    with at_most(5):
+        assert known.named_in("given", words("a " * 100_000)) == []
+        assert known.named_in("town", words("a " * 100_000 + "Li")) == [" li "]
+
+
+def test_names_are_found_whole_and_the_longest_first() -> None:
+    record = UUID(int=1)
+    known = KnownValues([(record, "given", text) for text in ("Li", "Li Wu", "5", "12", "123")])
+    assert known.named_in("given", words("Li Wu, Oliver")) == [" li wu ", " li "]
+    assert known.named_in("given", words("Top 5, 12 and 123")) == [" 123 "]
+    assert known.named_in("given", words("Lime")) == []
+    assert known.named_in("given", words("wu")) == [" wu "]

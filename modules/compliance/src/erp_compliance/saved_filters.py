@@ -247,9 +247,8 @@ async def _any_leads_there(scope: _Scope, node: Any) -> bool:
         if await scope.leads_there([condition]):
             return True
         if condition.pattern is not None:
-            found = _like(condition.pattern)
             former = scope.known.texts[_field_of(node)]
-            if any(found.fullmatch(text) for text in former) and not await scope.others(
+            if await _any_like(scope, former, condition.pattern) and not await scope.others(
                 [condition]
             ):
                 return True
@@ -274,13 +273,21 @@ def _texts(scope: _Scope, node: Any) -> list[str]:
     return [plain_number(one) for one in shown]
 
 
-def _like(pattern: str) -> re.Pattern[str]:
-    """The pattern of a "like" for :func:`folded` texts."""
-    parts = re.findall(r"\\.|.", folded(pattern), flags=re.DOTALL)
-    signs = {"%": ".*", "_": "."}
-    return re.compile(
-        "".join(signs.get(part) or re.escape(part[-1]) for part in parts), flags=re.DOTALL
+async def _any_like(scope: _Scope, texts: Collection[str], pattern: str) -> bool:
+    """Whether one of the :func:`folded` ``texts`` is like ``pattern``.
+
+    Postgres compares: as a regular expression of Python, a pattern with many "%" would
+    keep the whole process busy for hours.
+    """
+    like = folded(pattern)
+    if (len(like) - len(like.rstrip("\\"))) % 2:
+        like += "\\"  # a wide backslash became one that escapes nothing
+    found = await scope.connection.fetchval(
+        "SELECT EXISTS (SELECT 1 FROM unnest($1::text[]) AS known WHERE known LIKE $2)",
+        list(texts),
+        like,
     )
+    return bool(found)
 
 
 def _conditions(scope: _Scope, node: Any) -> list[_Condition]:
@@ -341,10 +348,9 @@ async def _names_somebody(scope: _Scope, text: str) -> bool:
     if not wanted:
         return False
     for field in scope.fields:
-        if scope.known.named_in(field, wanted) and not await scope.others(
-            [_named(scope, field, wanted)]
-        ):
-            return True
+        for name in scope.known.named_in(field, wanted):
+            if not await scope.others([_named(scope, field, name)]):
+                return True
     for digits in phone_numbers(text):
         for field in scope.fields:
             if scope.known.has_number(field, digits) and not await scope.others(
@@ -354,13 +360,9 @@ async def _names_somebody(scope: _Scope, text: str) -> bool:
     return await _shares_words(scope, wanted)
 
 
-def _named(scope: _Scope, field: str, wanted: str) -> _Condition:
-    """A value in full, or a text that is nothing but a part of one."""
-    value = words_sql(scope.text(field))
-    return _Condition(
-        f"(length({value}) > 4 AND strpos($3::text, {value}) > 0 OR strpos({value}, $3::text) > 0)",
-        [wanted],
-    )
+def _named(scope: _Scope, field: str, name: str) -> _Condition:
+    """The words ``name`` in the value of a field."""
+    return _Condition(f"strpos({words_sql(scope.text(field))}, $3::text) > 0", [name])
 
 
 def _numbered(scope: _Scope, field: str, digits: str) -> _Condition:

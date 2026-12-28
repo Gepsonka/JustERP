@@ -595,6 +595,8 @@ async def finish_run(
         run_id,
         {
             "status": "done",
+            # The nightly job can have taken a very long run for lost.
+            "error": None,
             # A request that came too late: nothing is left to cancel.
             "cancel_requested": False,
             "result": json.dumps(result),
