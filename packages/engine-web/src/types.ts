@@ -182,6 +182,12 @@ export interface EntityMeta {
    */
   caller_rights?: Record<string, boolean> | null;
   /**
+   * Fields the caller reads but may not fill in, by their level; a column of
+   * a table field as `lines.rate`. For new records and settings: about a saved
+   * record its own rights answer says it.
+   */
+  caller_read_only_fields?: string[];
+  /**
    * Effective workflow (`ARCHITECTURE.md` §16, issue #44): module
    * definition plus the tenant's `workflow` customization, or absent
    * when the entity has no approval flow.
@@ -379,7 +385,10 @@ export type CustomizationPreview = ViewPatchPreview | PropertyOverridePreview | 
 
 /** One workflow state (issue #44, `ARCHITECTURE.md` §16). */
 export interface WorkflowState {
+  /** What documents store and rules compare; people see `label`. */
   name: string;
+  /** The name in the user's language, where it differs. */
+  label?: string;
   docstatus: 0 | 1 | 2;
   style?: "neutral" | "info" | "success" | "warning" | "danger";
   /** Roles that may edit in this state; omitted means no workflow
@@ -396,6 +405,8 @@ export interface WorkflowState {
 /** One workflow transition: `POST .../actions/{name}` (issue #44). */
 export interface WorkflowTransition {
   name: string;
+  /** The name in the user's language, where it differs. */
+  label?: string;
   from: string;
   to: string;
   roles: string[];

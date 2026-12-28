@@ -127,6 +127,10 @@ _NAMING_OVERRIDE_KIND: Final = "naming_override"
 _PROPERTY_OVERRIDE_KIND: Final = "property_override"
 #: What the tenant sets on a row type that shows in the tables of its documents.
 _ROW_TYPE_KINDS: Final = (_CUSTOM_FIELD_KIND, _PROPERTY_OVERRIDE_KIND)
+#: The module of a tenant's custom fields in a compiled document.
+_TENANT_MODULE: Final = "tenant"
+#: Types of custom fields that are no column of a table.
+_NO_COLUMN_TYPES: Final = frozenset({"table", "attachment", "image", "computed"})
 _VIEW_PATCH_CUSTOMIZATION_KIND: Final = "view_patch"
 
 #: Tenant kinds resolved per request by ``PermissionStore`` (§8 layer 3).
@@ -410,6 +414,9 @@ class CompiledEntity(BaseModel):
     #: still enforces record rules, shares and ``if_owner`` per request.
     #: ``None`` on documents compiled without a request context.
     caller_rights: dict[str, bool] | None = None
+    #: Fields the caller reads but may not fill in on a new document, by their
+    #: level (issue #538); a column of a table field as ``lines.rate``.
+    caller_read_only_fields: list[str] | None = None
 
 
 def _coerce_json(value: Any) -> Any:
@@ -580,51 +587,51 @@ def _needs_value(*, optional: bool, not_null: bool, default: Any) -> bool:
     return not_null and optional and (default is None or bool(default))
 
 
-def _child_column_defs(
-    field_rows: Sequence[Mapping[str, Any]],
-    definition_fields: Mapping[str, Mapping[str, Any]],
-    not_null: Collection[str] = (),
-) -> list[dict[str, JsonValue]]:
-    """Simplified column definitions for one child entity's rows.
+def _row_columns(document: CompiledEntity) -> list[dict[str, JsonValue]]:
+    """The fields of a row entity as the columns of a ``table`` field.
 
     Shipped inside a parent ``table`` field's ``options.fields`` so the
     frontend can build row schemas without a second metadata fetch (§7.5,
-    §17.2). Only base field rows are included (depth 1): a child's own
-    ``table`` fields are not expanded further. The columns come in the order
-    of the entity file, the order a person fills them in (issue #414).
+    §17.2). They are those the write path checks a row against, so the grid
+    and the server agree about module patches and tenant changes too (issues
+    #514, #538). A row's own ``table`` fields are not expanded further.
     """
-    position = {name: index for index, name in enumerate(definition_fields)}
-    ordered = sorted(field_rows, key=lambda row: position.get(str(row["fieldname"]), len(position)))
-    defs: list[dict[str, JsonValue]] = []
-    for row in ordered:
-        name = str(row["fieldname"])
-        raw = definition_fields.get(name, {})
-        entry: dict[str, JsonValue] = {
-            "name": name,
-            "type": str(row["fieldtype"]),
-            "label": str(row["label"]),
-            "required": bool(row["required"]),
-            "read_only": bool(row["read_only"]),
+    columns: list[dict[str, JsonValue]] = []
+    # A row type whose file marks the columns of the table gets the tenant's own marked too.
+    marked = any(
+        (item.options or {}).get("in_grid") is True
+        for item in document.fields
+        if item.module != _TENANT_MODULE
+    )
+    for item in document.fields:
+        own = item.module == _TENANT_MODULE
+        # Rows hold no files, and a row's own tables are not expanded.
+        if own and item.type in _NO_COLUMN_TYPES:
+            continue
+        column: dict[str, JsonValue] = {
+            "name": item.name,
+            "type": item.type,
+            "label": item.label,
+            "required": item.required,
+            "read_only": item.read_only,
         }
-        options = _coerce_json(row.get("options")) or {}
+        if own:
+            column["custom"] = True
+        options = dict(item.options or {})
+        if own and marked:
+            options["in_grid"] = True
         if options:
-            entry["options"] = options
-        target = raw.get("target")
-        if isinstance(target, str) and target:
-            entry["target"] = target
-        if bool(raw.get("server_default", False)):
-            entry["server_default"] = True
-        default = _coerce_json(row.get("default_val"))
-        if default is not None:
-            entry["default"] = default
-        if _needs_value(
-            optional=not (row["required"] or row["read_only"] or raw.get("server_default")),
-            not_null=name in not_null,
-            default=default,
-        ):
-            entry["needs_value"] = True
-        defs.append(entry)
-    return defs
+            column["options"] = options
+        if item.target:
+            column["target"] = item.target
+        if item.server_default:
+            column["server_default"] = True
+        if item.default is not None:
+            column["default"] = item.default
+        if item.needs_value:
+            column["needs_value"] = True
+        columns.append(column)
+    return columns
 
 
 def _synthesized_form_layout(fields: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
@@ -849,48 +856,6 @@ def _apply_property_overrides(
     return default_overrides, label_override
 
 
-def _override_child_rows(
-    field_rows: Sequence[Mapping[str, Any]],
-    overrides: Sequence[Mapping[str, Any]],
-    *,
-    entity_key: str,
-) -> list[Mapping[str, Any]]:
-    """The field rows of a child entity as the tenant changed them (issue #514).
-
-    The write path compiles the child entity itself, so without this the grid
-    and the server would disagree about what a row needs.
-    """
-    if not overrides:
-        return list(field_rows)
-    working: dict[str, Any] = {
-        "fields": [
-            {
-                "name": str(row["fieldname"]),
-                "type": str(row["fieldtype"]),
-                "label": str(row["label"]),
-                "required": bool(row["required"]),
-                "read_only": bool(row["read_only"]),
-                "options": _coerce_json(row.get("options")) or {},
-            }
-            for row in field_rows
-        ]
-    }
-    defaults, _ = _apply_property_overrides(working, overrides, entity_key=entity_key)
-    changed = {str(item["name"]): item for item in working["fields"]}
-    return [
-        {
-            **row,
-            **{key: changed[name][key] for key in ("label", "required", "read_only", "options")},
-            # As the catalog stores it.
-            "default_val": (
-                json.dumps(defaults[name]) if name in defaults else row.get("default_val")
-            ),
-        }
-        for row in field_rows
-        for name in (str(row["fieldname"]),)
-    ]
-
-
 def _apply_view_patch_entries(
     views: dict[str, CompiledView],
     entries: Sequence[tuple[str, str, Any, Any]],
@@ -1067,7 +1032,7 @@ def compile_entity_document(
             working, {"add_fields": tenant_adds}, source=f"tenant:{entity_key}"
         )
         for item in tenant_adds:
-            owners[item["name"]] = "tenant"
+            owners[item["name"]] = _TENANT_MODULE
             storages[item["name"]] = "custom"
 
     default_overrides, label_override = _apply_property_overrides(
@@ -1086,16 +1051,13 @@ def compile_entity_document(
         working["fields"] = enriched
 
     row_by_name: dict[str, Mapping[str, Any]] = {str(row["fieldname"]): row for row in fields}
-    custom_defaults = {item["name"]: item.get("default") for item in tenant_adds}
-    defaults: dict[str, Any] = {
-        str(item["name"]): default_overrides.get(
-            str(item["name"]),
-            custom_defaults[str(item["name"])]
-            if str(item["name"]) in custom_defaults
-            else _coerce_json(row_by_name.get(str(item["name"]), {}).get("default_val")),
-        )
-        for item in working["fields"]
-    }
+    defaults: dict[str, Any] = {}
+    for item in working["fields"]:
+        name = str(item["name"])
+        # A field that a module or the tenant adds has no row of its own.
+        own = row_by_name.get(name)
+        default = item.get("default") if own is None else _coerce_json(own.get("default_val"))
+        defaults[name] = default_overrides.get(name, default)
     compiled_fields = [
         CompiledField(
             name=str(item["name"]),
@@ -1722,6 +1684,9 @@ async def _fetch_child_columns(
     entity_patches: Sequence[Mapping[str, Any]],
     customizations: Sequence[Mapping[str, Any]],
     row_type_rows: Sequence[Mapping[str, Any]] = (),
+    enabled_modules: Collection[str] = (),
+    module_order: Sequence[str] | None = None,
+    version: int = 0,
 ) -> dict[str, list[dict[str, JsonValue]]]:
     """Load simplified row columns for every ``table`` target of one entity.
 
@@ -1729,7 +1694,7 @@ async def _fetch_child_columns(
     those targets.
 
     Targets are collected from the base definition, module patches and
-    tenant custom fields, then resolved in two catalog queries. Unknown or
+    tenant custom fields, then compiled like any entity. Unknown or
     inactive child entities are skipped: the write path reports them as an
     integration error instead of serving a schema-less table.
     """
@@ -1749,96 +1714,91 @@ async def _fetch_child_columns(
                 targets.add(target)
     if not targets:
         return {}
-    child_entities: dict[str, Any] = {}
-    tables: dict[str, str] = {}
-    for row in await connection.fetch(
-        "select key, table_name, definition from meta.entity where key = any($1) and is_active",
-        sorted(targets),
-    ):
-        child_entities[str(row["key"])] = _coerce_json(row.get("definition")) or {}
-        tables[str(row["key"])] = str(row["table_name"])
-    if not child_entities:
+    children = {
+        str(row["key"]): _row_dict(row)
+        for row in await connection.fetch(
+            f"{_SELECT_ENTITIES} where key = any($1) and is_active", sorted(targets)
+        )
+    }
+    if not children:
         return {}
-    not_null = await _fetch_not_null_columns(connection, tables.values())
-    rows_by_entity: dict[str, list[dict[str, Any]]] = {key: [] for key in child_entities}
-    for row in await connection.fetch(
-        "select entity_key, fieldname, fieldtype, label, required, read_only, options, default_val"
-        " from meta.field where entity_key = any($1) and is_active"
-        " order by created_at, fieldname",
-        sorted(child_entities),
-    ):
-        rows_by_entity.setdefault(str(row["entity_key"]), []).append(_row_dict(row))
+    keys = sorted(children)
+    not_null = await _fetch_not_null_columns(
+        connection, [str(child["table_name"]) for child in children.values()]
+    )
+    fields = await _fetch_field_rows(connection, keys)
+    patches = await _fetch_entity_patches(connection, keys, enabled_modules)
     columns: dict[str, list[dict[str, JsonValue]]] = {}
-    for key, definition in child_entities.items():
-        raw_fields = definition.get("fields", []) if isinstance(definition, Mapping) else []
-        definition_fields: dict[str, Mapping[str, Any]] = {
-            str(item["name"]): item
-            for item in raw_fields
-            if isinstance(item, Mapping) and isinstance(item.get("name"), str)
-        }
-        own = [row for row in row_type_rows if row.get("target") == key]
-        columns[key] = _child_column_defs(
-            _override_child_rows(
-                rows_by_entity.get(key, []),
-                [row for row in own if row.get("kind") == _PROPERTY_OVERRIDE_KIND],
-                entity_key=key,
+    for key, child in children.items():
+        order = resolve_patch_order(
+            [str(patch["module"]) for patch in patches[key]],
+            module_order=module_order,
+            entity_key=key,
+        )
+        document = compile_entity_document(
+            entity=child,
+            fields=_in_file_order(child, fields[key]),
+            entity_patches=sorted(
+                patches[key],
+                key=lambda patch: (order.index(str(patch["module"])), str(patch["id"])),
             ),
-            definition_fields,
-            not_null.get(tables[key], frozenset()),
+            customizations=[row for row in row_type_rows if row.get("target") == key],
+            views=[],
+            version=version,
+            module_order=order,
+            not_null=not_null.get(str(child["table_name"]), frozenset()),
         )
-        columns[key] += _custom_column_defs(
-            [row for row in own if row.get("kind") == _CUSTOM_FIELD_KIND], columns[key], key
-        )
+        columns[key] = _row_columns(document)
     return columns
 
 
-def _custom_column_defs(
-    rows: Sequence[Mapping[str, Any]],
-    module_columns: Sequence[Mapping[str, JsonValue]],
-    entity_key: str,
-) -> list[dict[str, JsonValue]]:
-    """The tenant's custom fields of one row type as columns, in the order they were made.
+def _in_file_order(
+    entity: Mapping[str, Any], field_rows: Sequence[Mapping[str, Any]]
+) -> list[Mapping[str, Any]]:
+    """Field rows as the entity file lists them: the order a person fills them in (#414)."""
+    definition = _coerce_json(entity.get("definition")) or {}
+    names = [item.get("name") for item in definition.get("fields", [])]
+    position = {name: index for index, name in enumerate(names)}
+    return sorted(field_rows, key=lambda row: position.get(row["fieldname"], len(position)))
 
-    Nested tables and files have no column, as rows cannot hold them.
-    """
-    names = {column["name"] for column in module_columns}
-    # A row type whose file marks the columns of the table gets the new ones marked too.
-    marked = any(
-        isinstance(options := column.get("options"), Mapping) and options.get("in_grid") is True
-        for column in module_columns
-    )
-    defs: list[dict[str, JsonValue]] = []
-    for row in rows:
-        try:
-            field = _validate_custom_field(
-                _coerce_json(row.get("payload")) or {},
-                source=f"tenant customization {row.get('id', '?')}",
-            )
-        except errors.ValidationError as exc:
-            raise MetadataCompileError(
-                str(exc), entity_key=entity_key, layer="customization:custom_field"
-            ) from exc
-        if field["name"] in names or field["type"] in ("table", "attachment", "image", "computed"):
-            continue
-        names.add(field["name"])
-        entry: dict[str, JsonValue] = {
-            "name": field["name"],
-            "type": field["type"],
-            "label": field["label"],
-            "required": bool(field.get("required", False)),
-            "read_only": bool(field.get("read_only", False)),
-            "custom": True,
-        }
-        options = dict(field["options"])
-        if marked:
-            options["in_grid"] = True
-        if options:
-            entry["options"] = options
-        for key in ("target", "default"):
-            if key in field:
-                entry[key] = field[key]
-        defs.append(entry)
-    return defs
+
+_SELECT_ENTITIES: Final = (
+    "select key, module, table_name, label, is_child, is_submittable, is_singleton,"
+    " naming_rule, title_field, search_fields, track_changes, definition, is_active"
+    " from meta.entity"
+)
+
+
+async def _fetch_field_rows(
+    connection: EngineConnection, entity_keys: Sequence[str]
+) -> dict[str, list[dict[str, Any]]]:
+    """The active field rows of these entities, by entity key."""
+    fields: dict[str, list[dict[str, Any]]] = {key: [] for key in entity_keys}
+    for row in await connection.fetch(
+        "select entity_key, fieldname, module, fieldtype, label, storage, options,"
+        " required, read_only, unique_field, default_val, depends_on, permlevel,"
+        " allow_on_submit, personal_data, in_list_view, in_filter from meta.field"
+        " where entity_key = any($1) and is_active order by created_at, fieldname",
+        list(entity_keys),
+    ):
+        fields[str(row["entity_key"])].append(_row_dict(row))
+    return fields
+
+
+async def _fetch_entity_patches(
+    connection: EngineConnection, entity_keys: Sequence[str], enabled_modules: Collection[str]
+) -> dict[str, list[dict[str, Any]]]:
+    """What the modules a tenant has enabled change on these entities, by entity key."""
+    patches: dict[str, list[dict[str, Any]]] = {key: [] for key in entity_keys}
+    for row in await connection.fetch(
+        "select id, module, target, payload, created_at from meta.patch"
+        " where target = any($1) and kind = $2 and is_active order by created_at, id",
+        list(entity_keys),
+        _ENTITY_PATCH_KIND,
+    ):
+        if str(row["module"]) in enabled_modules:
+            patches[str(row["target"])].append(_row_dict(row))
+    return patches
 
 
 async def enabled_patch_modules(connection: EngineConnection, *, tenant_id: UUID) -> set[str]:
@@ -2032,34 +1992,15 @@ async def _compiled_with(
             _cache.move_to_end(cache_key)
             return _cache[cache_key]
 
-    entity_row = await connection.fetchrow(
-        "select key, module, table_name, label, is_child, is_submittable, is_singleton,"
-        " naming_rule, title_field, search_fields, track_changes, definition, is_active"
-        " from meta.entity where key = $1",
-        entity_key,
-    )
+    entity_row = await connection.fetchrow(f"{_SELECT_ENTITIES} where key = $1", entity_key)
     if entity_row is None:
         raise errors.NotFound(
             f"Unknown entity {entity_key!r}", code="not_found", params={"entity": entity_key}
         )
-    field_rows = [
-        _row_dict(row)
-        for row in await connection.fetch(
-            "select entity_key, fieldname, module, fieldtype, label, storage, options,"
-            " required, read_only, unique_field, default_val, depends_on, permlevel,"
-            " allow_on_submit, personal_data, in_list_view, in_filter from meta.field"
-            " where entity_key = $1 and is_active order by created_at, fieldname",
-            entity_key,
-        )
-    ]
-    patch_rows = [
-        _row_dict(row)
-        for row in await connection.fetch(
-            "select id, module, target, payload, created_at from meta.patch"
-            " where target = $1 and kind = $2 and is_active order by created_at, id",
-            entity_key,
-            _ENTITY_PATCH_KIND,
-        )
+    field_rows = (await _fetch_field_rows(connection, [entity_key]))[entity_key]
+    enabled_modules = await enabled_patch_modules(connection, tenant_id=tenant_id)
+    patch_rows = (await _fetch_entity_patches(connection, [entity_key], enabled_modules))[
+        entity_key
     ]
     view_patch_rows = [
         _row_dict(row)
@@ -2072,8 +2013,6 @@ async def _compiled_with(
             entity_key,
         )
     ]
-    enabled_modules = await enabled_patch_modules(connection, tenant_id=tenant_id)
-    patch_rows = [row for row in patch_rows if str(row.get("module")) in enabled_modules]
     view_patch_rows = [row for row in view_patch_rows if str(row.get("module")) in enabled_modules]
     order = resolve_patch_order(
         [str(row.get("module", "?")) for row in patch_rows]
@@ -2099,6 +2038,9 @@ async def _compiled_with(
         entity_patches=patch_rows,
         customizations=customization_rows,
         row_type_rows=row_type_rows,
+        enabled_modules=enabled_modules,
+        module_order=module_order,
+        version=version,
     )
     workflow_row = await connection.fetchrow(
         "select entity_key, module, name, definition, is_active from meta.workflow"

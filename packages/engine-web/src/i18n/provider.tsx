@@ -34,10 +34,20 @@ export interface I18nContextValue {
   ready: boolean;
   /** Synchronous translation over the loaded catalogs. */
   t: (key: string, args?: Record<string, unknown>) => string;
+  /**
+   * A role's name for people. The name itself is stored and compared. The
+   * kernel and the server (`extra`) have texts for the roles that come with
+   * the app; one that a company added stays as typed.
+   */
+  roleLabel: (name: string) => string;
   /** Text direction for the current language. */
   direction: "ltr" | "rtl";
   /** Languages the switcher may offer (pseudo hidden in production). */
   languages: readonly Language[];
+}
+
+function findPattern(key: string, ...catalogs: Catalog[]): string | undefined {
+  return catalogs.find((catalog) => catalog[key] !== undefined)?.[key];
 }
 
 const I18nContext = createContext<I18nContextValue | null>(null);
@@ -54,7 +64,7 @@ function translateSync(
 ): string {
   // Tenant string overrides (issue 254 §4) win over every static catalog.
   // The bundled English kernel texts stand in until the catalogs have loaded.
-  const pattern = extra[key] ?? messages[key] ?? fallbackMessages[key] ?? englishCatalog[key];
+  const pattern = findPattern(key, extra, messages, fallbackMessages, englishCatalog);
   if (pattern === undefined) {
     if (isDevBuild() && !warnedKeys.has(key)) {
       warnedKeys.add(key);
@@ -160,6 +170,11 @@ export function I18nProvider({
     [messages, englishMessages, extra, language],
   );
 
+  const roleLabel = useCallback(
+    (name: string) => findPattern(`roles.${name}`, extra, messages) ?? name,
+    [messages, extra],
+  );
+
   const languages = useMemo(
     () =>
       !isDevBuild()
@@ -174,10 +189,11 @@ export function I18nProvider({
       setLanguage,
       ready,
       t,
+      roleLabel,
       direction: findLanguage(language)?.direction ?? "ltr",
       languages,
     }),
-    [language, setLanguage, ready, t, languages],
+    [language, setLanguage, ready, t, roleLabel, languages],
   );
 
   return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;

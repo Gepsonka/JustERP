@@ -54,11 +54,12 @@ from erp_api.resource.lifecycle import (
     delete_document,
     submit_document,
 )
-from erp_api.resource.read import list_documents
+from erp_api.resource.read import document_rights, list_documents
 from erp_api.resource.write import patch_document
 from erp_core.engine import EngineHandle
 from erp_core.metadata.compiler import get_compiled_entity, invalidate_all_cached
 from erp_core.sdk import ensure_document_right
+from fastapi import FastAPI
 from pilot_fixture import api_request
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio(loop_scope="module")]
@@ -164,6 +165,8 @@ _DOCSTATUS = {"cancel": 1, "create": 2}
 async def test_changing_a_document(world: World, right: str) -> None:
     """Edit, submit, cancel, amend and delete, and what the inspector says about them beforehand.
 
+    The form asks before an edit whether it may, and has to hear the same (#538).
+
     The two differ on owner-only grants: the inspector counts them for own
     documents, while these operations take them owner-blind (#433).
     """
@@ -186,6 +189,14 @@ async def test_changing_a_document(world: World, right: str) -> None:
                 wrong.append(f"{doc} {who}: answered {status}")
             if said != holds(doc, who, right):
                 wrong.append(f"{doc} {who}: the inspector said {said}")
+            if right == "write":
+                asked, rights = await session.answer(
+                    document_rights(session.engine, DOC, document_id)
+                )
+                if (asked == 200) != reads(doc, who):
+                    wrong.append(f"{doc} {who}: asked for the rights, answered {asked}")
+                elif asked == 200 and rights.write != acts(doc, who, right):
+                    wrong.append(f"{doc} {who}: the form is told {rights}")
             if (status == 404) and reads(doc, who):
                 wrong.append(f"{doc} {who}: 404 for a visible document")
 
@@ -256,6 +267,11 @@ async def test_the_routes_give_the_same_answers(world: World) -> None:
         listed = await world.add(doc, user)
         for index, entity in enumerate((DOC, LINE)):
             assert bool(await world.listed(app, entity, listed[index])) == reads(doc, who)
+        asked = await api_request(app, "GET", f"/api/v1/resource/{DOC}/{listed[0]}/rights")
+        if reads(doc, who):
+            assert asked.json()["write"] == acts(doc, who, "write"), doc
+        else:
+            assert asked.status_code == 404, asked.text
         refused = 403 if reads(doc, who) else 404
         for right, method, suffix, body, done in (
             ("write", "PATCH", "", {"note": "new"}, 200),
@@ -599,3 +615,111 @@ async def test_rows_need_a_grant_on_their_own_type_or_a_share(world: World) -> N
         assert await world.listed(world.app(role, alone), LINE) == set()
     # Asked about rows in general, too, for somebody without any share.
     assert not (await world.inspected(ROWS_ONLY, LINE, None, "read", alone))["allowed"]
+
+
+#: One change per field and per column of a row.
+_NEW_VALUES: dict[str, Any] = {"tag": "ok", "note": "n", "secret": "s"}
+_NEW_CELLS: dict[str, Any] = {"qty": 1, "cost": 1, "rate": 1, "memo": "m", "hint": "h"}
+
+
+async def _refused_fields(app: FastAPI, document_id: UUID | None) -> set[str]:
+    """What the API refuses to write in this document, or in a new one, field by field."""
+    rows: list[dict[str, Any]] = [{}]
+    head: dict[str, Any] = {}
+    if document_id is not None:
+        path, method = f"/api/v1/resource/{DOC}/{document_id}", "PATCH"
+        rows = [{"id": row["id"]} for row in (await api_request(app, "GET", path)).json()["lines"]]
+    else:
+        path, method = f"/api/v1/resource/{DOC}", "POST"
+    changes: dict[str, dict[str, Any]] = {
+        name: {name: value} for name, value in _NEW_VALUES.items()
+    }
+    changes["lines"] = {"lines": [*rows, {}]}
+    for name, value in _NEW_CELLS.items():
+        changes[f"lines.{name}"] = {"lines": [{**rows[0], name: value}]}
+    refused: set[str] = set()
+    for name, change in changes.items():
+        if document_id is not None:
+            head = {"version": (await api_request(app, "GET", path)).json()["version"]}
+        answer = await api_request(app, method, path, json={**head, **change})
+        assert answer.status_code in (200, 201, 400), (name, answer.text)
+        if answer.status_code == 400:
+            refused.add(name)
+    # A table without any column to write in is closed as a whole.
+    cells = {f"lines.{name}" for name in _NEW_CELLS}
+    return (refused - cells) | {"lines"} if cells <= refused else refused
+
+
+async def test_a_form_is_told_the_fields_that_the_api_refuses(world: World) -> None:
+    """By roles for a new document, by roles and shares for a stored one (issue #538)."""
+    everything = ("read", "write", "create")
+    # (role, on the document, on its rows, whether it reads level 1 and writes it)
+    kinds = (
+        ("T538 all", everything, everything, True, True),
+        ("T538 base", everything, everything, True, False),
+        ("T538 no rows", everything, ("read",), True, False),
+        ("T538 create", ("read", "create"), ("read", "create"), True, False),
+        ("T538 blind", everything, everything, False, False),
+    )
+    told: dict[tuple[str, str], set[str]] = {}
+    for role, on_document, on_rows, reads_more, writes_more in kinds:
+        for entity, rights in ((DOC, on_document), (LINE, on_rows)):
+            await grant(world.admin, entity, role, *rights)
+            more = [*(["read"] if reads_more else []), *(["write"] if writes_more else [])]
+            if more:
+                await grant(world.admin, entity, role, *more, level=1)
+    # A new document needs a name.
+    await world.admin.execute(
+        "UPDATE meta.entity SET naming_rule = $2::jsonb WHERE key = $1",
+        DOC,
+        json.dumps({"series": "D-.#####"}),
+    )
+    invalidate_all_cached()
+    levels = {"secret", "lines.cost", "lines.rate", "lines.hint"}
+    for role, *_ in kinds:
+        app = world.app(role)
+        meta = (await api_request(app, "GET", f"/api/v1/meta/{DOC}")).json()
+        shown = {item["name"] for item in meta["fields"]} | {
+            f"{item['name']}.{column['name']}"
+            for item in meta["fields"]
+            for column in (item.get("options") or {}).get("fields") or []
+        }
+        listed = set(meta["caller_read_only_fields"]) - {"party"}
+        assert listed == {name for name in await _refused_fields(app, None) if name in shown}, role
+        told[role, "new"] = listed
+        for share in ("no", "full"):
+            document_id, _ = await world.add(
+                Traits(mine=False, rule_ok=True, permitted=True, share=share)
+            )
+            path = f"/api/v1/resource/{DOC}/{document_id}"
+            asked = (await api_request(app, "GET", f"{path}/rights")).json()
+            listed = set(asked["read_only_fields"]) - {"party"}
+            if asked["write"]:
+                assert listed == {
+                    name for name in await _refused_fields(app, document_id) if name in shown
+                }, (role, share)
+            told[role, share] = listed
+    assert told["T538 all", "new"] == told["T538 all", "no"] == set()
+    assert told["T538 base", "new"] == told["T538 base", "no"] == levels
+    assert told["T538 no rows", "no"] == {"secret", "lines"}
+    # The share opens the base fields of the document and of its rows, no level above.
+    assert told["T538 no rows", "full"] == levels
+    assert told["T538 create", "new"] == {"tag", "note", "secret", "lines"}
+    assert told["T538 create", "full"] == levels
+    # What somebody may not even read has no name here, nor in the metadata.
+    assert told["T538 blind", "new"] == told["T538 blind", "no"] == set()
+
+
+async def test_metadata_changes_with_the_rights_of_a_role(world: World) -> None:
+    """The browser keeps the metadata until its tag changes: also for the same roles."""
+    role, url = "T538 growing", f"/api/v1/meta/{DOC}"
+    await grant(world.admin, DOC, role, "read")
+    invalidate_all_cached()
+    app = world.app(role)
+    before = await api_request(app, "GET", url)
+    assert before.json()["caller_rights"]["write"] is False
+    await grant(world.admin, DOC, role, "write")
+    invalidate_all_cached()
+    after = await api_request(app, "GET", url, headers={"If-None-Match": before.headers["etag"]})
+    assert after.status_code == 200, after.text
+    assert after.json()["caller_rights"]["write"] is True

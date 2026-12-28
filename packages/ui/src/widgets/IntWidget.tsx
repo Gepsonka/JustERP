@@ -1,7 +1,8 @@
 import { parseDecimalInput, type WidgetProps, needsValue } from "@justerp/engine";
 import type { JSX } from "react";
+import { cn } from "../cn.js";
 import { Input } from "../components/ui/input.js";
-import { FieldShell, errorClass, isLocked } from "./field.js";
+import { FieldShell, READ_ONLY_CLASSES, errorClass, isReadOnly } from "./field.js";
 import { NumberNotice } from "./NumberNotice.js";
 import { useNumberDraft } from "./useNumberDraft.js";
 
@@ -33,7 +34,7 @@ export function parseTypedInt(text: string, locale?: string): number | null {
  */
 export function IntWidget(props: WidgetProps & { locale?: string }): JSX.Element {
   const { def, value, onChange, error } = props;
-  const locked = isLocked(def, props);
+  const readOnly = isReadOnly(def, props);
   const current = toInteger(value);
   const input = useNumberDraft({
     value: current,
@@ -57,10 +58,11 @@ export function IntWidget(props: WidgetProps & { locale?: string }): JSX.Element
             aria-required={needsValue(def)}
             aria-invalid={error !== undefined}
             aria-describedby={describedBy}
-            disabled={locked}
-            readOnly={props.readOnly}
-            className={errorClass(error)}
-            onFocus={input.onFocus}
+            disabled={props.disabled}
+            readOnly={readOnly}
+            className={cn(readOnly && READ_ONLY_CLASSES, errorClass(error))}
+            // Nothing to edit: the text stays as it is read.
+            onFocus={readOnly ? undefined : input.onFocus}
             onChange={(event) => input.onType(event.target.value)}
             onPaste={input.onPaste}
             onBlur={input.onBlur}
