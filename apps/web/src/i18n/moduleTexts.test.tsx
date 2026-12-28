@@ -105,6 +105,27 @@ function watchTexts(): () => string {
   };
 }
 
+/** The app's own providers: the usual test renderer waits for every text before it renders. */
+function renderApp(route: string, language: string): void {
+  useSessionStore.getState().setSession({
+    tenantId: "tenant-1",
+    userId: "user-1",
+    email: "test@example.com",
+    accessToken: "test-token",
+  });
+  render(
+    <QueryClientProvider client={testQueryClient()}>
+      <I18nProvider initialLanguage={language}>
+        <MemoryRouter initialEntries={[route]}>
+          <AuthProvider>
+            <AppRoutes />
+          </AuthProvider>
+        </MemoryRouter>
+      </I18nProvider>
+    </QueryClientProvider>,
+  );
+}
+
 function Probe(): JSX.Element {
   const { t, setLanguage } = useI18n();
   return (
@@ -168,24 +189,7 @@ describe("a module's page with late texts", () => {
     registerModuleCatalogs("reporting", late.loaders);
     const texts = watchTexts();
 
-    // The app's own providers: the usual test renderer waits for every text before it renders.
-    useSessionStore.getState().setSession({
-      tenantId: "tenant-1",
-      userId: "user-1",
-      email: "test@example.com",
-      accessToken: "test-token",
-    });
-    render(
-      <QueryClientProvider client={testQueryClient()}>
-        <I18nProvider initialLanguage="hu">
-          <MemoryRouter initialEntries={["/reporting/dashboards"]}>
-            <AuthProvider>
-              <AppRoutes />
-            </AuthProvider>
-          </MemoryRouter>
-        </I18nProvider>
-      </QueryClientProvider>,
-    );
+    renderApp("/reporting/dashboards", "hu");
 
     expect(await screen.findByText(/^(Loading page…|Oldal betöltése…)$/)).toHaveAttribute(
       "role",
@@ -199,6 +203,38 @@ describe("a module's page with late texts", () => {
 
     expect(await screen.findByRole("heading", { name: "Irányítópultok" })).toBeInTheDocument();
     expect(texts()).not.toMatch(/reporting\.[a-z_]+\.[a-z_]+/);
+  });
+});
+
+describe("a suspended company met on a module's page", () => {
+  beforeEach(() => {
+    frontendRegistry.registerModule(reportingModule);
+    server.use(
+      ...new FakeAuthSidecar({ signedIn: true }).handlers(),
+      http.get("/api/v1/me", () =>
+        HttpResponse.json(
+          { type: "tenant_suspended", title: "Company suspended", status: 403 },
+          { status: 403 },
+        ),
+      ),
+      http.get("/api/v1/session/tenants", () => HttpResponse.json([])),
+    );
+  });
+
+  afterEach(() => {
+    frontendRegistry.unregisterModule("reporting");
+  });
+
+  it("says so in the person's language without waiting for the module's texts", async () => {
+    registerModuleCatalogs("reporting", lateFiles(reportingFiles).loaders);
+    const texts = watchTexts();
+
+    renderApp("/reporting/dashboards", "hu");
+
+    expect(
+      await screen.findByRole("heading", { name: "Ez a cég fel van függesztve" }),
+    ).toBeInTheDocument();
+    expect(texts()).not.toMatch(/(reporting|auth|shell)\.[a-z_]+\.[a-z_]+/);
   });
 });
 
