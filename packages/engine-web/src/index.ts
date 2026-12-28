@@ -51,6 +51,7 @@ export type {
   WorkflowTransition,
 } from "./types.js";
 export { shouldShowField } from "./depends.js";
+export { isDevBuild } from "./dev-build.js";
 export {
   availableTransitions,
   cancelsByTransition,
@@ -132,6 +133,7 @@ export {
   I18nProvider,
   kernelText,
   loadMessages,
+  ModuleTexts,
   negotiateLanguage,
   parseAcceptLanguage,
   englishCatalog,
@@ -142,10 +144,17 @@ export {
   resetModuleCatalogs,
   resolveLanguage,
   SUPPORTED_LANGUAGES,
+  TEXTS_WAIT_LIMIT_MS,
   useI18n,
   useI18nOptional,
 } from "./i18n/index.js";
-export type { Catalog, CatalogLoader, I18nContextValue, I18nProviderProps } from "./i18n/index.js";
+export type {
+  Catalog,
+  CatalogLoader,
+  I18nContextValue,
+  I18nProviderProps,
+  ModuleTextsProps,
+} from "./i18n/index.js";
 export {
   SHARED_DEPENDENCIES,
   checkSharedRanges,

@@ -40,5 +40,12 @@ export {
   registeredModules,
   resetModuleCatalogs,
 } from "./catalog.js";
-export { I18nProvider, resetI18nWarnings, useI18n, useI18nOptional } from "./provider.js";
-export type { I18nContextValue, I18nProviderProps } from "./provider.js";
+export {
+  I18nProvider,
+  ModuleTexts,
+  resetI18nWarnings,
+  TEXTS_WAIT_LIMIT_MS,
+  useI18n,
+  useI18nOptional,
+} from "./provider.js";
+export type { I18nContextValue, I18nProviderProps, ModuleTextsProps } from "./provider.js";

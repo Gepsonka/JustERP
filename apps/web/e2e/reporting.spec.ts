@@ -116,12 +116,17 @@ async function installBackend(page: Page): Promise<{ exportPosts: unknown[] }> {
   return { exportPosts };
 }
 
+/**
+ * Sign in straight to the reports. The default landing page is the company
+ * list, whose metadata is not stubbed here: it crashed whenever it got as far
+ * as loading before the test had moved on.
+ */
 async function signIn(page: Page): Promise<void> {
-  await page.goto("/login");
+  await page.goto("/login?next=%2Freporting");
   await page.getByLabel(/email/i).fill("test@example.com");
   await page.getByLabel(/password/i).fill("secret");
   await page.getByRole("button", { name: "Sign in" }).click();
-  await page.waitForURL(/\/app\//);
+  await page.waitForURL(/\/reporting$/);
 }
 
 test("reporting list runs a saved report and exports CSV", async ({ page }) => {
@@ -134,7 +139,6 @@ test("reporting list runs a saved report and exports CSV", async ({ page }) => {
   const backend = await installBackend(page);
   await signIn(page);
 
-  await page.goto("/reporting");
   await expect(page.locator("#reports-title")).toBeVisible();
   await expect(page.getByText("Widgets by status")).toBeVisible();
 
