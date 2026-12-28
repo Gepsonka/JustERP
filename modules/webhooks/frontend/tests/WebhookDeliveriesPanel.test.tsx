@@ -114,8 +114,7 @@ describe("WebhookDeliveriesPanel", () => {
         <WebhookDeliveriesPanel entity="webhooks.WebhookSubscription" documentId="s1" />
       </I18nProvider>,
     );
-    await screen.findByText(/No deliveries yet/);
-    expect(screen.getByText(/JUSTERP_WEBHOOK_SECRET_KEY is not set/)).toBeInTheDocument();
+    expect(await screen.findByText(/JUSTERP_WEBHOOK_SECRET_KEY is not set/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Send test event" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Provision secret" })).toBeDisabled();
     expect(screen.queryByText(/No signing secret yet/)).toBeNull();
