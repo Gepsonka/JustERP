@@ -367,7 +367,7 @@ def cut_decimals(pairs: Iterable[tuple[str, str]]) -> int | None:
     """The place of a pair that may be the two halves of ``1234,56``, if there is one.
 
     ``pairs`` are the cells of a number's column and the ones behind them, in a
-    CSV file with commas between the cells (since SDK 1.26.0). Nobody can know
+    CSV file with commas between the cells (since SDK 1.31.0). Nobody can know
     it, because 1234 and 56 can be two values: ask the person. It is asked only
     if every pair with a second cell looks like that.
     """
