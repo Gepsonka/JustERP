@@ -9,12 +9,24 @@ them for.
 from __future__ import annotations
 
 from collections.abc import Collection
-from typing import Any
+from typing import Any, Final
 from uuid import UUID
 
 from erp_compliance import common
 
-__all__ = ["deleted_rows", "removed_rows", "rows_of", "same_values", "with_values"]
+__all__ = ["deleted_rows", "removed_rows", "rows_of", "same_values", "tells", "with_values"]
+
+#: What people type where they have nothing to say, in small letters and without
+#: anything else, and what an anonymization leaves.
+_FILLERS: Final = frozenset(
+    {
+        *("na", "none", "nil", "null", "unknown", "notknown", "notavailable"),
+        *("notapplicable", "missing", "empty", "tbd", "tba"),
+        *("nincs", "nincsen", "nincsadat", "nincsmegadva", "ismeretlen", "nemismert"),
+        *("nemismeretes", "nemelérhető", "nemalkalmazható", "hiányzik", "üres"),
+        "".join(filter(str.isalnum, common.REDACTED_TEXT)),
+    }
+)
 
 
 async def deleted_rows(
@@ -75,45 +87,47 @@ async def same_values(
     ids: Collection[UUID],
     others: Collection[UUID],
 ) -> set[UUID]:
-    """Those of ``ids`` that have a value of one of ``others`` in the same column.
-
-    Neither an empty value nor what an anonymization leaves is the same.
-    """
-    if not columns or not ids or not others:
+    """Those of ``ids`` that have a telling value of one of ``others`` in the same column."""
+    if not ids or not others:
         return set()
     table = _quoted((await _stored(engine, entity_key)).table)
-    same = " OR ".join(
-        f"(record.{name} = other.{name} AND record.{name} NOT IN ('', $4))"
-        for name in map(common.qi, sorted(columns))
-    )
-    rows = await engine.tx.connection.fetch(
-        f"SELECT record.id FROM {table} AS record"  # noqa: S608 quoted names from the metadata
-        " WHERE record.tenant_id = $1 AND record.id = ANY($2::uuid[]) AND EXISTS"
-        f" (SELECT 1 FROM {table} AS other WHERE other.tenant_id = $1"
-        f" AND other.id = ANY($3::uuid[]) AND ({same}))",
-        engine.tenant_id,
-        list(ids),
-        list(others),
-        common.REDACTED_TEXT,
-    )
-    return {row["id"] for row in rows}
+    same: set[UUID] = set()
+    for name in map(common.qi, sorted(columns)):
+        rows = await engine.tx.connection.fetch(
+            f"SELECT DISTINCT record.id, record.{name} AS value"  # noqa: S608 names from the metadata
+            f" FROM {table} AS record JOIN {table} AS other"
+            f" ON other.tenant_id = record.tenant_id AND other.{name} = record.{name}"
+            " WHERE record.tenant_id = $1 AND record.id = ANY($2::uuid[])"
+            " AND other.id = ANY($3::uuid[])",
+            engine.tenant_id,
+            list(ids),
+            list(others),
+        )
+        same |= {row["id"] for row in rows if tells(row["value"])}
+    return same
 
 
 async def with_values(
     engine: common.EngineHandle, entity_key: str, columns: Collection[str], *, ids: Collection[UUID]
 ) -> int:
-    """How many of ``ids`` have a value in one of the columns that nobody erased."""
+    """How many of ``ids`` have a telling value in one of the columns."""
     if not columns or not ids:
         return 0
-    some = " OR ".join(f"{common.qi(name)} NOT IN ('', $3)" for name in sorted(columns))
-    count = await engine.tx.connection.fetchval(
-        f"SELECT count(*) FROM {_quoted((await _stored(engine, entity_key)).table)}"  # noqa: S608
-        f" WHERE tenant_id = $1 AND id = ANY($2::uuid[]) AND ({some})",
+    names = ", ".join(map(common.qi, sorted(columns)))
+    rows = await engine.tx.connection.fetch(
+        f"SELECT {names} FROM {_quoted((await _stored(engine, entity_key)).table)}"  # noqa: S608
+        " WHERE tenant_id = $1 AND id = ANY($2::uuid[])",
         engine.tenant_id,
         list(ids),
-        common.REDACTED_TEXT,
     )
-    return int(count)
+    return sum(any(map(tells, row.values())) for row in rows)
+
+
+def tells(value: str | None) -> bool:
+    """Whether a value says whose it is, and is not only there to fill the field."""
+    letters = "".join(filter(str.isalnum, (value or "").casefold()))
+    # One character, also repeated, is a filler too: "0000" or "xxx".
+    return len(set(letters)) > 1 and letters not in _FILLERS
 
 
 def _quoted(table: str) -> str:

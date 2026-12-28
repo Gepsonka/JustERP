@@ -149,12 +149,15 @@ together with an invoice whose time is over if all of this is true:
 - it has the same name, the same tax number or the same first address line as that invoice,
 - none of these is the same as on another invoice of the person that still has to be kept.
 
+What only fills a field, such as `-`, `N/A` or `unknown`, is never the same.
+
 So a draft can keep a name or an address longer:
 
 - one that corrects a kept invoice, until that invoice's own time is over,
 - one that also resembles a newer kept invoice of the person, until the time of that one is over,
 - one where the name is spelled differently and the tax number and street are different or empty:
-  the job can't tell a corrected spelling from another person. Only the same city,
+  the job can't tell a corrected spelling from another person. A tax number that is written
+  differently, such as `TAX 1` and `TAX-1`, counts as different too. Only the same city,
   postal code, country or second address line is not enough,
 - one that names no record of the person any more.
 
@@ -163,6 +166,12 @@ issue the draft, the invoice loses the copy when its own time is over. If you de
 draft, its history goes the next night. To erase a draft at once, choose it with the document
 scope. A draft that the run emptied and that you then made out to
 another record is never touched.
+
+:::caution Never use an anonymized customer or supplier record again
+Create a new record for a new customer. Invoices belong to the record they name: whoever turns
+the emptied record into another customer has that customer's invoices erased as well, as soon as
+their time is over.
+:::
 
 **What a kept invoice shows, and where.** The invoice keeps its copy, so its own page,
 the invoice list and the data-subject export show it. The customer record,
