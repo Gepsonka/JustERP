@@ -24,7 +24,7 @@ import asyncpg
 import pytest
 import pytest_asyncio
 from erp_api.resource import parts, read
-from erp_api.resource.compiled import _bundle_for, _read_spec
+from erp_api.resource.compiled import _bundle_for, _read_spec, _record_clause
 from erp_api.resource.filters import _resolve_sort
 from erp_api.resource.read import list_documents
 from erp_core.controllers import ControllerRegistry
@@ -297,6 +297,60 @@ async def test_the_parts_together_are_the_list(
         for (number, limit), found in in_parts.items():
             assert found == await _walk(engine, FILTERS[number], limit), FILTERS[number]
     assert in_parts[0, 200], "a caller who sees nothing shows nothing"
+
+
+async def test_random_filters_give_the_same_list_in_parts(
+    tenant_id: UUID, divided: list[int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """For every caller: own documents, shares, User Permissions, record rules."""
+    chance = random.Random(601)
+    for caller in CALLERS:
+        async with _engine(tenant_id, caller) as engine:
+            for _ in range(5):
+                node, limit = _random_filter(chance), chance.choice((9, 50))
+                found = await _walk(engine, node, limit)
+                with monkeypatch.context() as patched:
+                    _as_one(patched)
+                    assert found == await _walk(engine, node, limit), (caller.name, node)
+    assert sum(count > 0 for count in divided) > 50
+
+
+def _random_filter(chance: random.Random, depth: int = 0) -> dict[str, Any]:
+    if depth < 2 and chance.random() < 0.4:
+        children = [_random_filter(chance, depth + 1) for _ in range(chance.randint(1, 3))]
+        return {chance.choice(("and", "or")): children}
+    name, values = chance.choice(
+        (
+            ("status", ["Lead", "Active", "Inactive", "Old", "Nothing"]),
+            ("owner_id", [*map(str, OWNERS), str(ME).upper()]),
+        )
+    )
+    op = chance.choice(("=", "!=", "in", "in", "not_in", "is_null"))
+    if op == "is_null":
+        return _where(name, op, chance.random() < 0.5)
+    several = chance.choices(values, k=chance.randint(1, 4))
+    return _where(name, op, several if op in ("in", "not_in") else several[0])
+
+
+async def test_whoever_reaches_nothing_gets_a_condition_that_says_so(tenant_id: UUID) -> None:
+    """``None`` would mean that nothing is hidden from them."""
+    async with _engine(tenant_id, Caller("nothing", grant=None)) as engine:
+        bundle, _ = await _read_spec(engine.tx, tenant_id, WIDGET)
+        grants = await _bundle_for(engine, WIDGET)
+        clause = await _record_clause(engine, grants, bundle.spec, WIDGET, "read", offset=1)
+        assert clause == ("FALSE", [])
+        for order_by in (None, "name"):
+            sort = await _resolve_sort(engine, bundle=bundle, grants=grants, order_by=order_by)
+            reached = await parts.list_parts(
+                engine,
+                bundle=bundle,
+                grants=grants,
+                sort=sort,
+                filter_node=_where("status", "in", ["Lead", "Old"]),
+                limit=20,
+                params=[tenant_id],
+            )
+            assert reached.where == "FALSE"
 
 
 def _named(name: str) -> Caller:
