@@ -455,13 +455,13 @@ async def test_render_is_idempotent_per_versions(
     )
     assert fourth.json()["job_id"] not in (first.json()["job_id"], third.json()["job_id"])
 
-    # The render requests reached the transactional outbox for the worker.
+    # The render requests are on the queue for the worker.
     admin = await asyncpg.connect(ADMIN_DSN)
     try:
         queued = await admin.fetch(
-            "SELECT id FROM events.outbox WHERE tenant_id = $1"
-            " AND event_type = 'printing.render_requested'",
-            tenants["tenant_id"],
+            "SELECT msg_id FROM queue.q_long WHERE message->>'tenant_id' = $1"
+            " AND message->>'handler' = 'printing.render_pdf'",
+            str(tenants["tenant_id"]),
         )
         assert len(queued) >= 3
     finally:

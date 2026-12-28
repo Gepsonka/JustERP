@@ -207,8 +207,10 @@ def test_engine_only_sends_to_queues(operation: str) -> None:
 def test_engine_sends_only_to_its_declared_queues() -> None:
     assert ENGINE.allows("queue.q_default")
     assert ENGINE.allows("queue.q_webhooks")
+    assert ENGINE.allows("queue.q_long")
     assert not ENGINE.allows("queue.q_events")
-    assert not ENGINE.allows("queue.q_long")
+    # Whose turn it is belongs to the worker.
+    assert not ENGINE.allows("queue.turns")
 
 
 @pytest.mark.parametrize("operation", ["send", "read", "release", "archive", "delete", "pop"])

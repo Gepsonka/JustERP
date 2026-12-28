@@ -271,8 +271,18 @@ B, the files it hands out included: ZIPs and PDFs are opened.
 - **Counts and sums.** After a module's attacks a third company makes the same
   records, and A's reading requests have to answer as before. There is nothing
   to write for this.
-- **`keeps`** names a table of A's where B's id may stay, such as a filter a
+- **What A's rows may say of B.** No row of A may hold the id of a record of
+  B's. The audit log, the outbox (`events.outbox`) and a table an attack names
+  in `keeps` write down what was asked, so an id that A sent may stand there,
+  and nothing else of B's: not an id A never had, and not B's name. An event
+  holds whatever the code puts in it, and webhooks send it out.
+- **`keeps`** names such a table of A's, for that attack, such as the filter a
   report run keeps. Say why it cannot reach B's record.
+- **Settings that differ.** Where both companies are set up alike, reading the
+  other one's row gives the same answer. `DIFFERENT` gives B another value and
+  says what A must still be answered with: today the base currency, the
+  exchange rate and the purchase approval limit. B stores it after A is made
+  and before A has its own, so a query that takes the first row takes B's.
 - **`known`** is for a hole that has a ticket. It names the problems the walk
   finds, and the walk fails once it finds none of them: remove it with the fix.
 
@@ -280,7 +290,13 @@ Every worker job and event handler needs an entry in `JOBS`: a `Job`, which
 leaves a record waiting and names it in a message, or an `IdlessJob` with the
 reason its message names none. The runner gets a message of A's with B's
 record: it must do what it does with a made-up one, which is nothing.
-`@scheduled` jobs are left out, as their messages name nothing.
+
+The walk runs **no `@scheduled` job** by itself, as their messages name
+nothing: only those in a `CLEANUPS` list, run for A while B has a record that
+is as due (today the report clean-up). The others, among them those that delete
+old records and files in compliance, import and export, notifications,
+webhooks and the worker, rest on the static check of their SQL, the guard in
+their own tests, and those tests, which do not all set up a second company.
 
 Every record type with `submittable: true` needs a `Submittable` in
 `DOCUMENTS`. `ENVIRONMENT`, `CACHES` and `PATCHES` hold what a module's routes

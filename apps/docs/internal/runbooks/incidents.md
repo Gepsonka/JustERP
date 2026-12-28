@@ -52,6 +52,15 @@ select handler, attempts, first_seen_at, finished_at
   from events.handler_deliveries order by first_seen_at desc limit 20;
 ```
 
+- A print stays `queued`: see what runs and who waits on `long`. One job of each
+  name runs per tenant, and a dead worker's jobs count until `vt` has passed.
+
+  ```sql
+  select message->>'tenant_id' as tenant, message->>'handler' as handler,
+         read_ct > 0 and vt > now() as running, count(*), min(enqueued_at)
+    from queue.q_long group by 1, 2, 3 order by 3 desc, 5;
+  ```
+
 - Outbox growing, no dead letters: the dispatcher is not running or cannot
   reach the database. Restart the worker (`erp dev` locally; restart the
   worker deployment in production) and check that the `outbox_events` wake-ups arrive

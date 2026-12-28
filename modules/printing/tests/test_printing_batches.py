@@ -27,7 +27,6 @@ import pytest
 import pytest_asyncio
 from erp_core.db import close_pool, engine_transaction_for_job, get_pool
 from erp_core.deps import RequestContext, get_request_context
-from erp_core.events import WorkerEvent
 from erp_core.metadata.compiler import invalidate_all_cached
 from erp_core.modules.features import invalidate_feature_cache
 from erp_core.testing import (
@@ -176,16 +175,8 @@ async def _seed_format(app: FastAPI) -> dict[str, Any]:
 async def _run_batch(tenant_id: UUID, batch_id: str) -> dict[str, Any]:
     pool = await get_pool()
     async with engine_transaction_for_job(tenant_id=tenant_id, pool=pool) as tx:
-        ctx = HandlerContext(tenant_id=tenant_id, event_id=uuid.uuid4(), connection=tx.connection)
-        event = WorkerEvent(
-            event_id=uuid.uuid4(),
-            tenant_id=tenant_id,
-            event_type="printing.batch_requested",
-            entity_key="printing.PrintBatch",
-            document_id=UUID(batch_id),
-            payload={"batch_id": batch_id},
-        )
-        return await render_batch(event, ctx)  # type: ignore[return-value]
+        ctx = HandlerContext(tenant_id=tenant_id, event_id=None, connection=tx.connection)
+        return await render_batch(ctx, batch_id)
 
 
 async def _seed_customers_api(app: FastAPI, count: int) -> list[str]:

@@ -324,6 +324,12 @@ workerShutdownGraceSeconds: 5
 # -- Log level of the api and worker pods: DEBUG, INFO, WARNING, ERROR or CRITICAL.
 logLevel: INFO
 
+# -- How many processes for heavy work (previews, PDFs) one api or worker pod
+# runs at once, and the most memory in MiB one PDF may take. The pods of the
+# `long` pool make the PDFs: give them childProcesses times that memory.
+childProcesses: 3
+printingPdfMemoryMb: 2048
+
 # -- One Deployment per queue pool (ARCH 24): `long` is isolated from
 # `events`, and every pool scales independently. `queues` renders as
 # the JSON `WORKER_QUEUES` env var (pydantic-settings needs JSON).

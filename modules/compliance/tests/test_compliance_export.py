@@ -391,18 +391,52 @@ async def test_subject_export_links_and_permissions(seed: dict[str, Any]) -> Non
         # The answer says who the file is about.
         assert job["record"]["id"] == str(person_id)
         assert job["record"]["title"] or job["record"]["name"]
-        # Another tenant's record reads as 404, never as data.
-        created_foreign = await request(
-            app,
-            "POST",
-            "/api/v1/compliance/exports",
-            json={"kind": "subject", "entity": "t71.Person", "document_id": str(foreign_id)},
+        # Nothing is queued for another tenant's record, a made-up one, a deleted
+        # one or an unknown entity (#570): all read as 404.
+        gone_id = await _insert_person(
+            admin,
+            tenant_a["tenant_id"],
+            "PRS-A-GONE",
+            "gone@example.com",
+            "+31-6-400",
+            deleted=True,
         )
-        assert created_foreign.status_code == 201, created_foreign.text
-        ran_foreign = await request(
-            app, "POST", "/api/v1/compliance/exports/" + created_foreign.json()["id"] + "/run"
-        )
-        assert ran_foreign.status_code == 404, ran_foreign.text
+        jobs = "SELECT count(*) FROM compliance.export_job WHERE tenant_id = $1"
+        queued = await admin.fetchval(jobs, tenant_a["tenant_id"])
+        for entity, unknown in (
+            ("t71.Person", foreign_id),
+            ("t71.Person", uuid.uuid4()),
+            ("t71.Person", gone_id),
+            ("t71.Nothing", person_id),
+        ):
+            refused = await request(
+                app,
+                "POST",
+                "/api/v1/compliance/exports",
+                json={"kind": "subject", "entity": entity, "document_id": str(unknown)},
+            )
+            assert refused.status_code == 404, refused.text
+        assert await admin.fetchval(jobs, tenant_a["tenant_id"]) == queued
+        # A queued job is no pass: the run reads the record again.
+        for later in (foreign_id, gone_id):
+            waiting = await request(
+                app,
+                "POST",
+                "/api/v1/compliance/exports",
+                json={"kind": "subject", "entity": "t71.Person", "document_id": str(person_id)},
+            )
+            assert waiting.status_code == 201, waiting.text
+            await admin.execute(
+                "UPDATE compliance.export_job"
+                " SET params = jsonb_set(params, '{document_id}', to_jsonb($2::text))"
+                " WHERE id = $1",
+                UUID(waiting.json()["id"]),
+                str(later),
+            )
+            ran = await request(
+                app, "POST", "/api/v1/compliance/exports/" + waiting.json()["id"] + "/run"
+            )
+            assert ran.status_code == 404, ran.text
         # Download serves the JSON bytes with a valid hash.
         downloaded = await request(app, "GET", "/api/v1/compliance/exports/" + job_id + "/download")
         assert downloaded.status_code == 200, downloaded.text
