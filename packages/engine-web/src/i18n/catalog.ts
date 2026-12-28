@@ -6,7 +6,8 @@
  * the module definition and load only when the module is in the build.
  * A module catalog can never override a kernel string: kernel keys win,
  * always. Translation itself is synchronous over preloaded messages (see
- * `provider.tsx`); this module owns loading and merging.
+ * `provider.tsx`); this module owns loading and merging. The files of one
+ * language load at the same time, and one that fails leaves the others.
  */
 
 import englishSource from "../../../erp-core/src/erp_core/i18n/catalogs/en.json";
@@ -33,8 +34,17 @@ export function registerKernelCatalogs(loaders: Record<string, CatalogLoader>): 
   kernelLoaders = loaders;
 }
 
-/** Module catalog loaders registered by frontend modules. */
-const moduleLoaders = new Map<string, Record<string, CatalogLoader>>();
+/** Module catalog loaders by module name. */
+export type ModuleCatalogs = ReadonlyMap<string, Record<string, CatalogLoader>>;
+
+/** Module catalog loaders registered by frontend modules; replaced, never changed. */
+let moduleLoaders: ModuleCatalogs = new Map();
+const moduleListeners = new Set<() => void>();
+
+function setModuleLoaders(next: ModuleCatalogs): void {
+  moduleLoaders = next;
+  for (const listener of moduleListeners) listener();
+}
 
 /**
  * Register a module's catalog loaders (called from the module's
@@ -45,7 +55,23 @@ export function registerModuleCatalogs(
   module: string,
   loaders: Record<string, CatalogLoader>,
 ): void {
-  moduleLoaders.set(module, loaders);
+  setModuleLoaders(new Map(moduleLoaders).set(module, loaders));
+}
+
+/**
+ * Follow registrations: a module loaded at run time (issue 67) brings its texts after the app has
+ * started. Returns the unsubscribe function, for `useSyncExternalStore`.
+ */
+export function subscribeModuleCatalogs(listener: () => void): () => void {
+  moduleListeners.add(listener);
+  return () => {
+    moduleListeners.delete(listener);
+  };
+}
+
+/** What is registered now: a new object after every registration. */
+export function moduleCatalogs(): ModuleCatalogs {
+  return moduleLoaders;
 }
 
 /** Module namespaces with registered loaders (for preloading). */
@@ -62,34 +88,99 @@ function unwrap(raw: { default: Catalog } | Catalog): Catalog {
   return "default" in raw && typeof raw.default === "object" ? raw.default : (raw as Catalog);
 }
 
+/** The kernel's name among the sources of a load; every other source is a module. */
+export const KERNEL_SOURCE = "";
+
+/** One language being loaded. */
+export interface CatalogLoad {
+  /** The kernel and the modules asked for. */
+  sources: readonly string[];
+  /**
+   * Sources whose files are all in, or have failed. The kernel is one of them as soon as the
+   * language's own files are: its English is bundled, so nothing waits for that file.
+   */
+  arrived: ReadonlySet<string>;
+  /** The merged texts of the files that are in, of `only` those sources when given. */
+  texts: (only?: ReadonlySet<string>) => Catalog;
+  /** Settles when every file is in or has failed; never rejects. */
+  done: Promise<void>;
+}
+
 /**
- * Load and merge every catalog for a language: per chain tag
- * (`pt-BR` → `pt` → `en`) the module files, then the kernel file, with
- * earlier (more specific) tags winning. The result maps every known key
- * to its best message; unknown keys stay absent (the caller falls back
- * to the key itself).
+ * Start loading the catalogs of a language: per chain tag (`pt-BR` → `pt` → `en`) the kernel file
+ * and each module's file, all at the same time. `onArrive` runs after each file.
+ */
+export function startCatalogLoad(
+  language: string,
+  modules: readonly string[],
+  onArrive?: () => void,
+): CatalogLoad {
+  const sources = [KERNEL_SOURCE, ...modules];
+  // Least specific first, so specific tags overwrite, whichever file comes in first.
+  const chain = [...fallbackChain(language)].reverse();
+  const files = chain.map(() => sources.map((): Catalog => ({})));
+  const arrived = new Set<string>();
+  const done = Promise.all(
+    sources.map(async (source, column) => {
+      // What the source is waited for: every file, but the kernel not for its English one.
+      const awaited = new Set(
+        source === KERNEL_SOURCE && chain.length > 1 ? chain.filter((tag) => tag !== "en") : chain,
+      );
+      await Promise.all(
+        chain.map(async (candidate, row) => {
+          const texts = await loadFile(source, candidate);
+          const cells = files[row];
+          if (cells !== undefined) cells[column] = texts;
+          awaited.delete(candidate);
+          if (awaited.size === 0) arrived.add(source);
+          onArrive?.();
+        }),
+      );
+    }),
+  ).then(() => undefined);
+  const texts = (only?: ReadonlySet<string>): Catalog => {
+    const merged: Catalog = {};
+    for (const cells of files) {
+      sources.forEach((source, column) => {
+        if (only === undefined || only.has(source)) Object.assign(merged, cells[column]);
+      });
+    }
+    return merged;
+  };
+  return { sources, arrived, texts, done };
+}
+
+/**
+ * Load and merge every catalog for a language, with earlier (more specific) tags of the chain
+ * winning. The result maps every known key to its best message; unknown keys stay absent (the
+ * caller falls back to the key itself).
  */
 export async function loadMessages(
   language: string,
-  modules?: readonly string[],
+  modules: readonly string[] = registeredModules(),
 ): Promise<Catalog> {
-  const merged: Catalog = {};
-  // Least specific first, so specific tags overwrite.
-  for (const candidate of [...fallbackChain(language)].reverse()) {
-    Object.assign(merged, await loadKernelFile(candidate));
-    for (const module of modules ?? registeredModules()) {
-      const catalog = await loadModuleFile(module, candidate);
-      if (catalog !== null) Object.assign(merged, namespaced(module, catalog));
-    }
-  }
-  return merged;
+  const load = startCatalogLoad(language, modules);
+  await load.done;
+  return load.texts();
 }
 
 /** A kernel text for code outside React, in the page's language. */
 export async function kernelText(key: string): Promise<string> {
-  // A failed download must not hide what the text is about.
-  const messages = await loadMessages(document.documentElement.lang, []).catch((): Catalog => ({}));
+  const messages = await loadMessages(document.documentElement.lang, []);
   return messages[key] ?? englishCatalog[key] ?? key;
+}
+
+/** One file's texts. A file that cannot be loaded gives none, so the rest still shows. */
+async function loadFile(source: string, language: string): Promise<Catalog> {
+  try {
+    if (source === KERNEL_SOURCE) return await loadKernelFile(language);
+    const catalog = await loadModuleFile(source, language);
+    return catalog === null ? {} : namespaced(source, catalog);
+  } catch (error) {
+    const owner = source === KERNEL_SOURCE ? "kernel" : source;
+    console.warn(`[i18n] could not load the ${language} texts of ${owner}`, error);
+    return {};
+  }
 }
 
 async function loadKernelFile(language: string): Promise<Catalog> {
@@ -117,5 +208,5 @@ function namespaced(module: string, catalog: Catalog): Catalog {
 
 /** Reset module registrations (tests only). */
 export function resetModuleCatalogs(): void {
-  moduleLoaders.clear();
+  setModuleLoaders(new Map());
 }

@@ -26,6 +26,7 @@ __all__ = ["DEFAULT_FORMATS", "ensure_default_sales_formats"]
 #: Printing's format seeding service (and feature).
 FORMATS_SERVICE: Final = "printing.formats"
 
+_DISCOUNTED: Final = "doc.discount_total|default(0)|float != 0"
 #: What the documents show; Printing makes the page, the same for all modules.
 #: ``texts`` are its texts and this module's ``sales.print.*``.
 _LINES: Final[dict[str, Any]] = {
@@ -38,7 +39,7 @@ _LINES: Final[dict[str, Any]] = {
             "label": "texts.discount",
             "field": "discount_percent",
             "kind": "percent",
-            "when": "doc.discount_total|default(0)|float != 0",
+            "when": _DISCOUNTED,
         },
         {"label": "texts.tax_rate", "field": "tax_rate", "kind": "percent"},
         # The amount of a sales line includes its tax.
@@ -50,8 +51,15 @@ _TOTALS: Final[list[dict[str, Any]]] = [
     {
         "label": "texts.discount",
         "field": "discount_total",
+        "kind": "deduction",
+        "when": _DISCOUNTED,
+    },
+    {
+        "label": "texts.net_total",
+        "field": "subtotal",
+        "less": "discount_total",
         "kind": "money",
-        "when": "doc.discount_total|float != 0",
+        "when": _DISCOUNTED,
     },
     {"label": "texts.tax", "field": "tax_total", "kind": "money"},
     {"label": "texts.grand_total", "field": "grand_total", "kind": "money"},

@@ -29,6 +29,16 @@ DOCUMENT: Final[dict[str, Any]] = {
     "customer": "Kovács és Társa Kft.",
     "supplier": "Kovács és Társa Kft.",
     "party": "Kovács és Társa Kft.",
+    "company_name": "Árvíztűrő Tükörfúrógépgyártó, Forgalmazó és Szolgáltató Működő Nyrt.",
+    "company_address_line1": "Bajcsy-Zsilinszky Endre út 123-125.",
+    "company_postal_code": "1011",
+    "company_city": "Budapest",
+    "company_country": "HU",
+    "company_tax_id": "12345676-2-41",
+    "company_bank_iban": "HU42 1177 3016 1111 1018 0000 0000",
+    "party_address_line1": "Nagyszombati Kossuth Lajos utca 9.",
+    "party_city": "Hódmezővásárhely",
+    "delivery_date": "2026-12-20",
     "posting_date": "2026-12-27",
     "order_date": "2026-12-27",
     "valid_until": "2026-12-27",
@@ -50,6 +60,7 @@ def _document(rows: int, **more: Any) -> dict[str, Any]:
         {
             "item": f"Árvíztűrő tükörfúrógép, {number}. sor, with a name that takes two lines",
             "qty": "1.5",
+            "uom": "pcs",
             "rate": "12.50",
             "amount": "18.75",
             "tax_rate": "27",
@@ -67,6 +78,7 @@ async def _printed(
     language: str | None,
     *documents: dict[str, Any],
     joined: bool = False,
+    paper_size: str = "A4",
 ) -> list[list[str]]:
     """For each PDF, one for a document or one of all, the text of every page."""
     monkeypatch.setenv("PRINTING_PDF_BACKEND", "weasyprint")
@@ -75,6 +87,7 @@ async def _printed(
         "title": shipped["title"],
         "template": document_template(shipped["layout"]),
         "footer_html": DOCUMENT_FOOTER,
+        "paper_size": paper_size,
     }
     html = []
     for document in documents:
@@ -155,6 +168,112 @@ async def test_the_totals_stay_with_their_taxes_wherever_the_page_ends(
     for pages in await _printed(monkeypatch, SALES_INVOICE, None, *invoices):
         [last] = [page for page in pages if "1,567.89" in page]
         assert re.search(r"Taxable amount.*1,234\.56.*333\.33.*1,567\.89", last), len(pages)
+
+
+#: Everything an invoice can have below its lines and in its head.
+FULL: Final[dict[str, Any]] = {
+    "company_address_line2": "3. emelet 12.",
+    "company_vat_id": "HU12345676",
+    "company_registration_number": "01-09-123456",
+    "company_email": "szamlazas@tukorfurogep.example.com",
+    "company_phone": "+36 1 234 5678",
+    "company_website": "www.tukorfurogep.example.com",
+    "company_bank_name": "Példa Bank Zrt.",
+    "company_bank_bic": "PELDHUHB",
+    "outstanding_amount": "1567.89",
+    "discount_total": "100.00",
+    "remarks": "Thank you for your order.",
+}
+
+
+@pytest.mark.parametrize("paper_size", ["A4", "Letter"])
+async def test_the_last_page_has_a_line_the_totals_the_account_and_the_notes(
+    monkeypatch: pytest.MonkeyPatch, paper_size: str
+) -> None:
+    """One more line each time, so that the page ends at every place of them."""
+    invoices = [_document(rows, **FULL) for rows in range(1, 30)]
+    printed = await _printed(monkeypatch, SALES_INVOICE, None, *invoices, paper_size=paper_size)
+    assert {len(pages) for pages in printed} >= {1, 2}
+    for rows, pages in enumerate(printed, start=1):
+        last = pages[-1]
+        for text in (f" {rows}. sor", "333.33", "1,567.89", "HU42 1177", FULL["remarks"]):
+            assert text in last, (rows, text)
+
+
+@pytest.mark.parametrize("between", ["\n", " "])
+async def test_long_notes_go_on_and_leave_the_totals_with_a_line(
+    monkeypatch: pytest.MonkeyPatch, between: str
+) -> None:
+    """Many lines, or one paragraph as long as a page."""
+    words = "" if between == "\n" else "with a few more words that say nothing, "
+    notes = [f"N{number}. {words}" for number in range(1, 131)]
+    [pages] = await _printed(
+        monkeypatch, SALES_INVOICE, None, _document(3, remarks=between.join(notes))
+    )
+    assert " 3. sor" in pages[0]
+    assert "1,567.89" in pages[0]
+    whole = " ".join(pages)
+    assert all(whole.count(f"N{number}.") == 1 for number in range(1, 131))
+
+
+async def test_the_account_is_not_torn_apart(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Also under notes so long that they and the totals have no page to themselves."""
+    remarks = "\n".join(f"Note {number}." for number in range(1, 121))
+    invoices = [
+        _document(1, **{**FULL, "remarks": remarks}, tax_breakdown=DOCUMENT["tax_breakdown"] * rows)
+        for rows in range(22, 42)
+    ]
+    for pages in await _printed(monkeypatch, SALES_INVOICE, None, *invoices):
+        [account] = [page for page in pages if "Payment details" in page]
+        assert re.search(r"Payment details.*Példa Bank.*HU42 1177.*PELDHUHB", account)
+
+
+async def test_the_contacts_of_the_company_share_a_line(monkeypatch: pytest.MonkeyPatch) -> None:
+    from weasyprint import HTML
+
+    shipped = SHIPPED[SALES_INVOICE]
+    context = build_template_context(
+        _document(1, **FULL),
+        format_title=shipped["title"],
+        entity_key=shipped["entity_key"],
+        template_version=1,
+        tenant_id=UUID(int=1),
+        tenant_name="Seller Ltd",
+        language=None,
+        titles={},
+        submittable=True,
+    )
+    row = {"title": "Invoice", "template": document_template(shipped["layout"]), "footer_html": ""}
+    page = await render_format_page(row, context, caller=CALLER)
+    [first, *_] = HTML(string=page).render().pages
+    contacts = [
+        box
+        for box in first._page_box.descendants()
+        if box.element is not None and box.element.get("class") == "print-contact"
+    ]
+    lines = {round(box.position_y) for box in contacts if box.element_tag == "span"}
+    assert len(lines) == 1
+
+
+async def test_a_short_unit_is_not_broken_and_a_long_one_does_not_push_out_the_amounts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    name = "Árvíztűrő tükörfúrógép kiegészítő alkatrészkészlettel, hosszú megnevezéssel"
+    row = {"item": name, "qty": "1", "rate": "1234.56", "amount": "9876543.21", "tax_rate": "27"}
+    row |= {"discount_percent": "12.5", "applied_tax_rate": "27", "reverse_charge": True}
+    more = {"discount_total": "1", "company_email": "x" * 40 + "@example.com"}
+    [[page]] = await _printed(
+        monkeypatch,
+        SALES_INVOICE,
+        "hu",
+        {**DOCUMENT, **more, "lines": [{**row, "uom": "négyzetméter"}, {**row, "uom": "W" * 50}]},
+    )
+    assert " négyzetméter " in page
+    assert page.count("W") == 50
+    assert "W" * 50 not in page
+    assert page.count("9 876 543,21 EUR") == 2
+    # Words beside the amounts give way before the name of the item does.
+    assert "alkatrészkészlettel," in page
 
 
 def _untimed(pages: list[str]) -> list[str]:

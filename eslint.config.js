@@ -27,9 +27,21 @@ const testFiles = [
   "**/test/**/*.{ts,tsx}",
   "**/e2e/**/*.ts",
   "**/e2e-live/**/*.ts",
+  "**/e2e-built/**/*.ts",
   "**/vitest.setup.ts",
 ];
 
+const importMetaEnvMessage =
+  "import.meta.env is undefined in the shared bundles a production app loads, so reading it " +
+  "throws there (issue #622). Use isDevBuild() from @justerp/engine.";
+/** `import.meta.env`, however it is written: plain, behind a cast, or taken apart. */
+const importMetaEnvSelectors = [
+  "MemberExpression[object.type='MetaProperty'][property.name='env']",
+  "MemberExpression[object.type='MetaProperty'][property.value='env']",
+  "MemberExpression[object.expression.type='MetaProperty'][property.name='env']",
+  "VariableDeclarator[init.type='MetaProperty']",
+  "VariableDeclarator[init.expression.type='MetaProperty']",
+];
 const moduleFetchMessage =
   "A bare fetch, XMLHttpRequest or EventSource sends no session token. Use callModuleRoute, " +
   "fetchModuleRoute or sendModuleRequest from @justerp/engine for the module's API.";
@@ -219,6 +231,17 @@ export default tseslint.config(
             message: moduleFetchMessage,
           })),
         ),
+      ],
+    },
+  },
+  {
+    // Issue #622: the packages the shared bundles are built from, and the module frontends.
+    files: ["packages/*/src/**/*.{ts,tsx}", "modules/*/frontend/src/**/*.{ts,tsx}"],
+    ignores: testFiles,
+    rules: {
+      "no-restricted-syntax": [
+        "error",
+        ...importMetaEnvSelectors.map((selector) => ({ selector, message: importMetaEnvMessage })),
       ],
     },
   },

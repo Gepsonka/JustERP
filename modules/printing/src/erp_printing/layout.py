@@ -8,8 +8,9 @@ ordinary Jinja, stored with the format, and the tenant may edit it.
 
 What every template made here keeps to:
 
-- Nothing is calculated. An amount is a stored field of the document, printed
-  with all its digits, and without a currency when the person may not see which.
+- An amount is a stored field of the document, printed with all its digits, and
+  without a currency when the person may not see which. The only calculation is
+  the exact difference of two of them (``less``).
 - A value that is missing, empty or hidden from the person who prints takes its
   label with it; a column no line has is left out.
 - Texts come from ``texts`` (:func:`print_texts`), in the language of the
@@ -23,12 +24,33 @@ from typing import Any, Final, Literal, NotRequired, TypedDict
 
 from erp_core.i18n import DEFAULT_LANGUAGE, fallback_chain, load_module_catalog
 
-__all__ = ["DOCUMENT_CSS", "Field", "Layout", "Lines", "Party", "document_template", "print_texts"]
+__all__ = [
+    "DOCUMENT_CSS",
+    "Address",
+    "Field",
+    "Layout",
+    "Lines",
+    "Party",
+    "Payment",
+    "document_template",
+    "print_texts",
+]
 
 _SHARED: Final = "printing.document."
 
 type Kind = Literal[
-    "text", "option", "date", "money", "number", "percent", "tax_rate", "exchange_rate", "link"
+    "text",
+    "option",
+    "date",
+    "country",
+    "money",
+    "deduction",
+    "base_money",
+    "number",
+    "percent",
+    "tax_rate",
+    "exchange_rate",
+    "link",
 ]
 
 
@@ -40,15 +62,40 @@ class Field(TypedDict):
     kind: NotRequired[Kind]
     #: Jinja: shown only when it holds, besides having a value.
     when: NotRequired[str]
+    #: In a column: the field with the unit, printed beside the number.
+    unit: NotRequired[str]
+    #: Of a ``money`` field: the stored amount that is taken off it.
+    less: NotRequired[str]
+
+
+class Address(TypedDict):
+    """The fields of an address; the place is one line, such as ``1011 Budapest``."""
+
+    street: Sequence[str]
+    postal_code: str
+    city: str
+    country: str
 
 
 class Party(TypedDict):
-    """The customer or supplier; ``fields`` are the lines under the name."""
+    """One side of the document: the name, the address, ``fields`` and ``contact``."""
 
     label: str
     field: str
     kind: NotRequired[Literal["text", "link"]]
+    address: NotRequired[Address]
     fields: NotRequired[Sequence[Field]]
+    #: Fields that need no label, such as an email address; they share a line. Those
+    #: of the company have the whole width, below the head of the page.
+    contact: NotRequired[Sequence[str]]
+
+
+class Payment(TypedDict):
+    """Where to pay; ``when`` is Jinja, as for a :class:`Field`."""
+
+    title: str
+    fields: Sequence[Field]
+    when: str
 
 
 class Lines(TypedDict):
@@ -64,6 +111,9 @@ class Layout(TypedDict):
 
     heading: str
     subheading: NotRequired[str]
+    #: Our own company as the document stores it, for the head of the page. Only a
+    #: draft, which stores none yet, then has the name of the tenant there.
+    company: NotRequired[Party]
     party: NotRequired[Party]
     facts: Sequence[Field]
     lines: NotRequired[Lines]
@@ -73,6 +123,7 @@ class Layout(TypedDict):
     totals: NotRequired[Sequence[Field]]
     #: What follows the totals, such as the amount still due.
     after_totals: NotRequired[Sequence[Field]]
+    payment: NotRequired[Payment]
     notes: NotRequired[Field]
 
 
@@ -88,10 +139,12 @@ DOCUMENT_CSS: Final = """
 .print-document h2 { margin: 6mm 0 1mm; font-size: 10.5pt; }
 .print-document p { margin: 0; }
 .print-letterhead, .print-parties { display: table; width: 100%; table-layout: fixed; }
-.print-letterhead { padding-bottom: 4mm; border-bottom: 1.2pt solid var(--print-accent); }
-.print-half { display: table-cell; vertical-align: top; }
+.print-head { padding-bottom: 4mm; border-bottom: 1.2pt solid var(--print-accent); }
+.print-half { display: table-cell; vertical-align: top; overflow-wrap: anywhere; }
+.print-half + .print-half { padding-left: 6mm; }
 .print-letterhead .print-right { text-align: right; }
 .print-letterhead img { max-width: 60mm; max-height: 18mm; }
+.print-contact { display: inline-block; max-width: 100%; margin-right: 3mm; }
 .print-tenant { font-size: 12pt; font-weight: bold; overflow-wrap: anywhere; }
 .print-number { font-size: 11pt; }
 .print-parties { margin: 5mm 0; }
@@ -107,12 +160,16 @@ DOCUMENT_CSS: Final = """
 .print-lines td { padding: 1.5mm 1.5mm; border-bottom: 0.3pt solid; vertical-align: top; }
 .print-lines th, .print-lines td { text-align: left; overflow-wrap: anywhere; }
 .print-lines .print-value { text-align: right; white-space: nowrap; overflow-wrap: normal; }
+.print-end { break-before: avoid; break-inside: avoid; }
 .print-sums { margin-top: 5mm; break-inside: avoid; }
+.print-lines .print-wrap { white-space: normal; }
+.print-lines .print-long { display: inline-block; width: 26mm; overflow-wrap: anywhere; }
 .print-totals { width: 60%; margin: 4mm 0 0 auto; }
 .print-totals th { padding: 0.8mm 1.5mm; font-weight: normal; text-align: left; }
 .print-totals td { padding: 0.8mm 1.5mm; text-align: right; white-space: nowrap; }
 .print-totals .print-sum th, .print-totals .print-sum td {
   border-top: 0.8pt solid; border-bottom: 0.8pt solid; font-size: 11.5pt; font-weight: bold; }
+.print-payment { margin-top: 6mm; break-inside: avoid; overflow-wrap: anywhere; }
 .print-notes { margin-top: 6mm; white-space: pre-line; overflow-wrap: anywhere; }
 """
 
@@ -166,24 +223,25 @@ _PERCENT: Final = """\
 """
 
 _LETTERHEAD: Final = """\
+<div class="print-head">
 <div class="print-letterhead">
   <div class="print-half">
     {%- if theme.logo|default(none) %}<img src="{{ theme.logo }}" alt="">{% endif %}
-    <p class="print-tenant">{{ tenant.name }}</p>
-    {#- The address, tax number and bank account, once a tenant has them. -#}
-    {%- for line in tenant.details|default([]) %}<p class="print-label">{{ line }}</p>{% endfor %}
-  </div>
+COMPANY  </div>
   <div class="print-half print-right">
     <h1>{{ HEADING }}</h1>
     <p class="print-number">{{ doc.name|default('') }}</p>
 SUBHEADING  </div>
 </div>
+CONTACT</div>
 {%- if doc.docstatus|default(0) == 2 %}
 <p class="print-notice">{{ texts.cancelled_notice }}</p>
 {%- elif doc.docstatus|default(1) == 0 and format.submittable %}
 <p class="print-notice">{{ texts.draft_notice }}</p>
 {%- endif %}
 """
+
+_TENANT: Final = '    <p class="print-tenant">{{ tenant.name }}</p>\n'
 
 _TAXES: Final = """\
 {%- if taxes %}
@@ -219,7 +277,10 @@ _TAXES: Final = """\
 _KINDS: Final[Mapping[str, str]] = {
     "text": "{{{{ {} }}}}",
     "date": "{{{{ {}|format_date }}}}",
+    "country": "{{{{ {}|country_name }}}}",
     "money": "{{{{ money({}) }}}}",
+    "deduction": "{{{{ money(0|minus({})) }}}}",
+    "base_money": "{{{{ {}|format_currency(doc.base_currency) }}}}",
     "number": "{{{{ {}|format_number(none) }}}}",
     "percent": "{{{{ percent({}) }}}}",
     # The title of the linked record, never its id.
@@ -229,11 +290,19 @@ _KINDS: Final[Mapping[str, str]] = {
         " {{{{ doc.base_currency }}}}"
     ),
 }
-#: An exchange rate says something only between two known, different currencies.
+#: These say something only between two known, different currencies.
+_BETWEEN_CURRENCIES: Final = frozenset({"exchange_rate", "base_money"})
 _FOREIGN_CURRENCY: Final = (
     "doc.currency_code|default('') and doc.base_currency|default('')"
     " and doc.currency_code != doc.base_currency"
 )
+#: The words of these may take two lines, to leave room for the first column.
+_WRAPPED: Final = frozenset({"tax_rate"})
+#: A unit with more characters than this is broken, or it would push out the amounts.
+_LONG_UNIT: Final = 16
+#: Notes with more characters or lines may go on over the pages after the totals.
+_LONG_NOTES: Final = 1000
+_MANY_LINES: Final = 10
 #: Kinds that stand on the right in a table.
 _ON_THE_RIGHT: Final = frozenset({"money", "number", "percent", "tax_rate"})
 
@@ -245,6 +314,8 @@ def _written(item: Field, owner: str) -> str:
         return f"{{{{ tax_rate({owner}) }}}}"
     if kind == "option":
         return f"{{{{ (texts.options.{item['field']}|default({{}}))[{value}]|default({value}) }}}}"
+    if "less" in item:
+        value += f"|minus({owner}.{item['less']})"
     return _KINDS[kind].format(value)
 
 
@@ -257,7 +328,7 @@ def _has_value(item: Field, owner: str) -> str:
 def _only_with_a_value(item: Field, text: str) -> str:
     """``text``, when the document has the value of ``item`` and shows it."""
     condition = _has_value(item, "doc")
-    if item.get("kind") == "exchange_rate":
+    if item.get("kind") in _BETWEEN_CURRENCIES:
         condition += f" and {_FOREIGN_CURRENCY}"
     if "when" in item:
         condition += f" and ({item['when']})"
@@ -277,29 +348,82 @@ def _rows(items: Sequence[Field], *, last_is_sum: bool = False) -> str:
     return "".join(rows)
 
 
+def _labelled(items: Sequence[Field]) -> str:
+    """One line for each value: ``Tax number: 12345``."""
+    return "".join(
+        _only_with_a_value(item, f"<p>{{{{ {item['label']} }}}}: {_written(item, 'doc')}</p>")
+        for item in items
+    )
+
+
+def _in_one_line(fields: Sequence[str], css: str = "") -> str:
+    """The values the document has of ``fields``; with ``css`` each stays in one piece."""
+    values = ", ".join(f"doc.{field}|default('')" for field in fields)
+    line = "{{ values|join(' ') }}"
+    if css:
+        line = (
+            f'{{% for value in values %}}<span class="{css}">{{{{ value }}}}</span> {{% endfor %}}'
+        )
+    return (
+        f"{{%- set values = [{values}]|select|list %}}\n"
+        f"{{%- if values %}}<p>{line}</p>{{% endif %}}\n"
+    )
+
+
+def _side(party: Party, *, css: str) -> str:
+    """One side of the document; a value it lacks leaves no gap."""
+    name: Field = {
+        "label": party["label"],
+        "field": party["field"],
+        "kind": party.get("kind", "text"),
+    }
+    parts = [
+        _only_with_a_value(
+            name,
+            f'<p class="print-label">{{{{ {party["label"]} }}}}</p>\n'
+            f'<p class="{css}">{_written(name, "doc")}</p>',
+        )
+    ]
+    if "address" in party:
+        address = party["address"]
+        country: Field = {"label": "", "field": address["country"], "kind": "country"}
+        parts += [_in_one_line([field]) for field in address["street"]]
+        parts.append(_in_one_line([address["postal_code"], address["city"]]))
+        parts.append(_only_with_a_value(country, f"<p>{_written(country, 'doc')}</p>"))
+    parts.append(_labelled(party.get("fields", ())))
+    return "".join(parts)
+
+
+def _contact(party: Party) -> str:
+    return _in_one_line(party["contact"], "print-contact") if "contact" in party else ""
+
+
 def _letterhead(layout: Layout) -> str:
     below = f"    <p>{{{{ {layout['subheading']} }}}}</p>\n" if "subheading" in layout else ""
-    return _LETTERHEAD.replace("SUBHEADING", below).replace("HEADING", layout["heading"])
+    company, contact = _TENANT, ""
+    if "company" in layout:
+        # Never the name of today on an invoice that was issued under another one.
+        company = (
+            f"{{%- if doc.docstatus|default(1) == 0 %}}\n{_TENANT}{{%- else %}}\n"
+            f"{_side(layout['company'], css='print-tenant')}{{%- endif %}}\n"
+        )
+        contact = (
+            "{%- if doc.docstatus|default(1) != 0 %}\n"
+            f"{_contact(layout['company'])}{{%- endif %}}\n"
+        )
+    return (
+        _LETTERHEAD.replace("COMPANY", company)
+        .replace("CONTACT", contact)
+        .replace("SUBHEADING", below)
+        .replace("HEADING", layout["heading"])
+    )
 
 
 def _parties(layout: Layout) -> str:
     """The other party on the left, the facts of the document on the right."""
     who = ""
-    party = layout.get("party")
-    if party is not None:
-        name: Field = {
-            "label": party["label"],
-            "field": party["field"],
-            "kind": party.get("kind", "text"),
-        }
-        who = _only_with_a_value(
-            name,
-            f'<p class="print-label">{{{{ {party["label"]} }}}}</p>\n'
-            f'<p class="print-name">{_written(name, "doc")}</p>',
-        ) + "".join(
-            _only_with_a_value(item, f"<p>{{{{ {item['label']} }}}}: {_written(item, 'doc')}</p>")
-            for item in party.get("fields", ())
-        )
+    if "party" in layout:
+        who = _side(layout["party"], css="print-name") + _contact(layout["party"])
     return (
         f'<div class="print-parties">\n<div class="print-half">\n{who}</div>\n'
         '<div class="print-half"><table class="print-facts"><tbody>\n'
@@ -309,7 +433,9 @@ def _parties(layout: Layout) -> str:
 
 def _lines(table: Lines) -> str:
     """The child table, with a column for every field at least one line shows."""
-    shown, head, cells = [], [], []
+    shown: list[str] = []
+    head: list[str] = []
+    cells: list[str] = []
     for item in table["columns"]:
         name = f"has_{item['field']}"
         condition = f"lines|selectattr('{item['field']}', 'defined')|list|length > 0"
@@ -319,12 +445,23 @@ def _lines(table: Lines) -> str:
         if "when" in item:
             condition = f"{item['when']} and {condition}"
         shown.append(f"{{%- set {name} = {condition} %}}\n")
-        css = ' class="print-value"' if item.get("kind") in _ON_THE_RIGHT else ""
+        classes = ["print-value"] if item.get("kind") in _ON_THE_RIGHT else []
+        css = f' class="{" ".join(classes)}"' if classes else ""
+        if "unit" in item or item.get("kind") in _WRAPPED:
+            classes.append("print-wrap")
+        cell_css = f' class="{" ".join(classes)}"' if classes else ""
         head.append(f"{{%- if {name} %}}<th{css}>{{{{ {item['label']} }}}}</th>{{% endif %}}\n")
         value = _written(item, "line")
         if item.get("kind") != "tax_rate":
             value = f"{{% if {_has_value(item, 'line')} %}}{value}{{% endif %}}"
-        cells.append(f"{{%- if {name} %}}<td{css}>{value}</td>{{% endif %}}\n")
+        if "unit" in item:
+            unit = f"line.{item['unit']}"
+            css = f'{{% if {unit}|length > {_LONG_UNIT} %}} class="print-long"{{% endif %}}'
+            value += (
+                f"{{% if {unit}|default('', true) %}}"
+                f" <span{css}>{{{{ {unit} }}}}</span>{{% endif %}}"
+            )
+        cells.append(f"{{%- if {name} %}}<td{cell_css}>{value}</td>{{% endif %}}\n")
     title = f"<h2>{{{{ {table['title']} }}}}</h2>\n" if "title" in table else ""
     return (
         f"{{%- set lines = doc.{table['field']}|default([]) or [] %}}\n"
@@ -333,6 +470,31 @@ def _lines(table: Lines) -> str:
         f"<thead><tr>\n{''.join(head)}</tr></thead>\n<tbody>\n"
         f"{{%- for line in lines %}}\n<tr>\n{''.join(cells)}</tr>\n{{%- endfor %}}\n"
         "</tbody></table>\n{%- endif %}\n"
+    )
+
+
+def _payment(payment: Payment) -> str:
+    """Where to pay, in one piece; nothing when the document names no account."""
+    some = " or ".join(_has_value(item, "doc") for item in payment["fields"])
+    return (
+        f"{{%- if ({payment['when']}) and ({some}) %}}\n"
+        f'<div class="print-payment"><h2>{{{{ {payment["title"]} }}}}</h2>\n'
+        f"{_labelled(payment['fields'])}</div>\n{{%- endif %}}\n"
+    )
+
+
+def _notes(notes: Field) -> str:
+    """The notes, and the end of the ``print-end`` that short ones still belong to."""
+    text = f"doc.{notes['field']}|default('', true)"
+    shown = _only_with_a_value(
+        notes,
+        f'<h2>{{{{ {notes["label"]} }}}}</h2>\n<p class="print-notes">{_written(notes, "doc")}</p>',
+    )
+    return (
+        f"{{%- set long_notes = {text}|length > {_LONG_NOTES}"
+        f" or ({text}).splitlines()|length > {_MANY_LINES} %}}\n"
+        f"{{%- if long_notes %}}</div>{{% endif %}}\n{shown}"
+        "{%- if not long_notes %}</div>{% endif %}\n"
     )
 
 
@@ -354,20 +516,17 @@ def document_template(layout: Layout) -> str:
     totals = _rows(layout.get("totals", ()), last_is_sum=True) + _rows(
         layout.get("after_totals", ())
     )
+    # On the last page the last line of the document comes along, so that what is
+    # left over never stands there alone.
+    parts.append('<div class="print-end">\n')
     if totals or taxes is not None:
         parts.append('<div class="print-sums">\n')
         if taxes is not None:
             parts.append(_TAXES)
         parts.append(f'<table class="print-totals"><tbody>\n{totals}</tbody></table>\n</div>\n')
-    if "notes" in layout:
-        notes = layout["notes"]
-        parts.append(
-            _only_with_a_value(
-                notes,
-                f"<h2>{{{{ {notes['label']} }}}}</h2>\n"
-                f'<p class="print-notes">{_written(notes, "doc")}</p>',
-            )
-        )
+    if "payment" in layout:
+        parts.append(_payment(layout["payment"]))
+    parts.append(_notes(layout["notes"]) if "notes" in layout else "</div>\n")
     parts.append("</div>\n")
     return "".join(parts)
 

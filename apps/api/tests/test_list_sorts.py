@@ -182,7 +182,8 @@ async def test_the_lists_of_a_status_and_of_own_documents_read_their_index(
             schema, table = entities[entity][0].split(".")
             connection = engine.tx.connection.unscoped
             async with _rolled_back(connection):
-                # In an almost empty table it costs the same, so either could be in the plan.
+                # It gives the order too. Which of the two is cheaper depends on their sizes,
+                # so on the rows other suites left or deleted (issue #606).
                 general = bounded_identifier(f"ix_{table}_tenant_id_modified")
                 await connection.execute(f'DROP INDEX "{schema}"."{general}"')
                 plan = await index_plan(connection, query)

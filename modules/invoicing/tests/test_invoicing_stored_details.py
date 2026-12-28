@@ -165,14 +165,26 @@ async def test_an_amendment_keeps_the_customer_and_takes_the_company_fresh(
     assert (await _read(app, SALES, invoice["id"]))["company_city"] == "Budapest"
 
 
-async def test_without_a_company_the_invoice_still_submits(
+async def test_without_a_company_the_invoice_has_the_name_of_the_workspace(
     invoicing_tenants: dict[str, Any],
 ) -> None:
     app = app_for(invoicing_tenants["users"]["admin"], ("Tenant Admin",))
+    admin = await connect_admin()
+    try:
+        name = await admin.fetchval(
+            "SELECT name FROM core.tenant WHERE id = $1", invoicing_tenants["tenant_id"]
+        )
+        invoice = await _submitted(app, SALES, await seed_invoice(app, SALES, lines=LINES))
+        await admin.execute(
+            "UPDATE core.tenant SET name = 'Renamed' WHERE id = $1",
+            invoicing_tenants["tenant_id"],
+        )
+    finally:
+        await admin.close()
 
-    invoice = await _submitted(app, SALES, await seed_invoice(app, SALES, lines=LINES))
-
-    assert set(_copy(invoice).values()) == {None}
+    stored = _copy(await _read(app, SALES, invoice["id"]))
+    assert stored.pop("company_name") == name != "Renamed"
+    assert set(stored.values()) == {None}
 
 
 async def test_a_deleted_company_is_not_the_one_on_the_invoice(

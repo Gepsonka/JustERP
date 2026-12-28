@@ -1,3 +1,9 @@
+import {
+  ModuleTexts,
+  registerModuleCatalogs,
+  resetModuleCatalogs,
+  type CatalogLoader,
+} from "@justerp/engine";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -16,6 +22,10 @@ import {
   type Call,
 } from "./testkit.js";
 
+const labelTexts = import.meta.glob("../../src/erp_labels/i18n/*.json") as Record<
+  string,
+  CatalogLoader
+>;
 const API = "/api/v1/m/labels";
 const META = "GET /api/v1/meta/labels.LabelTemplate";
 const DETAIL = {
@@ -345,5 +355,30 @@ describe("label templates", () => {
     await act(async () => {});
     expect(screen.queryByRole("button", { name: "New template" })).toBeNull();
     expect(screen.queryByRole("button", { name: /Copy/ })).toBeNull();
+  });
+});
+
+describe("a copy of a template without the module's texts", () => {
+  afterEach(() => {
+    resetModuleCatalogs();
+    registerModuleCatalogs("labels", labelTexts);
+  });
+
+  it("is never offered a key as its title", async () => {
+    // As after the wait for a file that never came: the key stands where the text would.
+    resetModuleCatalogs();
+    registerModuleCatalogs("labels", { "./en.json": () => Promise.resolve({}) });
+    serve(api());
+    show(
+      // As in the app: the page opens once it has waited for the texts.
+      <ModuleTexts module="labels">
+        <TemplateEditorPage />
+      </ModuleTexts>,
+      "/labels/templates/new?from=stock.item",
+      "/labels/templates/:templateKey",
+    );
+
+    const title = await screen.findByRole("textbox", { name: "labels.editor.title" });
+    expect(title).toHaveValue(TEMPLATE.title.en);
   });
 });

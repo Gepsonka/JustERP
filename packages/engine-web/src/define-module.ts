@@ -34,8 +34,11 @@ export interface WidgetProps {
    * Write another field of the form, for a value that brings others along,
    * such as a customer and their address. Only the form passes it: a widget in
    * a table row or outside a form has none.
+   *
+   * With `unknown`, the value is still to come: a save before then leaves the
+   * field out, and the server decides. The next value for the field ends that.
    */
-  setFormValue?: (field: string, value: unknown) => void;
+  setFormValue?: (field: string, value: unknown, options?: { unknown?: boolean }) => void;
   /** Active app language for locale-aware widgets (not the browser default). */
   locale?: string;
 }
