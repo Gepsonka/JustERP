@@ -250,6 +250,9 @@ async def test_the_worker_waits_and_the_running_job_runs_again_uncounted(
                 assert world.proxy.asked > asked + 3
             assert caplog.text.count("the database is away") == 1
             assert "the database is back" not in caplog.text
+            if outage_kind == "password refused":
+                # The connections broke first, which alone would not say why.
+                assert "password authentication failed" in caplog.text
             await world.proxy.open()
         await _until(world.is_done)
         await _until(world.is_ready)
@@ -720,6 +723,54 @@ def test_an_outage_is_found_behind_another_error() -> None:
     assert was_cut_off(error)
     assert issubclass(DatabaseAwayError, OSError)
     assert not issubclass(NoFreeConnectionError, DatabaseAwayError)
+
+
+def test_each_kind_of_reason_is_logged_once_in_an_outage(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A password that is changed shows only when a loop connects again."""
+    link = Database().link("scheduler", asyncio.Event())
+
+    def outage_with(*errors: Exception) -> list[str]:
+        caplog.clear()
+        for error in errors:
+            link.lost(error)
+        link.reached()
+        return [record.getMessage() for record in caplog.records]
+
+    closed = DatabaseAwayError("the connection was closed")
+    refused = asyncpg.InvalidPasswordError("password authentication failed")
+    for _ in range(2):  # the next outage starts anew
+        first, second, back = outage_with(closed, closed, refused, closed, refused)
+        assert first.startswith("the database is away")
+        assert "the connection was closed" in first
+        assert second.startswith("the database is still away, says the scheduler")
+        assert "password authentication failed" in second
+        assert back.startswith("the database is back")
+
+
+@pytest.mark.parametrize("kind", ["job", "detached"])
+async def test_the_log_has_the_error_that_cut_a_job_short(
+    world: World, caplog: pytest.LogCaptureFixture, kind: str
+) -> None:
+    """A job that writes in a transaction it made read-only has lost no connection."""
+    runs: list[str] = []
+
+    async def work(connection: Any) -> None:
+        runs.append("run")
+        if len(runs) == 1:
+            raise asyncpg.ReadOnlySQLTransactionError("cannot execute UPDATE in a test")
+
+    await world.enqueue(_register(world, kind, work))
+    async with world.working(lease_seconds=5):
+        await _until(world.is_done)
+
+    assert runs == ["run", "run"]
+    (line,) = [text for text in caplog.messages if "this was no attempt" in text]
+    assert "job t487.job" in line
+    assert line.count("was cut short by the database (ReadOnlySQLTransactionError") == 1
+    assert line.count("cut short") == 1
+    assert "cannot execute UPDATE in a test" in line
 
 
 async def test_the_health_routes_answer_only_what_they_know() -> None:

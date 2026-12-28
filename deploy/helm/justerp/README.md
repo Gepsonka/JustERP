@@ -172,9 +172,10 @@ when that is more.
 ## Worker health
 
 Each worker pod answers `/health` and `/ready` on port 8004. While the database
-is away the pods wait, not ready, and go on by themselves; so do not add a
-liveness probe on `/ready`. A pod that a job blocks for five minutes ends
-itself, and Kubernetes restarts its container.
+is away the pods wait, not ready, and go on by themselves; so no liveness
+probe asks `/ready`. A pod that a job blocks for five minutes ends itself, and
+Kubernetes restarts its container. One that hangs so that it can't even do that
+is restarted by the liveness probe on `/health` after ten minutes.
 
 ## Logs
 

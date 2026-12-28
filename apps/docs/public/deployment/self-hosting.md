@@ -282,7 +282,9 @@ of it.
 
 A faulty job can block the whole worker. After five minutes the worker logs the
 job's name and ends itself with an error, so whatever runs it must start it
-again. The compose files do that with `restart: on-failure`.
+again. The compose files do that with `restart: on-failure`. In rare cases, such as a
+deadlock in a library, the worker can't end itself. Then its container stays `unhealthy`,
+and Compose does nothing about it: restart it with `docker compose restart worker`.
 
 ## Stopping the worker
 

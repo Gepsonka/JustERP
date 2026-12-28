@@ -99,8 +99,17 @@ spec:
             - name: health
               containerPort: 8004
               protocol: TCP
-          {{- /* Not ready while the database is away. No livenessProbe: the worker
-          waits for the database, and ends itself when a job blocks it. */}}
+          {{- /* A worker that a job blocks ends itself after five minutes and says why.
+          The probe is for one that cannot, so it waits longer. It never asks /ready:
+          a worker waits for a database that is away. */}}
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: health
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 20
+          {{- /* Not ready while the database is away. */}}
           readinessProbe:
             httpGet:
               path: /ready

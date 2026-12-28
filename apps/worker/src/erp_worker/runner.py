@@ -241,7 +241,12 @@ class _Loss:
     def pass_on(self, exc: BaseException, name: str) -> None:
         """Raise :class:`DatabaseAwayError` if that ended the attempt and does not count."""
         if not self._counts and self._explains(exc):
-            raise DatabaseAwayError(f"{name} lost its database connection") from exc
+            # The error itself: it may be the job's own, such as a write in a
+            # transaction that the job made read-only.
+            known = isinstance(exc, DatabaseAwayError) and exc.__cause__
+            raise DatabaseAwayError(
+                f"{name} was cut short by the database ({error_text(known or exc)})"
+            ) from exc
 
     def _explains(self, exc: BaseException) -> bool:
         """Whether ``exc`` comes from a lost connection, and not from the handler."""
