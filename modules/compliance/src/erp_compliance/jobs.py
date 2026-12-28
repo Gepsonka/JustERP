@@ -157,10 +157,7 @@ async def erase_kept_records(ctx: Any) -> dict[str, Any]:
             break
         try:
             async with ctx.transaction() as tx:
-                run = await compliance_tables.get_run(
-                    tx.connection, tenant_id=tenant_id, run_id=run_id
-                )
-                planned = await kept.plan(_engine(tx.connection, tenant_id, run), run)
+                planned = await _plan(tx.connection, tenant_id, run_id)
         except Exception as exc:  # noqa: BLE001 logged, without its text
             # The next run is about somebody else; this one is tried again tomorrow.
             logger.error(  # noqa: TRY400 see _kind
@@ -176,6 +173,15 @@ async def erase_kept_records(ctx: Any) -> dict[str, Any]:
         erased += await erase(*halves.popleft())
     failed.update(UUID(str(planned.run["id"])) for planned, _ in halves)
     return {"records_erased": erased, "runs_failed": len(failed)}
+
+
+async def _plan(connection: Any, tenant_id: UUID, run_id: UUID) -> kept.Plan:
+    run = await compliance_tables.get_run(connection, tenant_id=tenant_id, run_id=run_id)
+    engine = _engine(connection, tenant_id, run)
+    planned = await kept.plan(engine, run)
+    if not planned.parts and not run["result"]["kept_rows"]:
+        await kept.settle(engine, planned)
+    return planned
 
 
 def _kind(exc: Exception) -> str:

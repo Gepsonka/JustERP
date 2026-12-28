@@ -307,6 +307,32 @@ async def test_a_record_that_always_fails_holds_up_no_other(
     assert len(done["erased_later"][PERSON]) == 5
 
 
+@pytest.mark.parametrize("kind", ["entity", "document"])
+async def test_a_record_that_the_run_emptied_and_was_issued_later_is_somebody_elses(
+    world: dict[str, Any],
+    day: Callable[[date], None],
+    monkeypatch: pytest.MonkeyPatch,
+    kind: str,
+) -> None:
+    """Nothing in such a run names a person, so only the ids of the kept records count."""
+    kept_person = await _person(world, "PRS-1")
+    draft = await _person(world, "PRS-2", issued=False)
+    for person in (kept_person, draft):
+        about = {} if kind == "entity" else {"document_id": str(person)}
+        await _run(world, kind=kind, **about)
+    await world["admin"].execute(
+        "UPDATE t71.person SET email = 'otto@example.com', docstatus = 1 WHERE id = $1", draft
+    )
+
+    day(date(2031, 1, 1))
+    erased = (await _daily_job(world, monkeypatch))["records_erased"]
+
+    assert (await _state(world, kept_person))["email"] is None
+    assert (await _state(world, draft))["email"] == "otto@example.com"
+    # Both runs on the record type kept the first person.
+    assert erased == (2 if kind == "entity" else 1)
+
+
 async def test_two_jobs_at_once_erase_and_count_each_record_once(
     world: dict[str, Any], day: Callable[[date], None], monkeypatch: pytest.MonkeyPatch
 ) -> None:

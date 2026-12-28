@@ -14,7 +14,7 @@ from uuid import UUID
 
 from erp_compliance import common
 
-__all__ = ["deleted_rows", "removed_rows", "rows_of", "same_values"]
+__all__ = ["deleted_rows", "removed_rows", "rows_of", "same_values", "with_values"]
 
 
 async def deleted_rows(
@@ -97,6 +97,23 @@ async def same_values(
         common.REDACTED_TEXT,
     )
     return {row["id"] for row in rows}
+
+
+async def with_values(
+    engine: common.EngineHandle, entity_key: str, columns: Collection[str], *, ids: Collection[UUID]
+) -> int:
+    """How many of ``ids`` have a value in one of the columns that nobody erased."""
+    if not columns or not ids:
+        return 0
+    some = " OR ".join(f"{common.qi(name)} NOT IN ('', $3)" for name in sorted(columns))
+    count = await engine.tx.connection.fetchval(
+        f"SELECT count(*) FROM {_quoted((await _stored(engine, entity_key)).table)}"  # noqa: S608
+        f" WHERE tenant_id = $1 AND id = ANY($2::uuid[]) AND ({some})",
+        engine.tenant_id,
+        list(ids),
+        common.REDACTED_TEXT,
+    )
+    return int(count)
 
 
 def _quoted(table: str) -> str:

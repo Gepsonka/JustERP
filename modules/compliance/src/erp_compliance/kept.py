@@ -1,9 +1,10 @@
 """The end of an anonymization: records that had to be kept for a time (issue #527).
 
 A run leaves issued records as they are while the law makes the company keep
-them. The scheduled job comes back to them: :func:`plan` finds what is due, and
+them. The scheduled job comes back to them: :func:`plan` finds what is due,
 :func:`erase_part` erases some of it. A customer can have more invoices than one
-night has time for, so each part has a transaction of its own.
+night has time for, so each part has a transaction of its own. The job also comes
+back while a draft still shows the person: issued, it is a record to erase later.
 
 Erasing is final. So a record is only due if the run kept it, or if it names the
 person today, and a draft only goes if it clearly shows what a record that goes
@@ -23,7 +24,7 @@ from erp_core.sdk import lock_records
 from erp_compliance import anonymize, common, copies, linked
 from erp_compliance import tables as compliance_tables
 
-__all__ = ["PORTION", "Plan", "erase_part", "plan"]
+__all__ = ["PORTION", "Plan", "erase_part", "plan", "settle"]
 
 #: Most kept records that one transaction erases.
 PORTION: Final = 500
@@ -64,8 +65,10 @@ async def plan(engine: common.EngineHandle, run: Mapping[str, Any]) -> Plan:
         for item, record in records.items()
         if record.until < now and item not in done.get(entity, ())
     )
-    # First: nobody comes back for them once the last record is erased.
-    removed = sorted(await _removed_since(engine, run, done)) if due else []
+    # First: nobody comes back for them once the last record is erased. Without a
+    # kept record, the job came for a draft, which may be one of them by now.
+    look = due or not run["result"]["kept_rows"]
+    removed = sorted(await _removed_since(engine, run, done)) if look else []
     return Plan(
         run=run,
         issued=issued,
@@ -109,6 +112,16 @@ async def erase_part(engine: common.EngineHandle, planned: Plan, part: Sequence[
         erased = sum(len(ids) for ids in records.values())
     await _store(engine, planned, result, done)
     return erased
+
+
+async def settle(engine: common.EngineHandle, planned: Plan) -> None:
+    """Write down whether the job has to come back for a run with nothing to erase."""
+    result = await compliance_tables.lock_result(
+        engine.tx.connection,
+        tenant_id=engine.tenant_id,
+        run_id=UUID(str(planned.run["id"])),
+    )
+    await _store(engine, planned, result, _erased(result))
 
 
 def _candidates(planned: Plan, part: Sequence[Record]) -> _Ids:
@@ -215,15 +228,21 @@ async def _store(
         counts = result["entities"].setdefault(entity, {"rows": 0})
         counts |= {"kept": copies.named(left), "kept_rows": len(left)}
         waiting += len(left)
+    result["open_drafts"] = 0
     if not waiting:
-        # Nobody comes back after this, so look for what was issued meanwhile.
+        # Nobody comes back after this, so look for what happened meanwhile.
+        found = await _found_now(engine, planned.run)
+        issued = await copies.issued_records(engine, found)
         waiting = sum(
-            item not in done.get(entity, ())
-            for entity, records in (
-                await copies.issued_records(engine, await _found_now(engine, planned.run))
-            ).items()
-            for item in records
+            item not in done.get(entity, ()) for entity in issued for item in issued[entity]
         )
+        for entity, ids in found.items():
+            result["open_drafts"] += await linked.with_values(
+                engine,
+                entity,
+                await copies.identifying_fields(engine, entity),
+                ids=ids - issued.get(entity, {}).keys(),
+            )
     # Otherwise the records of a module that is switched off may still wait.
     if waiting or not await copies.modules_off(engine):
         result["kept_rows"] = waiting

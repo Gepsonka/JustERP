@@ -15,6 +15,7 @@ from uuid import UUID, uuid4
 
 import pytest
 import pytest_asyncio
+from erp_compliance.tables import runs_with_kept_records
 from erp_core.modules.features import invalidate_feature_cache
 from erp_core.testing import clear_module_enabled_cache
 from invoicing_helpers import (
@@ -574,6 +575,70 @@ async def test_a_correction_issued_while_the_job_works_has_its_turn_the_next_nig
     monkeypatch.setattr(kept, "plan", real)
     assert await _daily_job(tenant_id) == {"records_erased": 1, "runs_failed": 0}
     assert _copy(await _get(app, SALES, correction["id"])) == EMPTY
+
+
+@pytest.mark.parametrize("deleted", [False, True])
+async def test_the_job_comes_back_for_a_draft_that_still_shows_the_person(
+    world: dict[str, Any], deleted: bool
+) -> None:
+    """A corrected name and address: it stays with the erased invoice, but not for ever."""
+    app, customer, tenant_id = world["app"], world["customer"], world["tenant_id"]
+    old = await _issued(app, customer, posting_date=OLD_DATE)
+    await _anonymize(app, CUSTOMER, customer["id"])
+    corrected = {"customer": "Éva Example", "tax_number": "TAX-9", "party_address_line1": "New 1"}
+    draft = await _amended(app, old)
+    draft = (await patch_doc(app, SALES, draft, corrected | {"customer_id": customer["id"]})).json()
+    await _keep_for(app, 1)
+    assert await _daily_job(tenant_id) == {"records_erased": 1, "runs_failed": 0}
+    assert await _daily_job(tenant_id) == {"records_erased": 0, "runs_failed": 0}
+    assert (await _get(app, SALES, draft["id"]))["customer"] == "Éva Example"
+
+    if deleted:
+        await _deleted(app, draft)
+    else:
+        assert (await submit_doc(app, SALES, draft)).status_code == 200
+        await _keep_for(app, 3)
+        assert await _daily_job(tenant_id) == {"records_erased": 0, "runs_failed": 0}
+        assert (await _get(app, SALES, draft["id"]))["customer"] == "Éva Example"
+        await _keep_for(app, 1)
+    assert await _daily_job(tenant_id) == {"records_erased": 1, "runs_failed": 0}
+
+    assert "Example" not in await _history(draft["id"])
+    if not deleted:
+        assert (await _get(app, SALES, draft["id"]))["customer"] == REDACTED
+    assert await _unfinished(tenant_id) == 0
+
+
+async def _unfinished(tenant_id: UUID) -> int:
+    """How many runs the daily job still looks at."""
+    admin = await connect_admin()
+    try:
+        return len(await runs_with_kept_records(admin, tenant_id=tenant_id))
+    finally:
+        await admin.close()
+
+
+async def test_the_job_is_done_with_a_run_once_no_draft_shows_the_person(
+    world: dict[str, Any],
+) -> None:
+    app, customer, tenant_id = world["app"], world["customer"], world["tenant_id"]
+    old = await _issued(app, customer, posting_date=OLD_DATE)
+    await _invoice(app, customer)  # The run empties it.
+    await _anonymize(app, CUSTOMER, customer["id"])
+    draft = await _amended(app, old)
+    other = {"customer": "Anna Other", "tax_number": "TAX-2", "party_address_line1": "New 1"}
+    changed = await patch_doc(app, SALES, draft, other | {"customer_id": customer["id"]})
+    await _keep_for(app, 1)
+    await _daily_job(tenant_id)
+    assert await _unfinished(tenant_id) == 1
+
+    anna = await create_doc(app, CUSTOMER, {"customer_name": "Anna Other", "kind": "Person"})
+    moved = await patch_doc(app, SALES, changed.json(), other | {"customer_id": anna["id"]})
+    assert moved.status_code == 200, moved.text
+    assert await _daily_job(tenant_id) == {"records_erased": 0, "runs_failed": 0}
+
+    assert await _unfinished(tenant_id) == 0
+    assert (await _get(app, SALES, draft["id"]))["customer"] == "Anna Other"
 
 
 @pytest.mark.parametrize("issued", [False, True])

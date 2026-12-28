@@ -618,10 +618,11 @@ async def update_result(
 
 
 async def runs_with_kept_records(connection: Any, *, tenant_id: UUID) -> list[UUID]:
-    """Finished runs that still have to come back to records, oldest first."""
+    """Finished runs that still have to come back to records or drafts, oldest first."""
     rows = await connection.fetch(
         "SELECT id FROM compliance.anonymization_run WHERE tenant_id = $1 AND status = 'done'"
-        " AND (result ->> 'kept_rows')::int > 0 ORDER BY finished_at, id",
+        " AND ((result ->> 'kept_rows')::int > 0 OR (result ->> 'open_drafts')::int > 0)"
+        " ORDER BY finished_at, id",
         tenant_id,
     )
     return [row["id"] for row in rows]

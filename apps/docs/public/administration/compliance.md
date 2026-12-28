@@ -158,9 +158,11 @@ So a draft can keep a name or an address longer:
   postal code, country or second address line is not enough,
 - one that names no record of the person any more.
 
-If no kept invoice of the person is left, the job does not come back. Look for such drafts in
-the invoice list, and delete them or choose them with the document scope. A
-draft that the run emptied and that you then made out to another record is never touched.
+The job comes back every night as long as such a draft names the record of the person. If you
+issue the draft, the invoice loses the copy when its own time is over. If you delete the
+draft, its history goes the next night. To erase a draft at once, choose it with the document
+scope. A draft that the run emptied and that you then made out to
+another record is never touched.
 
 **What a kept invoice shows, and where.** The invoice keeps its copy, so its own page,
 the invoice list and the data-subject export show it. The customer record,
