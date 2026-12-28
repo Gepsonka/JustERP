@@ -329,8 +329,8 @@ async def test_one_failing_run_does_not_hold_up_the_others(
 
     monkeypatch.setattr(anonymize, "erase", fails_for_the_first)
     assert await _daily_job(world, monkeypatch) == {"records_erased": 1, "runs_failed": 1}
-    # The log names the run and the kind of error, not what the message quotes.
-    assert "stay for now (RuntimeError)" in caplog.text
+    # The log names the run, the kind of error and its place, not what the message quotes.
+    assert "stays for now: RuntimeError in fails_for_the_first" in caplog.text
     assert "now@example.com" not in caplog.text
     assert (await _state(world, first))["email"] == "now@example.com"
     assert (await _state(world, second))["email"] is None
