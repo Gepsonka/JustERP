@@ -52,6 +52,7 @@ __all__ = [
     "export_scope",
     "hold_off_erasure",
     "linked_types",
+    "plain_cell",
     "read_at_once",
     "row_rule",
     "safe_cell",
@@ -310,11 +311,21 @@ def safe_cell(text: str) -> str:
     """``text`` for a spreadsheet cell: a quote in front of what would run as a formula.
 
     Negative numbers stay numbers, so that a column of amounts can be added up.
+    A text that has quotes before a formula gets one more, for :func:`plain_cell`.
     """
+    return f"'{text}" if _needs_quote(text.lstrip("'")) else text
+
+
+def plain_cell(text: str) -> str:
+    """What :func:`safe_cell` made ``text`` from (since SDK 1.24.0)."""
+    return text[1:] if text.startswith("'") and _needs_quote(text.lstrip("'")) else text
+
+
+def _needs_quote(text: str) -> bool:
     if text.lstrip(_BLANKS).startswith(_FORMULA_STARTS) and not _NEGATIVE_NUMBER.fullmatch(text):
-        return f"'{text}"
+        return True
     # A tab or line break in front moves the text into another cell in some programs.
-    return f"'{text}" if text.startswith(("\t", "\r")) else text
+    return text.startswith(("\t", "\r"))
 
 
 #: Files and erasure lock the row that says the tenant has the module. It is
