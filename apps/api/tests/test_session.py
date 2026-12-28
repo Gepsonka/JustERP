@@ -298,10 +298,18 @@ async def test_list_tenants_returns_memberships_with_current_flag(
             str(session_seed["tenant_b"]),
         }
         for row in body:
-            assert set(row) == {"id", "name", "slug", "current", "default_company_id"}
+            assert set(row) == {
+                "id",
+                "name",
+                "slug",
+                "current",
+                "default_company_id",
+                "time_zone",
+            }
             assert row["name"].startswith("Session5 ")
             assert row["current"] == (row["id"] == str(session_seed["tenant_a"]))
             assert row["default_company_id"] is None
+            assert row["time_zone"] is None
 
 
 async def test_list_tenants_reports_default_company(
