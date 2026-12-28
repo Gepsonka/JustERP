@@ -27,3 +27,10 @@ navigation:
     icon: Webhook
     entity: webhooks.WebhookSubscription
     section: Core
+settings:
+  - name: JUSTERP_WEBHOOK_SECRET_KEY
+    description: >-
+      encrypts the signing secrets of webhooks, which don't work without it; make one with
+      `openssl rand -base64 32 | tr '+/' '-_'`
+i18n:
+  languages: [hu]

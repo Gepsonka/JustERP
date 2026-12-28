@@ -10,7 +10,7 @@ from typing import Any, Final
 from uuid import UUID
 
 import pytest
-import yaml
+from erp_core.definitions.loader import load_definitions, module_folders
 from erp_invoicing.fixtures import DEFAULT_FORMATS as INVOICING
 from erp_payments.fixtures import DEFAULT_FORMATS as PAYMENTS
 from erp_printing.layout import document_template, print_texts
@@ -66,11 +66,10 @@ REVERSE: Final = _tax(
 
 
 def _fields(entity_key: str) -> dict[str, dict[str, Any]]:
-    module, name = entity_key.split(".")
-    for path in (MODULES / module / "metadata" / "entities").glob("*.yaml"):
-        entity = yaml.safe_load(path.read_text(encoding="utf-8"))
-        if entity["entity"] == name:
-            return {field["name"]: field for field in entity["fields"]}
+    module = entity_key.partition(".")[0]
+    for shipped in load_definitions(module_folders(module, MODULES / module)).entities:
+        if shipped.definition.key == entity_key:
+            return {field["name"]: field for field in shipped.definition.to_json()["fields"]}
     raise AssertionError(f"no entity {entity_key}")
 
 
