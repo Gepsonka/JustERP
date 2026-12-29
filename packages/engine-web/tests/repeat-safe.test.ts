@@ -9,6 +9,7 @@ import {
   RepeatSafeUpdate,
   RepeatSafeWrite,
   StillUnanswered,
+  WentThroughOutOfSight,
 } from "../src/repeat-safe.js";
 import type { RecordRef } from "../src/types.js";
 
@@ -257,6 +258,88 @@ describe("a question that is open", () => {
     await expect(write.run("a")).rejects.toBe(LOST);
     await expect(write.run("b")).rejects.toBeInstanceOf(StillUnanswered);
     expect(await write.run("b")).toEqual({ answer: 1, earlier: "a" });
+  });
+});
+
+describe("a write that went through, with its record out of sight", () => {
+  const refusal = () => new ApiError(404, "gone", { details: { went_through: true } });
+  const used = () =>
+    new ApiError(422, "used", { fieldErrors: [{ field: "Idempotency-Key", message: "used" }] });
+
+  const readNothing = (): Promise<number> => Promise.reject(TROUBLE);
+
+  /** After two attempts without an answer; `kept` is what went through, unless that was emptied. */
+  function twice(kept: string | null) {
+    let calls = 0;
+    return new RepeatSafeWrite<string, number>((content) => {
+      if ((calls += 1) <= 2) return Promise.reject(LOST);
+      return Promise.reject(kept === null || content === kept ? refusal() : used());
+    }, readNothing);
+  }
+
+  it.each([
+    { kept: "a", sent: "a" },
+    { kept: "b", sent: "b" },
+    // The API compares nothing any more: text typed later is never called saved.
+    { kept: null, sent: "a" },
+  ])("knows which of two attempts it was, with $kept kept", async ({ kept, sent }) => {
+    const write = twice(kept);
+    await expect(write.run("a")).rejects.toBe(LOST);
+    await expect(write.run("b")).rejects.toBe(LOST);
+    await expect(write.run("b")).rejects.toMatchObject({ status: 404, sent });
+    await expect(write.settle()).rejects.toMatchObject({ status: 404, sent });
+  });
+
+  it("does not take new content for what went through when the answer is emptied", async () => {
+    let calls = 0;
+    const write = new RepeatSafeWrite<string, number>(
+      () => Promise.reject((calls += 1) === 1 ? LOST : refusal()),
+      readNothing,
+    );
+    await expect(write.run("a")).rejects.toBe(LOST);
+    await expect(write.run("b")).rejects.toMatchObject({ status: 404, sent: "a" });
+  });
+
+  it.each([403, 404])(
+    "also when the record is refused (%s) in place of the answer",
+    async (status) => {
+      let calls = 0;
+      const write = new RepeatSafeWrite<string, number>(
+        () => Promise.reject((calls += 1) === 1 ? LOST : gone("rec-1")),
+        () => Promise.reject(new ApiError(status, "no")),
+      );
+      await expect(write.run("a")).rejects.toBe(LOST);
+      const caught: unknown = await write.run("a").catch((error: unknown) => error);
+      expect(caught).toBeInstanceOf(WentThroughOutOfSight);
+      expect(caught).toMatchObject({ status, message: "gone", sent: "a" });
+    },
+  );
+
+  it("says what went through, and stays the same write", async () => {
+    const keys = new Set<string>();
+    const write = new RepeatSafeWrite((content: string, key: string): Promise<number> => {
+      const isFirst = keys.size === 0;
+      keys.add(key);
+      return Promise.reject(isFirst ? LOST : content === "a" ? refusal() : used());
+    }, readNothing);
+    await expect(write.run("a")).rejects.toBe(LOST);
+    for (const content of ["a", "b", "b"]) {
+      const caught: unknown = await write.run(content).catch((error: unknown) => error);
+      expect(caught).toBeInstanceOf(WentThroughOutOfSight);
+      expect(caught).toMatchObject({ status: 404, sent: "a" });
+    }
+    expect(keys.size).toBe(1);
+  });
+
+  it("names the content of a change, without its version", async () => {
+    let calls = 0;
+    const update = new RepeatSafeUpdate<string, { version: number }>(
+      () => Promise.reject((calls += 1) === 1 ? LOST : refusal()),
+      () => Promise.reject(TROUBLE),
+    );
+    await expect(update.run("a", 1)).rejects.toBe(LOST);
+    await expect(update.settle()).rejects.toMatchObject({ sent: "a" });
+    await expect(update.run("a", 1)).rejects.toMatchObject({ sent: "a" });
   });
 });
 

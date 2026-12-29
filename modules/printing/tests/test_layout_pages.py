@@ -278,7 +278,7 @@ async def test_a_short_unit_is_not_broken_and_a_long_one_does_not_push_out_the_a
 
 def _untimed(pages: list[str]) -> list[str]:
     """The pages without their print time: a minute may pass between two prints."""
-    timed = [re.subn(r"Printed: .*? UTC", "Printed", page) for page in pages]
+    timed = [re.subn(r"Printed: \d{4}-\d\d-\d\d \d\d:\d\d", "Printed", page) for page in pages]
     assert all(count == 1 for _, count in timed)
     return [page for page, _ in timed]
 

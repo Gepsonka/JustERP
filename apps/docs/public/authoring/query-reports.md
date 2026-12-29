@@ -63,6 +63,10 @@ it reads only its own run table, so it needs no dependency.)
   `:tenant_id` is always engine-provided; every other `:name` must be
   declared, and the SQL must actually filter on the `:tenant_id`
   predicate (selecting a column merely named `tenant_id` is refused).
+- Days are those of the person who runs the report: `current_date`,
+  `created_at::date` and `date_trunc('month', created_at)` use their time zone,
+  and a `datetime` parameter without an offset is a time of theirs. Do not
+  convert with `AT TIME ZONE` yourself.
 
 ## The order of the rows
 

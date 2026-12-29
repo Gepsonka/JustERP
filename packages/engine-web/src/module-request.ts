@@ -19,6 +19,7 @@ import {
   isRetryableConflict,
   recordOf,
   RepeatSafeWrite,
+  WentThroughOutOfSight,
 } from "./repeat-safe.js";
 import { useSessionStore } from "./store/session.js";
 import { useUiStore } from "./store/ui.js";
@@ -129,6 +130,8 @@ export async function postOnce<T = unknown>(path: string, content: unknown): Pro
     }
     return answer.body as T;
   } catch (caught) {
+    // The person is told now: the next press is for another one.
+    if (caught instanceof WentThroughOutOfSight) openPosts.delete(place);
     if (isAnswerGone(caught)) {
       openPosts.delete(place);
       throw await wentThrough(caught);

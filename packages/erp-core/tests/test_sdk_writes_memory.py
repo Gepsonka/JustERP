@@ -75,8 +75,9 @@ def test_sdk_version_announces_the_write_api() -> None:
     # ``query.amount_currency`` and ``query.places_sql``,
     # 1.21.0 ``read_documents``, 1.22.0 ``documents_of``, 1.24.0
     # ``erp_core.sdk.written`` and ``files.plain_cell``, 1.25.0
-    # ``erp_core.definitions``, 1.27.0 ``forget_copies``, ``keeps_copies``,
-    # ``record_name`` and ``ANY_RECORD``, 1.30.0 ``enqueue_job``.
+    # ``erp_core.definitions``, 1.26.0 ``erp_core.time_zones``, 1.27.0
+    # ``forget_copies``, ``keeps_copies``, ``record_name`` and ``ANY_RECORD``,
+    # 1.30.0 ``enqueue_job``.
     assert sdk.SDK_VERSION == "1.30.0"
     assert callable(sdk.query.amount_currency)
     assert callable(sdk.query.places_sql)

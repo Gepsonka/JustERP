@@ -117,8 +117,11 @@ lead; the OpenAPI document lists the header at each route that takes it.
   after a timeout.
 - The stored answer passes the checks of a read first. If you may no longer
   read the record type, the answer is `403`; if you can no longer see one of
-  the records, or it was deleted, `404`. Fields you may no longer read are left
-  out. The key stays used, so the retry never makes a second record.
+  the records, or it was deleted, `404`. Both carry `details.went_through: true`:
+  the first attempt was carried out, and nothing else is said about the record. (A
+  bulk with `atomic=false` may still have had items that failed.) Fields you may
+  no longer read are left out. The key stays used, so the retry never makes a
+  second record.
 - An answer that is **no longer kept**: `410` with the type `answer_gone`. The
   first request went through, and nothing was carried out this time. The
   answer's content is deleted when one of its records is anonymized, or when the
@@ -207,6 +210,15 @@ spaces counts as empty and gets the same `422` as `null`.
   `PATCH` and on every host — naive values never bind in the session
   timezone. An explicit offset is converted to UTC. An instant outside
   years 1–9999 (after conversion) is `400` naming the field.
+- **Which day it is** depends on the caller's time zone: the one of their
+  profile, else of their company, else the `Time-Zone` header of the request
+  (an IANA name such as `Europe/Budapest`; the web app sends the browser's, and
+  an unknown name is ignored), else UTC. A service account has no profile. The
+  zone decides "today" in defaults, expressions and checks, the days, weeks and
+  months of an aggregate over a `datetime` field, and what a day or a time
+  **without an offset** means in a filter of a list, in a parameter of a report
+  and in an imported file. Name the offset to be independent of it. Values in
+  answers always carry their offset.
 - `json` fields accept objects and arrays. Stored JSON text binds back
   byte-identical, so exact numbers (`12.50`, large integers) survive an
   unrelated `PATCH`; legacy scalar and `null` values already in storage

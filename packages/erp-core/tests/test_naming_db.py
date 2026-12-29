@@ -243,7 +243,7 @@ async def test_default_mode_rollback_burns_the_number(
 
 
 def _patch_year(monkeypatch: pytest.MonkeyPatch, year: int) -> None:
-    monkeypatch.setattr(naming_module, "_utcnow", lambda: datetime(year, 6, 15, tzinfo=UTC))
+    monkeypatch.setattr(naming_module, "_now", lambda: datetime(year, 6, 15, tzinfo=UTC))
 
 
 async def test_counter_restarts_on_year_rollover(

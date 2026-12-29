@@ -14,7 +14,6 @@ import {
 } from "./myFiles.js";
 
 const POLL_MS = 5_000;
-const TIME_ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone;
 const TONES: Record<FileState, StatusTone> = {
   waiting: "info",
   ready: "success",
@@ -169,7 +168,7 @@ function FileRow({
     // Only the answer may be lost, and the new file be on its way.
     onError: () => void refresh(),
   });
-  const when = (moment: string): string => formatDateTime(moment, language, "medium", TIME_ZONE);
+  const when = (moment: string): string => formatDateTime(moment, language);
   const title = titleOf(file);
   // Files can have the same title and minute; the visible text comes first for
   // people who control the page by voice.

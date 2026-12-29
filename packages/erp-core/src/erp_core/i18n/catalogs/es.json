@@ -88,7 +88,7 @@
   "profile.card_description": "Nombre visible, idioma y zona horaria.",
   "profile.name_label": "Nombre visible",
   "profile.language_label": "Idioma",
-  "profile.timezone_label": "Zona horaria (IANA, p. ej. Europe/Madrid)",
+  "profile.timezone_label": "Zona horaria",
   "profile.save": "Guardar perfil",
   "profile.saved": "Perfil guardado.",
   "profile.loading": "Cargando tu perfil…",

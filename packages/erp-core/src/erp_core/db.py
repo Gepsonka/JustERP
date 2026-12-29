@@ -41,6 +41,12 @@ from erp_core.kernel.catalog_hooks import ensure_catalog_hooks
 from erp_core.kernel.tenant_status import TENANT_SUSPENDED
 from erp_core.outbox import emit_event
 from erp_core.tables import USER
+from erp_core.time_zones import (
+    ZONES_SQL,
+    first_time_zone,
+    person_time_zone,
+    use_time_zone,
+)
 
 if TYPE_CHECKING:  # runtime uses lazy imports to avoid import cycles
     from erp_core.modules.features import FeaturesView
@@ -590,9 +596,15 @@ async def engine_transaction_for_job(
             with cut_after(connection, step_timeout):
                 await ensure_catalog_hooks(connection)
             tx = EngineTransaction(connection, tenant_id=UUID(str(tenant_id)))
+            person = UUID(user_id) if user_id else None
             # A job transaction is engine work, even inside the worker process.
             with audit_actor(user_id), acting_as(Component.ENGINE):
-                yield tx
+                with cut_after(connection, step_timeout):
+                    zone = await person_time_zone(
+                        tx.connection, tenant_id=tx.tenant_id, user_id=person
+                    )
+                with use_time_zone(zone):
+                    yield tx
         except BaseException:
             publishes.rolled_back()
             # On a closed connection there is nothing left to roll back. The
@@ -694,17 +706,19 @@ async def list_user_tenants(user_id: UUID) -> list[dict[str, Any]]:
     cross-tenant read of a request: every row is keyed by the caller's own
     ``user_id`` (``core.user_role`` / ``core.tenant_member``), so it reveals
     exactly the caller's own memberships — one row per membership with
-    ``{"id", "name", "slug", "status", "default_company_id"}`` ordered by
-    name. Only these and the caller's own default company cross the tenant
-    boundary, never tenant data. Deactivated memberships (issue #215)
-    are hidden, so switching back requires reactivation. A suspended tenant is
-    listed with its status, though nobody can switch to it.
+    ``{"id", "name", "slug", "status", "default_company_id", "time_zone"}``
+    ordered by name. Only these, the caller's own default company and the time
+    zone that applies to them cross the tenant boundary, never tenant data.
+    Deactivated memberships (issue #215) are hidden, so switching back requires
+    reactivation. A suspended tenant is listed with its status, though nobody can
+    switch to it.
     """
     pool = await get_pool()
     async with pool.acquire() as connection, connection.transaction():
         rows = await connection.fetch(
-            "SELECT t.id, t.name, t.slug, t.status, c.id AS default_company_id"
-            " FROM core.tenant t"
+            "SELECT t.id, t.name, t.slug, t.status, c.id AS default_company_id, "  # noqa: S608 a constant
+            + ZONES_SQL
+            + " AS time_zones FROM core.tenant t"
             " LEFT JOIN core.tenant_member tm"
             " ON tm.tenant_id = t.id AND tm.user_id = $1"
             # The caller's own default company, only while it is a live
@@ -725,6 +739,7 @@ async def list_user_tenants(user_id: UUID) -> list[dict[str, Any]]:
             "slug": row["slug"],
             "status": row["status"],
             "default_company_id": row["default_company_id"],
+            "time_zone": first_time_zone(row["time_zones"]),
         }
         for row in rows
     ]

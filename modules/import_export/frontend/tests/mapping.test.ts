@@ -88,6 +88,7 @@ function understood(): FileReading {
     date_order: { value: null, source: "undecided", matters: false, problem: null },
     contradictions: [],
     hint: null,
+    time_zone: null,
     columns: [],
   };
 }

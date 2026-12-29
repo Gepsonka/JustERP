@@ -20,6 +20,7 @@ from typing import Any, Final
 from uuid import UUID
 
 from erp_core.sdk import lock_records
+from erp_core.time_zones import earliest_today
 
 from erp_compliance import anonymize, common, copies, linked, rows
 from erp_compliance import tables as compliance_tables
@@ -58,7 +59,7 @@ async def plan(engine: common.EngineHandle, run: Mapping[str, Any]) -> Plan:
     done = _erased(run["result"])
     found = await _found_now(engine, run)
     issued = await copies.issued_records(engine, found)
-    now = copies.today()
+    now = earliest_today()
     due = sorted(
         (entity, item)
         for entity, records in issued.items()
@@ -200,7 +201,7 @@ async def _still_due(
         if item not in done.get(entity, ()):
             chosen = records if record in planned.removed else asked
             chosen.setdefault(entity, set()).add(item)
-    now = copies.today()
+    now = earliest_today()
     for entity, issued in (await copies.issued_records(engine, asked)).items():
         if over := {item for item, record in issued.items() if record.until < now}:
             records.setdefault(entity, set()).update(over)
@@ -213,7 +214,7 @@ async def _drafts_like(engine: common.EngineHandle, planned: Plan, records: _Ids
     Amending a kept record makes one: it has the old name again. One that also
     looks like a record that stays is left for that record: it may correct it.
     """
-    now = copies.today()
+    now = earliest_today()
     drafts = {entity: set(planned.drafts.get(entity, ())) for entity in records}
     issued_since = await copies.issued_records(engine, drafts)
     alike: _Ids = {}

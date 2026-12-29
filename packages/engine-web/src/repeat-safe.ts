@@ -81,6 +81,21 @@ export class StillUnanswered extends Error {
   }
 }
 
+/**
+ * A repeated write had gone through, but the user may no longer see its record:
+ * a refusal, which says nothing but that (issue #538).
+ */
+export class WentThroughOutOfSight<Content> extends ApiError {
+  constructor(
+    refusal: ApiError,
+    /** What went through. */
+    readonly sent: Content,
+  ) {
+    super(refusal.status, refusal.message, refusal);
+    this.name = "WentThroughOutOfSight";
+  }
+}
+
 export interface RepeatSafeAnswer<Content, Answer> {
   answer: Answer;
   /** What the answer belongs to, if an earlier attempt with other content had gone through. */
@@ -172,20 +187,36 @@ export class RepeatSafeWrite<Content, Answer> {
       const saysNothing =
         isOutcomeUnknown(caught) || isRetryableConflict(caught) || isTurnedAway(caught);
       if (this.open && saysNothing) throw new StillUnanswered(caught);
-      // The key was free, so nothing had been done with it.
       this.open = false;
+      if (caught instanceof ApiError && caught.details?.went_through === true) {
+        // The key stays: whatever is sent next, this is not done a second time.
+        throw new WentThroughOutOfSight(caught, await this.whatWentThrough(content));
+      }
+      // The key was free, so nothing had been done with it.
       throw caught;
     }
   }
 
+  /**
+   * The API compares the content with what went through only while it keeps the
+   * answer. If it does, it refuses the other content that was sent; if not, the
+   * earlier one counts, so that nobody hears of later text that it was saved.
+   */
+  private async whatWentThrough(content: Content): Promise<Content> {
+    const other = [...this.unanswered].reverse().find((sent) => !this.isSame(sent, content));
+    if (other === undefined) return content;
+    const isCompared = await this.send(other, this.key).then(() => false, isKeyUsed);
+    return isCompared ? content : other;
+  }
+
+  private isSame(one: Content, other: Content): boolean {
+    return JSON.stringify(this.typed(one)) === JSON.stringify(this.typed(other));
+  }
+
   private async readInstead(content: Content, gone: unknown): Promise<Answer> {
     const record = recordOf(gone);
-    const wanted = JSON.stringify(this.typed(content));
     // Nobody can tell any more which of several contents it was.
-    if (
-      record === null ||
-      this.unanswered.some((sent) => JSON.stringify(this.typed(sent)) !== wanted)
-    ) {
+    if (record === null || this.unanswered.some((sent) => !this.isSame(sent, content))) {
       throw gone;
     }
     try {
@@ -194,7 +225,10 @@ export class RepeatSafeWrite<Content, Answer> {
       // The next attempt is told the same and reads again.
       this.erased = false;
       if (isAnswerMissing(caught)) this.open = true;
-      throw caught;
+      if (!(caught instanceof ApiError && [403, 404].includes(caught.status))) throw caught;
+      // The right to read went just now.
+      const { message } = gone as ApiError;
+      throw new WentThroughOutOfSight(new ApiError(caught.status, message), content);
     }
   }
 
@@ -283,7 +317,7 @@ export class RepeatSafeUpdate<Content, Stored extends { version?: unknown }> {
 
   /** {@link RepeatSafeWrite.settle}: the stored record, and the change that made it. */
   async settle(): Promise<{ stored: Stored; sent: Content }> {
-    const { answer, sent } = await this.write.settle().catch(this.asConflict);
+    const { answer, sent } = await this.write.settle().catch(this.refused);
     this.ownVersion = Number(answer.version);
     return { stored: answer, sent: sent.content };
   }
@@ -303,19 +337,21 @@ export class RepeatSafeUpdate<Content, Stored extends { version?: unknown }> {
     const base = Math.max(version, this.ownVersion);
     const { answer, earlier } = await this.write
       .run({ content, version: base })
-      .catch(this.asConflict);
+      .catch(this.refused);
     if (earlier === null) return answer;
     this.ownVersion = Number(answer.version);
     const rest = onFound(answer, earlier.content);
     return rest === null ? answer : await this.run(rest, version, onFound);
   }
 
-  /**
-   * The record was anonymized after an earlier change. What was typed since may
-   * hold what was erased, so it must not go on top.
-   */
-  private readonly asConflict = (caught: unknown): never => {
+  /** An error of a write, in the words of the caller. */
+  private readonly refused = (caught: unknown): never => {
+    if (caught instanceof WentThroughOutOfSight) {
+      throw new WentThroughOutOfSight(caught, (caught.sent as Change<Content>).content);
+    }
     if (!isAnswerGone(caught)) throw caught;
+    // The record was anonymized after an earlier change. What was typed since
+    // may hold what was erased, so it must not go on top.
     this.write.startAnew();
     this.ownVersion = 0;
     throw new ApiError(409, "The record was changed since");

@@ -57,11 +57,16 @@ export interface FileReading {
   contradictions: string[];
   /** A question about two cells that may be one number, which no rule can answer. */
   hint: string | null;
+  /** Whose clock the times are on; null when no column has times. */
+  time_zone: string | null;
   columns: {
     column: string;
     field: string;
-    /** `read` is in the person's own format, or null when the value can't be read. */
-    values: { row: number; written: string; read: string | null }[];
+    /**
+     * `read` is in the person's own format, or null when the value can't be read. `note`
+     * says that the clocks leave out this time or have it twice.
+     */
+    values: { row: number; written: string; read: string | null; note?: string }[];
   }[];
 }
 

@@ -28,6 +28,7 @@ from uuid import UUID
 from erp_core import errors
 from erp_core.child_process import ChildCaller
 from erp_core.sdk import Table, audit_table, register_document_rules
+from erp_core.time_zones import current_zone
 
 from erp_printing.layout import DOCUMENT_CSS, print_texts
 from erp_printing.pdf import PageOptions
@@ -353,6 +354,8 @@ def build_template_context(
         # sandbox (issue #64); ``None`` keeps the historical English/ISO
         # output for callers that did not resolve a language.
         "locale": language,
+        # Times and ``now()`` are those of whoever prints (issue #538).
+        "time_zone": current_zone().key,
     }
 
 
@@ -381,9 +384,8 @@ async def load_theme_for_print(
 
     The shared kernel merge (company layer over tenant, graceful
     degradation) plus the effective logo as a data URI for letterheads.
-    Never fails a render for a bad stored row — see
-    :func:`erp_core.metadata.theme.brand_tokens` — but an unreadable
-    base theme still raises, exactly like the theme API.
+    Never fails a render for a bad stored row; see
+    :func:`erp_core.metadata.theme.brand_tokens`.
     """
     from erp_core.metadata.theme import (
         brand_tokens,

@@ -40,6 +40,7 @@ from erp_core.sdk import (
     read_document,
 )
 from erp_core.sdk.http import repeat_safe
+from erp_core.time_zones import today
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -237,7 +238,7 @@ async def make_receipt(
         {
             "supplier": order["supplier"],
             "purchase_order": order["id"],
-            "posting_date": body.posting_date or date.today(),
+            "posting_date": body.posting_date or today(),
             "warehouse": body.warehouse,
             "lines": [
                 {

@@ -32,6 +32,7 @@ const PREVIEW = {
     date_order: { value: "mdy", source: "language", matters: false, problem: null },
     contradictions: [] as string[],
     hint: null as string | null,
+    time_zone: null as string | null,
     columns: [],
   },
   job: { id: "job-1" },
@@ -355,6 +356,33 @@ describe("how the file writes numbers and dates", () => {
       { column_mapping: PREVIEW.suggested_mapping, decimal_sign: ",", date_order: null },
       expect.objectContaining({ decimal_sign: ",", date_order: "mdy" }),
     ]);
+  });
+
+  it("names the zone of the times, and says where the clocks change", async () => {
+    const note = "The clocks are set back then, so this time comes twice.";
+    const values = [
+      { row: 2, written: "2026-07-01 10:00", read: "July 1, 2026, 10:00 AM" },
+      { row: 3, written: "2026-10-25 02:30", read: "October 25, 2026, 2:30 AM (UTC+2)", note },
+    ];
+    const reading = {
+      ...PREVIEW.reading,
+      time_zone: "America/New_York",
+      columns: [{ column: "Due", field: "due_at", values }],
+    };
+    serveReading({ ...PREVIEW, reading }, [500, {}]);
+    show();
+    const dialog = await upload();
+    expect(dialog.getByText(/^Times are shown in the time zone America\/New York\./)).toBeVisible();
+    const cells = dialog.getAllByRole("cell").map((cell) => cell.textContent);
+    expect(cells[1]).toBe("July 1, 2026, 10:00 AM");
+    expect(cells[3]).toBe(`October 25, 2026, 2:30 AM (UTC+2)${note}`);
+  });
+
+  it("names no zone when the file has no times", async () => {
+    serveReading(amount(".", "language", "1,234"), [500, {}]);
+    show();
+    const dialog = await upload();
+    expect(dialog.queryByText(/time zone/)).not.toBeInTheDocument();
   });
 
   it("sends the suggested way when the person changes nothing", async () => {

@@ -31,6 +31,7 @@ from erp_core.events import WorkerEvent, on_event
 from erp_core.jobs import JobRegistry, ScheduleRegistry, scheduled
 from erp_core.sdk.files import hold_off_erasure
 from erp_core.storage import s3_settings_from_env
+from erp_core.time_zones import use_time_zone
 
 from erp_reporting import access as _access
 from erp_reporting import service as _service
@@ -75,8 +76,9 @@ async def render_export(event: WorkerEvent, ctx: Any) -> dict[str, Any]:
     try:
         # A savepoint: a database error must not stop the failure from being
         # written down.
-        async with ctx.connection.transaction():
-            return await _render_claimed(ctx, claimed)
+        with use_time_zone(event.payload.get("time_zone")):
+            async with ctx.connection.transaction():
+                return await _render_claimed(ctx, claimed)
     except Exception as exc:
         # An S3 blip or the like: the runner rolls the claim back to
         # ``pending`` and tries again with backoff, unless this was the last

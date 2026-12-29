@@ -11,7 +11,7 @@ import json
 import uuid
 from collections.abc import AsyncIterator, Callable, Collection
 from contextlib import asynccontextmanager
-from datetime import date
+from datetime import UTC, date, datetime, tzinfo
 from types import SimpleNamespace
 from typing import Any, ClassVar
 from uuid import UUID
@@ -22,6 +22,7 @@ import pytest_asyncio
 from compliance_testkit import ADMIN_DSN, FakeS3, app_for, request, storage_key_for
 from erp_compliance import anonymize, copies, kept, linked
 from erp_compliance import jobs as compliance_jobs
+from erp_core import time_zones
 from erp_core.db import NoFreeConnectionError
 from erp_core.testing.database_proxy import database_proxy
 from erp_worker.database import DatabaseAwayError, open_pool
@@ -61,7 +62,8 @@ def day(monkeypatch: pytest.MonkeyPatch) -> Callable[[date], None]:
     """Sets today; the last day to keep a record at first."""
 
     def set_day(value: date) -> None:
-        monkeypatch.setattr(copies, "today", lambda: value)
+        for module in (copies, kept):
+            monkeypatch.setattr(module, "earliest_today", lambda: value)
 
     async def providers(engine: Any) -> list[Any]:
         return [_Copies()]
@@ -313,6 +315,53 @@ async def test_one_failing_run_does_not_hold_up_the_others(
     monkeypatch.setattr(anonymize, "erase", real)
     assert await _daily_job(world, monkeypatch) == {"records_erased": 1, "runs_failed": 0}
     assert (await _state(world, first))["email"] is None
+
+
+async def test_nobody_s_time_zone_ends_the_last_day_sooner(
+    world: dict[str, Any], seed: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The day has to be over everywhere, for a person's run and the daily job (issue #538)."""
+    clock = {"now": datetime(2031, 1, 1, 11, 59, tzinfo=UTC)}
+
+    class NewYear(datetime):
+        @classmethod
+        def now(cls, tz: tzinfo | None = None) -> NewYear:
+            return cls.fromtimestamp(clock["now"].timestamp(), tz)
+
+    monkeypatch.setattr(time_zones, "datetime", NewYear)
+    for module in (copies, kept):
+        monkeypatch.setattr(module, "earliest_today", time_zones.earliest_today)
+    admin, tenant_id = world["admin"], world["tenant_id"]
+    ahead = "Pacific/Kiritimati"  # It is 2 January there.
+    try:
+        await admin.execute(
+            "INSERT INTO core.company (id, tenant_id, name, company_name, time_zone)"
+            " VALUES ($1, $2, 'T71-KI', 'Kiritimati', $3)",
+            uuid.uuid4(),
+            tenant_id,
+            ahead,
+        )
+        await admin.execute(
+            "INSERT INTO core.tenant_member (tenant_id, user_id, time_zone) VALUES ($1, $2, $3)"
+            " ON CONFLICT (tenant_id, user_id) DO UPDATE SET time_zone = excluded.time_zone",
+            tenant_id,
+            seed["tenant_a"]["user_id"],
+            ahead,
+        )
+        with time_zones.use_browser_time_zone(ahead), time_zones.use_time_zone(ahead):
+            person = await _person(world, "New Year")
+            run = await _run(world, kind="document", document_id=str(person))
+            assert run["preview"]["preview"]["entities"][PERSON]["kept_rows"] == 1
+            assert await _daily_job(world, monkeypatch) == {"records_erased": 0, "runs_failed": 0}
+            assert (await _state(world, person))["email"] == "now@example.com"
+            clock["now"] = datetime(2031, 1, 1, 12, 0, tzinfo=UTC)
+            assert await _daily_job(world, monkeypatch) == {"records_erased": 1, "runs_failed": 0}
+            assert (await _state(world, person))["email"] is None
+    finally:
+        await admin.execute("DELETE FROM core.company WHERE name = 'T71-KI'")
+        await admin.execute(
+            "UPDATE core.tenant_member SET time_zone = NULL WHERE tenant_id = $1", tenant_id
+        )
 
 
 async def test_a_record_that_always_fails_holds_up_no_other(

@@ -1473,6 +1473,7 @@ Required: `id`, `name`, `slug`, `current`
 | `name` | `string` |
 | `slug` | `string` |
 | `status` | `'active' \| 'suspended'` |
+| `time_zone` | `string \| null` |
 
 ## `TenantModuleDisableOut`
 

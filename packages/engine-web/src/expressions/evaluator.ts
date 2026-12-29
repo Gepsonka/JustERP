@@ -13,6 +13,7 @@
  * - `and`/`or`/`not` use truthiness (§9) and short-circuit.
  */
 
+import { today } from "../moments.js";
 import {
   compareDecimals,
   decimalFromNumber,
@@ -117,7 +118,7 @@ function buildScope(context: ExpressionContext | null | undefined): Scope {
 }
 
 function resolveToday(raw: unknown): string {
-  if (raw === undefined || raw === null) return systemToday();
+  if (raw === undefined || raw === null) return today();
   if (typeof raw === "string") return parseDateIso(raw, null);
   if (raw instanceof Date) {
     if (Number.isNaN(raw.getTime())) {
@@ -128,11 +129,6 @@ function resolveToday(raw: unknown): string {
   throw new ExpressionEvalError("context 'today' must be a YYYY-MM-DD string or a date", {
     position: null,
   });
-}
-
-function systemToday(): string {
-  const now = new Date();
-  return toIso(now.getUTCFullYear(), now.getUTCMonth() + 1, now.getUTCDate());
 }
 
 function toIso(year: number, month: number, day: number): string {

@@ -18,6 +18,7 @@ from uuid import UUID
 
 from erp_core.i18n import module_translate
 from erp_core.sdk.written import orders_of, signs_of
+from erp_core.time_zones import localize
 
 from erp_import_export.cells import (
     DATE_TYPES,
@@ -159,7 +160,8 @@ def _number_as(kind: str) -> Callable[[Cell, Writing], Any]:
 _READERS: Final[Mapping[str, Callable[[Cell, Writing], Any]]] = {
     **{kind: _number_as(kind) for kind in NUMBER_TYPES},
     "date": lambda cell, writing: read_as_date(cell, writing.date_order),
-    "datetime": lambda cell, writing: read_as_datetime(cell, writing.date_order),
+    # Without an offset it is a time of whoever imports.
+    "datetime": lambda cell, writing: localize(read_as_datetime(cell, writing.date_order)),
     "time": lambda cell, _: read_as_time(cell),
     **dict.fromkeys(("link", "dynamic_link"), lambda cell, _: UUID(as_text(cell).strip())),
     "multi_select": lambda cell, _: _json(cell, only_texts=True),

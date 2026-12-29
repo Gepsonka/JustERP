@@ -7,8 +7,8 @@ dots are separators and are never rendered); each part is one of:
 - a counter run: ``#``, ``#####`` — the zero-padded sequence number
   (exactly one counter run per series);
 - a date token: ``YYYY`` (2026), ``YY`` (26), ``MM`` (03), ``DD`` (07) —
-  always UTC, and only when the whole part is the token, so literal text
-  such as ``COMM-`` keeps rendering literally;
+  the person's day (:mod:`erp_core.time_zones`), and only when the whole part
+  is the token, so literal text such as ``COMM-`` keeps rendering literally;
 - a ``{field}`` reference to one of the document's own fields, which may
   sit inside a larger part (``SO-{customer}-.#####``);
 - literal text — anything else, including SQL-looking characters, which are
@@ -36,7 +36,7 @@ import functools
 import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any, Final, Literal
 from uuid import UUID
 
@@ -46,6 +46,7 @@ from erp_core.data.connection import TenantConnection
 from erp_core.data.writes import Increment, upsert, upsert_many
 from erp_core.errors import IntegrationError, ValidationError
 from erp_core.kernel.schema.writes import kernel_table
+from erp_core.time_zones import local_now
 
 __all__ = [
     "ALLOCATION_TIMEOUT_SECONDS",
@@ -119,9 +120,9 @@ class NamingRule:
     pattern: SeriesPattern
 
 
-def _utcnow() -> datetime:
-    """Current UTC time; a module-level indirection so tests can patch it."""
-    return datetime.now(UTC)
+def _now() -> datetime:
+    """Now on the clock of the person, whose day is also the document's default date."""
+    return local_now()
 
 
 def _parse_mixed_part(part: str, *, source: str, field_names: list[str]) -> list[SeriesToken]:
@@ -260,8 +261,8 @@ def validate_naming_rule(rule: Mapping[str, Any] | None, *, source: str) -> Nami
 
 
 def _resolve_date(year: int | None, month: int | None, day: int | None) -> tuple[int, int, int]:
-    """Fill missing date parts from the current UTC clock (§20)."""
-    now = _utcnow()
+    """Fill missing date parts from the current day (§20)."""
+    now = _now()
     resolved_year = year if year is not None else now.year
     resolved_month = month if month is not None else now.month
     resolved_day = day if day is not None else now.day
@@ -334,7 +335,7 @@ def render_series(
 ) -> str:
     """Render ``series`` with ``value`` in the counter slot (§6.5).
 
-    Missing date parts default to the current UTC date; ``fields`` supplies
+    Missing date parts default to the person's current date; ``fields`` supplies
     ``{field}`` values. Raises :class:`ValidationError` for a bad series, a
     negative value, or an unknown or empty field.
     """
@@ -543,7 +544,7 @@ async def allocate_names(
     if count < 1:
         return []
     pattern = parse_series(series)
-    moment = now if now is not None else _utcnow()
+    moment = now if now is not None else _now()
     key = (
         series_key
         if series_key is not None

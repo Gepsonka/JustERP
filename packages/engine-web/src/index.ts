@@ -232,7 +232,25 @@ export {
   needsValue,
   withReadOnlyFields,
 } from "./schema.js";
-export { fromLocalInput, parseMoment, startOfLocalDay, toLocalInput } from "./moments.js";
+export {
+  dateOfDay,
+  dayOf,
+  dayOfDate,
+  deviceTimeZone,
+  fromLocalInput,
+  hasSeconds,
+  isSkipped,
+  isTimeZone,
+  offsetNote,
+  parseMoment,
+  setTimeZone,
+  startOfLocalDay,
+  timeZone,
+  today,
+  toLocalInput,
+  useTimeZone,
+  withOffsetNote,
+} from "./moments.js";
 export { fieldLabel, humanizeFieldName, recordTitle } from "./labels.js";
 export { ApiError, TENANT_SUSPENDED, createApiClient, newIdempotencyKey } from "./api-client.js";
 export {
@@ -245,6 +263,7 @@ export {
   RepeatSafeUpdate,
   RepeatSafeWrite,
   StillUnanswered,
+  WentThroughOutOfSight,
 } from "./repeat-safe.js";
 export type { RepeatSafeAnswer } from "./repeat-safe.js";
 export type {

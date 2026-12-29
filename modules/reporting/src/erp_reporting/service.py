@@ -39,6 +39,7 @@ from erp_core.sdk import (
     upsert,
 )
 from erp_core.sdk.files import MY_FILES_PAGE, wait_for_files
+from erp_core.time_zones import current_zone
 
 from erp_reporting import access as _access
 from erp_reporting import builder as _builder
@@ -470,7 +471,7 @@ async def create_run(
         engine.tx.connection,
         tenant_id=engine.tenant_id,
         event_type=EXPORT_EVENT_TYPE,
-        payload={"run_id": str(row["id"])},
+        payload={"run_id": str(row["id"]), "time_zone": current_zone().key},
         records=(),
         entity_key=RUN,
         document_id=UUID(str(row["id"])),

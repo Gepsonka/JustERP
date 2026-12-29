@@ -55,7 +55,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, time
+from datetime import date, datetime, time
 from decimal import Decimal, InvalidOperation
 from typing import Any, Final, Literal
 from uuid import UUID
@@ -67,6 +67,7 @@ from sqlalchemy.sql.elements import ColumnElement
 
 from erp_core.custom_values import custom_value
 from erp_core.errors import ValidationError
+from erp_core.time_zones import localize
 
 FieldType = Literal["text", "int", "decimal", "boolean", "date", "datetime", "time", "uuid"]
 """Value types the DSL can compare (storage-relevant subset of metadata types)."""
@@ -798,11 +799,11 @@ def _coerce_decimal(value: Any, field: FilterField, label: str, path: str) -> De
 
 
 def _coerce_datetime(value: Any, label: str, path: str) -> datetime:
-    """Naive datetimes are assumed UTC (engine stores tz-aware only)."""
+    """In UTC. A day or a time without an offset is one of the caller's time zone."""
     if isinstance(value, datetime):
         parsed = value
     elif isinstance(value, date):
-        return datetime(value.year, value.month, value.day, tzinfo=UTC)
+        parsed = datetime.combine(value, time())
     elif isinstance(value, str):
         try:
             parsed = datetime.fromisoformat(value)
@@ -810,11 +811,9 @@ def _coerce_datetime(value: Any, label: str, path: str) -> datetime:
             raise FilterError(f"{label}: invalid ISO datetime {value!r}", path=path) from None
     else:
         raise FilterError(f"{label}: expected an ISO datetime, got {value!r}", path=path)
-    if parsed.tzinfo is None:
-        return parsed.replace(tzinfo=UTC)
     try:
-        return parsed.astimezone(UTC)
-    except OverflowError:
+        return localize(parsed)
+    except ValueError:
         raise FilterError(f"{label}: the time is out of range", path=path) from None
 
 
