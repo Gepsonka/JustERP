@@ -8,6 +8,7 @@ on one, fails these tests until the recipe covers it.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -544,7 +545,9 @@ async def _link_statement_line(world: World, bank: str, payment: dict[str, Any])
     admin = await asyncpg.connect(ADMIN_DSN)
     try:
         await admin.execute(
-            "UPDATE payments.payment_entry SET statement_line = $1 WHERE id = $2",
+            "UPDATE payments.payment_entry SET statement_line = line.id,"
+            " statement_line_fingerprint = line.fingerprint"
+            " FROM payments.bank_statement_line line WHERE line.id = $1 AND payment_entry.id = $2",
             UUID(line["id"]),
             UUID(payment["id"]),
         )
@@ -561,6 +564,8 @@ class Recipe:
     #: Fields that hold their default on the original too, and why
     #: (``table.field`` for a row's).
     left_default: dict[str, str]
+    #: Fields above the level that roles may read, and where their amendment is tested.
+    unreadable: dict[str, str] = dataclasses.field(default_factory=dict)
 
 
 FULFILMENT = "the lifecycle moves the status; a new draft starts as Draft"
@@ -628,6 +633,7 @@ RECIPES: dict[str, Recipe] = {
         _payment_entry,
         {"status": ("Draft", FULFILMENT)},
         {"unallocated_amount": "open amount: the payment is allocated in full"},
+        {"statement_line_fingerprint": "test_payments_statement_correction.py"},
     ),
 }
 
@@ -680,7 +686,9 @@ async def test_amendment_matches_its_original(
     world: World, entity: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     recipe = RECIPES[entity]
-    fields = {field["name"]: field for field in ENTITIES[entity]["fields"]}
+    fields = {item["name"]: item for item in ENTITIES[entity]["fields"]}
+    assert {name for name in fields if fields[name].get("permlevel")} == set(recipe.unreadable)
+    fields = {name: item for name, item in fields.items() if name not in recipe.unreadable}
     cancelled = await world.cancel(entity, await recipe.submitted(world))
 
     provided = _spy_on_new_documents(monkeypatch, entity)

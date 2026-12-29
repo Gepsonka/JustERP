@@ -79,6 +79,13 @@ class PaymentEntry(Entity):
         on_delete="set_null",
         description="The bank statement line this payment was created from",
     )
+    # The line goes with its statement, and comes back as another record with the
+    # next import. Its fingerprint stays the same, so the payment is found again.
+    statement_line_fingerprint = Data(
+        read_only=True,
+        permlevel=1,  # means nothing to a person
+        description="Which row of a bank statement this payment was created from",
+    )
     status = Select(
         "Draft",
         "Submitted",
@@ -107,4 +114,7 @@ class PaymentEntry(Entity):
         "ck_payment_entry_unallocated": "unallocated_amount >= 0 AND unallocated_amount <= amount",
     }
 
-    indexes = [Index("ix_payment_entry_posting_date", descending("posting_date"))]
+    indexes = [
+        Index("ix_payment_entry_posting_date", descending("posting_date")),
+        Index("ix_payment_entry_statement_line_fingerprint", "statement_line_fingerprint"),
+    ]

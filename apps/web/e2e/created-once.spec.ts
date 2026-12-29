@@ -184,7 +184,13 @@ async function stubReconciliation(page: Page): Promise<void> {
   await page.route("**/api/v1/payments/reconciliation?**", (route) =>
     json(route, {
       bank_account: account,
-      statement: { id: "stmt-1", name: "BST-1", currency_code: "USD" },
+      statement: {
+        id: "stmt-1",
+        name: "BST-1",
+        version: 1,
+        statement_date: "2026-02-28",
+        currency_code: "USD",
+      },
       lines: [LINE],
       payments: [],
       matched_totals: {},

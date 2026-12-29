@@ -20,8 +20,10 @@ writes in a savepoint):
 Both refuse with the ``[user-facing]`` sentence the triggers raised, in
 the shape the resource API gave it (a 400 on ``body`` naming the entity).
 
-A before-write hook, :func:`stamp_statement_import`, sets the import time of
-a new bank statement: ``imported_at`` is read-only, so no document hook may.
+Two before-write hooks set what is read-only, so that no document hook may:
+:func:`stamp_statement_import` the import time of a new bank statement, and
+:func:`identify_statement_line` the fingerprint of a line entered by hand. An
+import brings the fingerprints of its lines along.
 """
 
 from __future__ import annotations
@@ -42,10 +44,13 @@ from erp_payments.documents import (
     PAYMENT_ALLOCATION,
     PURCHASE_INVOICE,
     SALES_INVOICE,
+    statement_fingerprint,
+    to_date,
 )
 
 __all__ = [
     "check_payment_allocation",
+    "identify_statement_line",
     "lock_matched_statement_line",
     "register_write_hooks",
     "stamp_statement_import",
@@ -209,9 +214,26 @@ async def stamp_statement_import(event: WriteEvent) -> None:
             change.new["imported_at"] = NOW
 
 
+async def identify_statement_line(event: WriteEvent) -> None:
+    """A line entered by hand gets the fingerprint that a file with it would give."""
+    for change in event.changes:
+        line = change.new
+        if change.old is not None or line is None or line.get("fingerprint") is not None:
+            continue
+        reference = line.get("reference")
+        line["fingerprint"] = statement_fingerprint(
+            bank_account=UUID(str(line["bank_account"])),
+            line_date=to_date(line["line_date"], field="line_date"),
+            description=str(line["description"]),
+            amount=_amount(line["amount"]),
+            reference=str(reference) if reference else None,
+        )
+
+
 #: (table, moment, hook).
 _HOOKS: Final[tuple[tuple[str, Literal["before", "after"], WriteHook], ...]] = (
     (ALLOCATION_TABLE, "after", check_payment_allocation),
+    (STATEMENT_LINE_TABLE, "before", identify_statement_line),
     (STATEMENT_LINE_TABLE, "after", lock_matched_statement_line),
     (STATEMENT_TABLE, "before", stamp_statement_import),
 )

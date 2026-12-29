@@ -26,7 +26,7 @@ What it models, so tests stay honest about what they prove:
   ``NotFound`` carries ``not_found`` with ``{"entity": ...}``;
 - the draft / submitted / cancelled ``docstatus`` steps: a submitted
   document only takes ``allow_on_submit`` fields, a cancelled one nothing;
-  submit and cancel bodies use only ``version``, like the engine;
+  submit, cancel and delete bodies use only ``version``, like the engine;
 - approval workflows (``InMemoryDocuments(workflows={entity: definition})``,
   the module YAML's shape): a new document starts in the initial state, and
   submit and cancel are refused as the engine refuses them unless the call
@@ -373,6 +373,26 @@ class InMemoryDocuments(DocumentBackend):
                 ],
             )
         return self._move(engine, entity_key, stored, _CANCELLED, skipped)
+
+    @override
+    async def delete_document(
+        self, engine: EngineHandle, entity_key: str, document_id: UUID, body: dict[str, Any]
+    ) -> dict[str, Any] | None:
+        expected = _require_version(body, f"delete {entity_key}")
+        self._check(entity_key, "delete")
+        stored = self._stored(engine, entity_key, document_id)
+        _check_version(entity_key, stored, expected)
+        if stored["docstatus"] == _SUBMITTED:
+            raise errors.ValidationError(
+                f"{entity_key} {stored['name']} is submitted: cancel it before deleting",
+                field_errors=[
+                    {"field": "docstatus", "message": "submitted documents cannot be deleted"}
+                ],
+            )
+        del self._table(engine.tenant_id, entity_key)[str(document_id)]
+        if stored["docstatus"] == _DRAFT:
+            return None
+        return self._stamp(engine, stored, {"deleted_at": datetime.now(UTC).isoformat()})
 
     @override
     async def ensure_document_right(

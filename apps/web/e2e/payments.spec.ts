@@ -280,9 +280,12 @@ test.describe("payments", () => {
     await expect(page.getByText("Matched", { exact: true })).toBeVisible();
   });
 
-  test("imports a statement with the opening balance left blank", async ({ page }) => {
+  test("imports a statement with the opening balance left blank, and replaces it", async ({
+    page,
+  }) => {
     await installShell(page);
-    let importBody: Record<string, unknown> | null = null;
+    const imports: Record<string, unknown>[] = [];
+    const answer = { line_count: 1, lines_with_payment: 0, read_as: [] };
     await page.route("**/api/v1/resource/payments.BankAccount?**", async (route) =>
       json(route, 200, {
         items: [
@@ -329,9 +332,15 @@ test.describe("payments", () => {
         },
       }),
     );
+    await page.route("**/api/v1/meta/payments.BankStatement", async (route) =>
+      json(route, 200, { caller_rights: { create: true, delete: true } }),
+    );
     await page.route("**/api/v1/payments/statements/import", async (route) => {
-      importBody = route.request().postDataJSON() as Record<string, unknown>;
-      await json(route, 200, { statement: {}, created: true, line_count: 1 });
+      const sent = route.request().postDataJSON() as Record<string, unknown>;
+      imports.push(sent);
+      const statement = { id: "stmt-1", name: "BST-1", currency_code: "USD" };
+      // The file was imported before, so it is only stored when it replaces that one.
+      await json(route, 200, { ...answer, statement, created: sent.replaces === "stmt-1" });
     });
     await signIn(page);
     await page.goto("/app/payments/reconciliation");
@@ -343,10 +352,20 @@ test.describe("payments", () => {
     });
     await page.getByLabel("Statement date").fill("2026-02-28");
     await page.getByRole("button", { name: "Import" }).click();
-    await expect.poll(() => importBody).not.toBeNull();
-    expect(importBody).toMatchObject({ opening_balance: "0" });
+    await expect(page.getByText(/This file was imported before as BST-1/)).toBeVisible();
+    expect(imports[0]).toMatchObject({ opening_balance: "0" });
     // Not what is usual in the person's language: the server asks if the file leaves it open.
-    expect(importBody).not.toHaveProperty("date_order");
-    expect(importBody).not.toHaveProperty("decimal_sign");
+    expect(imports[0]).not.toHaveProperty("date_order");
+    expect(imports[0]).not.toHaveProperty("decimal_sign");
+    expect(imports[0]).not.toHaveProperty("replaces");
+
+    await page.getByRole("button", { name: "Replace statement" }).click();
+    const question = page.getByRole("alertdialog", { name: "Replace BST-1?" });
+    await expect(question).toContainText("The statement is deleted with its line");
+    expect(imports).toHaveLength(1);
+    await question.getByRole("button", { name: "Replace statement" }).click();
+    await expect(page.getByText("Imported 1 statement line.")).toBeVisible();
+    await expect(question).toBeHidden();
+    expect(imports[1]).toEqual({ ...imports[0], replaces: "stmt-1" });
   });
 });

@@ -11,8 +11,8 @@ statement line cannot be cancelled until those lines are un-matched: the
 lines and the payment are locked in the same order the matching route
 uses, so match-versus-cancel races serialize instead of deadlocking.
 Bank statement lines are server-managed after import: a matched line
-refuses edits/deletes, and a manual line gets a stable, statement-
-independent fingerprint before it is stored.
+refuses edits/deletes (:mod:`erp_payments.guards` gives a manual line its
+fingerprint).
 """
 
 from __future__ import annotations
@@ -40,11 +40,11 @@ from erp_payments.documents import (
     PAYMENT_SETTINGS,
     allocation_rows,
     load_allocations,
-    statement_fingerprint,
     to_date,
     validate_account,
 )
 from erp_payments.money import to_decimal
+from erp_payments.statements import delete_statement_lines
 
 __all__ = [
     "PLAN_ATTR",
@@ -196,26 +196,54 @@ def payment_entry_hooks() -> dict[HookEvent, Hook]:
             connection, tenant_id=tenant_id, payment_id=document_id
         )
         original = ctx.amended_from
-        if original is not None and original.get("statement_line") is not None:
-            await keep_statement_line(
-                connection, tenant_id, document_id, UUID(str(original["statement_line"]))
-            )
+        if original is not None:
+            await keep_statement_line(connection, tenant_id, document_id, original)
 
     async def keep_statement_line(
-        connection: Any, tenant_id: UUID, payment_id: UUID, line_id: UUID
+        connection: Any, tenant_id: UUID, payment_id: UUID, original: Any
     ) -> None:
-        """An amendment still pays the original's statement line, and only one may."""
-        line = await connection.fetchval(
-            "SELECT id FROM payments.bank_statement_line"
-            " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL FOR NO KEY UPDATE",
-            line_id,
+        """An amendment still pays the original's statement line, and only one may.
+
+        Without that line it is refused: the statement may be there again, read in
+        another way, and nobody could tell that its line and this payment are one.
+        """
+        fingerprint = original.get("statement_line_fingerprint")
+        if fingerprint is None:
+            return
+        # By bank account too, for the unique index. The line may have moved to another.
+        line = await connection.fetchrow(
+            "SELECT id, payment_entry FROM payments.bank_statement_line"
+            " WHERE tenant_id = $1 AND fingerprint = $2 AND deleted_at IS NULL"
+            " AND bank_account = ANY(ARRAY(SELECT id FROM payments.bank_account"
+            " WHERE tenant_id = $1)) FOR NO KEY UPDATE",
             tenant_id,
+            fingerprint,
         )
         if line is None:
-            return
-        await matching.refuse_second_payment(connection, tenant_id=tenant_id, line_id=line_id)
+            raise errors.ConflictError(
+                f"Cannot amend {original['name']}: the statement line it was created from is gone",
+                code="payments.error.line_gone",
+                params={"payment": str(original["name"])},
+            )
+        await matching.refuse_second_payment(connection, tenant_id=tenant_id, line_id=line["id"])
+        if line["payment_entry"] is not None:
+            other = await connection.fetchval(
+                "SELECT name FROM payments.payment_entry WHERE tenant_id = $1 AND id = $2",
+                tenant_id,
+                line["payment_entry"],
+            )
+            raise errors.ConflictError(
+                f"Cannot amend {original['name']}: the statement line it was created from is"
+                f" matched with {other}",
+                code="payments.error.line_paid",
+                params={"payment": str(original["name"]), "other": str(other)},
+            )
         await update(
-            connection, ENTRY_TABLE, payment_id, {"statement_line": line_id}, tenant_id=tenant_id
+            connection,
+            ENTRY_TABLE,
+            payment_id,
+            {"statement_line": line["id"], "statement_line_fingerprint": fingerprint},
+            tenant_id=tenant_id,
         )
 
     async def after_update(doc: Any, ctx: Any) -> None:
@@ -477,7 +505,7 @@ def bank_account_hooks() -> dict[HookEvent, Hook]:
 
 
 def bank_statement_hooks() -> dict[HookEvent, Hook]:
-    """Validate statement dates and normalize its currency."""
+    """Validate statement dates, normalize its currency, delete its lines with it."""
 
     async def validate_statement(doc: Any, ctx: Any) -> None:
         del ctx
@@ -511,14 +539,21 @@ def bank_statement_hooks() -> dict[HookEvent, Hook]:
                 ],
             )
 
+    async def delete_lines(doc: Any, ctx: Any) -> None:
+        del doc
+        engine, _, document_id = _request_state(ctx, BANK_STATEMENT)
+        if document_id is not None:
+            await delete_statement_lines(engine, document_id)
+
     validate_statement.__name__ = "validate_statement_bank_statement"
-    return {"validate": validate_statement}
+    delete_lines.__name__ = "delete_lines_bank_statement"
+    return {"validate": validate_statement, "before_delete": delete_lines}
 
 
 def bank_statement_line_hooks() -> dict[HookEvent, Hook]:
     """Server-manage line status and lock matched lines against edits."""
 
-    async def fingerprint_line(doc: Any, ctx: Any) -> None:
+    async def reset_line(doc: Any, ctx: Any) -> None:
         if not isinstance(doc, dict):
             return
         if doc.get("status") not in (None, "Unmatched"):
@@ -529,19 +564,6 @@ def bank_statement_line_hooks() -> dict[HookEvent, Hook]:
         doc["status"] = "Unmatched"
         doc["payment_entry"] = None
         doc["matched_amount"] = 0
-        account = UUID(str(doc["bank_account"]))
-        line_date = to_date(doc.get("line_date"), field="line_date")
-        description = str(doc.get("description") or "")
-        amount = to_decimal(doc.get("amount"))
-        reference = str(doc["reference"]) if doc.get("reference") else None
-        doc["fingerprint"] = statement_fingerprint(
-            bank_account=account,
-            line_date=line_date,
-            description=description,
-            amount=amount,
-            reference=reference,
-            occurrence=0,
-        )
 
     async def guard_matched_line(doc: Any, ctx: Any) -> None:
         if not isinstance(doc, dict):
@@ -579,24 +601,36 @@ def bank_statement_line_hooks() -> dict[HookEvent, Hook]:
     async def block_matched_delete(doc: Any, ctx: Any) -> None:
         del doc
         engine, tenant_id, document_id = _request_state(ctx, BANK_STATEMENT_LINE)
-        matched = await engine.tx.connection.fetchval(
-            "SELECT 1 FROM payments.bank_statement_line"
-            " WHERE id = $1 AND tenant_id = $2 AND payment_entry IS NOT NULL"
-            " AND deleted_at IS NULL",
+        # Locked, so a payment that is being made from the line is seen or finds none.
+        line = await engine.tx.connection.fetchrow(
+            "SELECT payment_entry FROM payments.bank_statement_line"
+            " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL FOR UPDATE",
             document_id,
             tenant_id,
         )
-        if matched is not None:
+        if document_id is None or line is None:
+            return
+        if line["payment_entry"] is not None:
             raise errors.ValidationError(
                 f"Invalid {BANK_STATEMENT_LINE} document: a matched line is locked",
                 field_errors=[{"field": "payment_entry", "message": "un-match the line first"}],
             )
+        payment = await matching.payment_from_line(
+            engine.tx.connection, tenant_id=tenant_id, line_id=document_id
+        )
+        if payment is not None:
+            name = str(payment["name"])
+            raise errors.ConflictError(
+                f"The statement line cannot be deleted: payment {name} was created from it",
+                code="payments.error.line_in_use",
+                params={"payment": name},
+            )
 
-    fingerprint_line.__name__ = "fingerprint_line_bank_statement_line"
+    reset_line.__name__ = "reset_line_bank_statement_line"
     guard_matched_line.__name__ = "guard_matched_line_bank_statement_line"
     block_matched_delete.__name__ = "block_matched_delete_bank_statement_line"
     return {
-        "before_insert": fingerprint_line,
+        "before_insert": reset_line,
         "validate": guard_matched_line,
         "before_delete": block_matched_delete,
     }
