@@ -1,7 +1,7 @@
 import type { Page, Route } from "@playwright/test";
 import { stubEmptyActivity } from "./activity-stubs.js";
 import { stubAuth } from "./auth-stubs.js";
-import { KERNEL_FEATURES_ON, stubFeatureVerdicts } from "./fixtures.js";
+import { KERNEL_FEATURES_ON, stubFeatureVerdicts, stubFrontendModulesEmpty } from "./fixtures.js";
 import { expect, test } from "./hermetic.js";
 
 const SALES_INVOICE = "invoicing.SalesInvoice";
@@ -187,6 +187,7 @@ async function installBackend(page: Page, current: SourceCase): Promise<void> {
     if (key === current.entity) return json(route, 200, sourceMeta(current));
     return json(route, 200, invoiceMeta(key));
   });
+  await stubFrontendModulesEmpty(page);
 
   // Generic fallback first: later registrations win for specific paths.
   await page.route("**/api/v1/resource/**", async (route) =>

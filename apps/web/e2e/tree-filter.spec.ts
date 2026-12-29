@@ -1,6 +1,7 @@
 import type { Page, Route } from "@playwright/test";
 import { stubEmptyActivity } from "./activity-stubs.js";
 import { stubAuth } from "./auth-stubs.js";
+import { stubFrontendModulesEmpty } from "./fixtures.js";
 import { expect, test } from "./hermetic.js";
 
 const ENTITY = "test.Node";
@@ -128,6 +129,7 @@ async function installBackend(page: Page): Promise<void> {
     if (viewType !== "list") return json(route, 404, { title: "not found" });
     return json(route, 200, NODE_LIST_VIEW, { ETag: '"1:abc"' });
   });
+  await stubFrontendModulesEmpty(page);
   await page.route("**/api/v1/resource/**", async (route) => {
     if (route.request().method() !== "GET") {
       return route.fulfill({ status: 405, body: "" });

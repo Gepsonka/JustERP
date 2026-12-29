@@ -30,6 +30,8 @@ function info(overrides?: Partial<RuntimeModuleInfo>): RuntimeModuleInfo {
     signature: null,
     files: [],
     pages: [],
+    routes: [],
+    missing_depends: [],
     ...overrides,
   };
 }
@@ -84,24 +86,26 @@ describe("selectRuntimeModules", () => {
 
 describe("orderRuntimeModules", () => {
   it("orders dependencies before dependents", () => {
-    const { ordered, missing } = orderRuntimeModules(
-      [info({ module: "b", depends: ["a"] }), info({ module: "a" })],
-      [],
-    );
+    const { ordered, missing } = orderRuntimeModules([
+      info({ module: "b", depends: ["a"] }),
+      info({ module: "a" }),
+    ]);
     expect(ordered.map((item) => item.module)).toEqual(["a", "b"]);
     expect(missing).toHaveLength(0);
   });
 
-  it("treats bundled modules as satisfied dependencies", () => {
-    const { ordered, missing } = orderRuntimeModules([info({ depends: ["crm"] })], ["crm"]);
+  it("counts an installed dependency as there, with a frontend or without", () => {
+    const { ordered, missing } = orderRuntimeModules([info({ depends: ["masterdata", "crm"] })]);
     expect(ordered).toHaveLength(1);
     expect(missing).toHaveLength(0);
   });
 
-  it("reports dependencies nobody provides", () => {
-    const { ordered, missing } = orderRuntimeModules([info({ depends: ["ghost"] })], []);
+  it("names the dependencies that are not installed", () => {
+    const { ordered, missing } = orderRuntimeModules([
+      info({ depends: ["masterdata", "ghost"], missing_depends: ["ghost"] }),
+    ]);
     expect(ordered).toHaveLength(0);
-    expect(missing).toEqual([{ module: "xrt", missing: "ghost" }]);
+    expect(missing).toEqual([{ module: "xrt", missing: ["ghost"] }]);
   });
 });
 
@@ -263,8 +267,12 @@ describe("parseFrontendModulesResponse", () => {
     ]);
   });
 
-  it("defaults a missing list to no runtime modules", () => {
-    expect(parseFrontendModulesResponse({}).modules).toEqual([]);
+  it("rejects an answer without the list or the trust config", () => {
+    expect(() => parseFrontendModulesResponse({})).toThrow(/Invalid frontend-modules response/);
+    expect(() => parseFrontendModulesResponse({ modules: [] })).toThrow(/signing/);
+    expect(() =>
+      parseFrontendModulesResponse({ entries: [], signing: { required: false } }),
+    ).toThrow(/modules/);
   });
 
   it("rejects a malformed module entry", () => {

@@ -12,7 +12,7 @@ import {
 } from "../src/test/orderFixtures.js";
 import { stubEmptyActivity } from "./activity-stubs.js";
 import { stubAuth } from "./auth-stubs.js";
-import { stubShellBoot, stubThemeMode } from "./fixtures.js";
+import { stubFrontendModulesEmpty, stubShellBoot, stubThemeMode } from "./fixtures.js";
 import { expect } from "./hermetic.js";
 
 const WORKFLOW = {
@@ -110,6 +110,7 @@ export async function installOrders(
       },
     });
   });
+  await stubFrontendModulesEmpty(page);
   await page.route(`**/api/v1/resource/${ITEM}**`, (route) =>
     json(route, 200, { items: itemRecords, next_cursor: null }),
   );

@@ -2,7 +2,11 @@ import type { Page, Route } from "@playwright/test";
 import { customerKanbanView, customerListView, customerMeta } from "../src/test/fixtures.js";
 import { stubEmptyActivity } from "./activity-stubs.js";
 import { stubAuth } from "./auth-stubs.js";
-import { stubFeatureVerdicts, type FeatureVerdictStub } from "./fixtures.js";
+import {
+  stubFeatureVerdicts,
+  stubFrontendModulesEmpty,
+  type FeatureVerdictStub,
+} from "./fixtures.js";
 import { expect, test } from "./hermetic.js";
 
 const CUSTOMER = "test.Customer";
@@ -40,6 +44,7 @@ async function installFeaturesBackend(page: Page, verdicts: FeatureVerdictStub[]
     if (url.pathname.endsWith("/views/calendar")) return json(route, 404, { title: "not found" });
     return json(route, 200, customerMeta);
   });
+  await stubFrontendModulesEmpty(page);
   await page.route("**/api/v1/resource/**", async (route) =>
     json(route, 200, { items: [], next_cursor: null }),
   );

@@ -20,7 +20,7 @@ import {
 } from "../src/test/fixtures.js";
 import { stubEmptyActivity } from "./activity-stubs.js";
 import { stubAuth } from "./auth-stubs.js";
-import { stubShellBoot, stubThemeMode } from "./fixtures.js";
+import { stubFrontendModulesEmpty, stubShellBoot, stubThemeMode } from "./fixtures.js";
 import { expect, test } from "./hermetic.js";
 import { expectAccessible } from "./order-backend.js";
 
@@ -105,6 +105,7 @@ test.beforeEach(async ({ page }) => {
     if (path.includes("/views/")) return route.fulfill({ status: 404, ...json({}) });
     return route.fulfill(json(customerMeta));
   });
+  await stubFrontendModulesEmpty(page);
   await page.route("**/api/v1/resource/**", (route) =>
     route.fulfill(json({ items: customerRecords, next_cursor: null })),
   );

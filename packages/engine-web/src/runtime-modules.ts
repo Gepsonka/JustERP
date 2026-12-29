@@ -64,6 +64,10 @@ export const runtimeModuleInfoSchema = z.object({
   files: z.array(runtimeBundleFileSchema).default([]),
   /** Paths of the module's menu entries: its pages, known without its code. */
   pages: z.array(z.string()).default([]),
+  /** Route patterns of its pages, those outside the menu too. */
+  routes: z.array(z.string()).default([]),
+  /** The dependencies that are not installed on the server. */
+  missing_depends: z.array(z.string()).default([]),
 });
 
 export type RuntimeModuleInfo = z.infer<typeof runtimeModuleInfoSchema>;
@@ -79,8 +83,8 @@ const runtimeSigningSchema = z.object({
 export type RuntimeSigning = z.infer<typeof runtimeSigningSchema>;
 
 export const frontendModulesResponseSchema = z.object({
-  modules: z.array(runtimeModuleInfoSchema).default([]),
-  signing: runtimeSigningSchema.default({ required: false, key_id: null, public_key: null }),
+  modules: z.array(runtimeModuleInfoSchema),
+  signing: runtimeSigningSchema,
 });
 
 export interface FrontendModulesResponse {
@@ -90,9 +94,8 @@ export interface FrontendModulesResponse {
 
 /**
  * Validate an unknown payload as the frontend-modules response. Throws
- * a descriptive error naming the first problem. The shell treats an
- * invalid shape like "no runtime modules" (and stays on its bundled
- * modules) instead of breaking the page over a backend bug.
+ * a descriptive error naming the first problem. The shell reports it and
+ * stays on its bundled modules instead of breaking over a backend bug.
  */
 export function parseFrontendModulesResponse(payload: unknown): FrontendModulesResponse {
   const parsed = frontendModulesResponseSchema.safeParse(payload);
@@ -182,23 +185,19 @@ export function selectRuntimeModules(
 
 /**
  * Order runtime modules so dependencies load first (stable by module
- * name). Dependencies that are neither bundled nor in the runtime set
- * fail the dependent with a clear message instead of importing in the
- * wrong order. Pure, so ordering is unit-testable without a browser.
+ * name). A module with a dependency that is not installed is left out
+ * and named with what it lacks. One that is installed counts as there,
+ * with a frontend or without. Pure, so ordering is unit-testable without
+ * a browser.
  */
-export function orderRuntimeModules(
-  modules: readonly RuntimeModuleInfo[],
-  bundledNames: readonly string[],
-): { ordered: RuntimeModuleInfo[]; missing: { module: string; missing: string }[] } {
-  const available = new Set<string>(bundledNames);
-  for (const info of modules) available.add(info.module);
-  const loadable = modules.filter((info) => info.depends.every((dep) => available.has(dep)));
+export function orderRuntimeModules(modules: readonly RuntimeModuleInfo[]): {
+  ordered: RuntimeModuleInfo[];
+  missing: { module: string; missing: string[] }[];
+} {
+  const loadable = modules.filter((info) => info.missing_depends.length === 0);
   const missing = modules
-    .filter((info) => !info.depends.every((dep) => available.has(dep)))
-    .map((info) => ({
-      module: info.module,
-      missing: info.depends.filter((dep) => !available.has(dep)).join(", "),
-    }));
+    .filter((info) => info.missing_depends.length > 0)
+    .map((info) => ({ module: info.module, missing: info.missing_depends }));
   const byName = new Map(loadable.map((info) => [info.module, info]));
   const indegree = new Map<string, number>();
   const outgoing = new Map<string, string[]>();
@@ -380,6 +379,8 @@ export interface RuntimeModuleFailure {
   module: string;
   version: string;
   reason: string;
+  /** The modules it depends on that are not installed. */
+  missing?: string[];
 }
 
 /** Collaborators the shell injects (fetching, importing, versions). */
@@ -422,17 +423,15 @@ export async function loadRuntimeModules(
   // A module shadowed by a same-or-newer bundled module loads once (the
   // build wins): not an error, so skips stay silent by design.
   const { toLoad } = selectRuntimeModules(bundled, infos);
-  const ordered = orderRuntimeModules(
-    toLoad,
-    bundled.map((mod) => mod.name),
-  );
+  const ordered = orderRuntimeModules(toLoad);
   const loaded: RuntimeModuleInfo[] = [];
   const problems: RuntimeModuleFailure[] = [];
   for (const missing of ordered.missing) {
     problems.push({
       module: missing.module,
       version: toLoad.find((info) => info.module === missing.module)?.version ?? "",
-      reason: `needs module(s) not present in this build: ${missing.missing}`,
+      reason: `needs module(s) that are not installed: ${missing.missing.join(", ")}`,
+      missing: missing.missing,
     });
   }
   for (const info of ordered.ordered) {

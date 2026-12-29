@@ -2,6 +2,7 @@ import type { ServiceAccount, ServiceAccountRecordType } from "@justerp/engine";
 import type { Locator, Page, Route } from "@playwright/test";
 import { customerMeta } from "../src/test/fixtures.js";
 import { stubAuth } from "./auth-stubs.js";
+import { stubFrontendModulesEmpty } from "./fixtures.js";
 import { expect, test } from "./hermetic.js";
 
 const SECRET = "jerp_sa_e2e-shown-only-once";
@@ -47,6 +48,7 @@ async function installBackend(page: Page): Promise<ServiceAccount[]> {
     json(route, 200, [{ id: "tenant-1", name: "Acme", slug: "acme", current: true }]),
   );
   await page.route("**/api/v1/meta/**", (route) => json(route, 404, { title: "not found" }));
+  await stubFrontendModulesEmpty(page);
   await page.route("**/api/v1/meta/test.Customer", (route) => json(route, 200, customerMeta));
   await page.route("**/api/v1/meta/navigation", (route) => json(route, 200, { navigation: [] }));
   await page.route("**/api/v1/meta/theme/mode", (route) => json(route, 200, { mode: "system" }));

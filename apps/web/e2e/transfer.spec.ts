@@ -11,6 +11,7 @@ import type { Page, Route } from "@playwright/test";
 import { customerListView, customerMeta, customerRecords } from "../src/test/fixtures.js";
 import { stubEmptyActivity } from "./activity-stubs.js";
 import { stubAuth } from "./auth-stubs.js";
+import { stubFrontendModulesEmpty } from "./fixtures.js";
 import { expect, test } from "./hermetic.js";
 
 const ENTITY = "test.Customer";
@@ -121,6 +122,7 @@ async function installBackend(page: Page): Promise<void> {
     if (viewType === null) return json(route, 200, customerMeta);
     return json(route, 200, viewType === "form" ? undefined : customerListView);
   });
+  await stubFrontendModulesEmpty(page);
   await page.route("**/api/v1/resource/**", async (route) => {
     if (route.request().method() !== "GET") return route.fulfill({ status: 405, body: "" });
     return json(route, 200, { items: customerRecords, next_cursor: null });

@@ -10,6 +10,7 @@ import { apiWithKeys, cutNext, CUTS, serve } from "./broken-connection.js";
 import {
   KERNEL_FEATURES_ON,
   stubFeatureVerdicts,
+  stubFrontendModulesEmpty,
   stubShellBoot,
   stubThemeMode,
 } from "./fixtures.js";
@@ -58,6 +59,7 @@ async function installBackend(page: Page, doc: Doc): Promise<void> {
     const more = "workflow_state" in doc ? { workflow, ...can } : can;
     return json(route, { ...base, ...more, metadata_version: 1, fields: FIELDS, views: {} });
   });
+  await stubFrontendModulesEmpty(page);
   await page.route("**/api/v1/resource/**", (route) => {
     const [, id] = new URL(route.request().url()).pathname.split("/").slice(4);
     if (id !== undefined) return json(route, { ...doc, id, name: `Document ${id}`, version: 1 });

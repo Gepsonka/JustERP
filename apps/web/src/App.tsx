@@ -1,6 +1,11 @@
-import { frontendRegistry, ModuleTexts, type FrontendRoute } from "@justerp/engine";
+import {
+  frontendRegistry,
+  ModuleTexts,
+  useSessionStore,
+  type FrontendRoute,
+} from "@justerp/engine";
 import { ErrorBoundary } from "@justerp/ui";
-import { type JSX, useMemo, useState, useSyncExternalStore } from "react";
+import { type JSX, type ReactNode, useMemo, useState, useSyncExternalStore } from "react";
 import {
   createBrowserRouter,
   Navigate,
@@ -27,6 +32,7 @@ import { AppErrorFallback, RouteBoundary } from "./app/RouteBoundary.js";
 import { ModulePageLoading, UnknownPage } from "./app/UnknownPage.js";
 import { AppDetailPage } from "./catalog/AppDetailPage.js";
 import { AppsPage } from "./catalog/AppsPage.js";
+import { useNavigation } from "./engine/navigation.js";
 import { MyFilesPage } from "./files/MyFilesPage.js";
 import { WidgetGallery } from "./gallery.js";
 import { I18nSetup } from "./i18n/I18nSetup.js";
@@ -58,6 +64,20 @@ export function useModuleRoutes(): FrontendRoute[] {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- version is the change signal
     [version],
   );
+}
+
+/**
+ * A module's page, once the menu has said whether this person may use the module. Before that,
+ * every module whose code is in reads as enabled, a blocked one too (issue 637).
+ */
+function AfterMenu({ children }: { children: ReactNode }): ReactNode {
+  const tenantId = useSessionStore((state) => state.tenantId);
+  const menu = useNavigation();
+  // Once per company: a language switch asks for the menu anew, and must not take an open page
+  // away, with what is typed in it.
+  const [answeredFor, setAnsweredFor] = useState<string | null>(null);
+  if (!menu.isPending && answeredFor !== tenantId) setAnsweredFor(tenantId);
+  return menu.isPending && answeredFor !== tenantId ? <ModulePageLoading /> : children;
 }
 
 /** Route table without the browser router, so tests can mount it in memory. */
@@ -280,12 +300,14 @@ export function AppRoutes(): JSX.Element {
             path={route.path}
             element={
               <RouteBoundary name={`route:module:${route.path}`}>
-                <ModuleTexts
-                  module={frontendRegistry.getRouteOwner(route.path)}
-                  fallback={<ModulePageLoading />}
-                >
-                  <route.component />
-                </ModuleTexts>
+                <AfterMenu>
+                  <ModuleTexts
+                    module={frontendRegistry.getRouteOwner(route.path)}
+                    fallback={<ModulePageLoading />}
+                  >
+                    <route.component />
+                  </ModuleTexts>
+                </AfterMenu>
               </RouteBoundary>
             }
           />

@@ -1,7 +1,7 @@
 import type { Page, Route } from "@playwright/test";
 import { stubEmptyActivity } from "./activity-stubs.js";
 import { stubAuth } from "./auth-stubs.js";
-import { KERNEL_FEATURES_ON, stubFeatureVerdicts } from "./fixtures.js";
+import { KERNEL_FEATURES_ON, stubFeatureVerdicts, stubFrontendModulesEmpty } from "./fixtures.js";
 import { expect, test } from "./hermetic.js";
 
 const ENTITY = "crm.Lead";
@@ -87,6 +87,7 @@ async function installBackend(page: Page, converted: boolean): Promise<void> {
     if (url.pathname.endsWith("/views/form")) return json(route, 200, leadFormView);
     return json(route, 200, leadMeta);
   });
+  await stubFrontendModulesEmpty(page);
 
   // Generic fallback first: Playwright gives precedence to the most
   // recently registered matching route, so specific routes below win.

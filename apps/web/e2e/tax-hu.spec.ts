@@ -1,7 +1,7 @@
 import type { Page, Route } from "@playwright/test";
 import { stubEmptyActivity } from "./activity-stubs.js";
 import { stubAuth } from "./auth-stubs.js";
-import { stubShellBoot, stubThemeMode } from "./fixtures.js";
+import { stubFrontendModulesEmpty, stubShellBoot, stubThemeMode } from "./fixtures.js";
 import { expect, test } from "./hermetic.js";
 
 const ENTITY = "invoicing.SalesInvoice";
@@ -208,6 +208,7 @@ async function installBackend(
     if (url.pathname.endsWith(`/meta/${ENTITY}`)) return json(route, 200, META);
     return json(route, 404, { title: "not found" });
   });
+  await stubFrontendModulesEmpty(page);
   await page.route("**/api/v1/settings/core.TaxSettings", async (route) => {
     if (route.request().method() === "PATCH") {
       settingsPatches.push(route.request().postDataJSON() as Record<string, unknown>);

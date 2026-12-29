@@ -7,7 +7,12 @@ import {
 } from "../src/test/fixtures.js";
 import { stubEmptyActivity } from "./activity-stubs.js";
 import { stubAuth } from "./auth-stubs.js";
-import { stubSharesGranted, stubShellBoot, stubThemeMode } from "./fixtures.js";
+import {
+  stubFrontendModulesEmpty,
+  stubSharesGranted,
+  stubShellBoot,
+  stubThemeMode,
+} from "./fixtures.js";
 import { expect, test } from "./hermetic.js";
 import { expectNoSideScroll } from "./order-backend.js";
 
@@ -138,6 +143,7 @@ async function installBackend(page: Page, state: FakeState): Promise<void> {
     }
     return json(route, 200, { ...customerListView, layout });
   });
+  await stubFrontendModulesEmpty(page);
 
   await page.route("**/api/v1/resource/**", async (route) => {
     const url = new URL(route.request().url());

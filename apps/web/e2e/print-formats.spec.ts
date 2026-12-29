@@ -1,7 +1,7 @@
 import type { Page, Route } from "@playwright/test";
 import { stubEmptyActivity } from "./activity-stubs.js";
 import { stubAuth } from "./auth-stubs.js";
-import { stubFeatureVerdicts } from "./fixtures.js";
+import { stubFeatureVerdicts, stubFrontendModulesEmpty } from "./fixtures.js";
 import { expect, test } from "./hermetic.js";
 
 /**
@@ -91,6 +91,7 @@ async function installBackend(page: Page, state: EditorState): Promise<void> {
   await page.route("**/api/v1/meta/**", async (route) =>
     json(route, 404, { errors: [{ field: "", message: "Not found" }] }),
   );
+  await stubFrontendModulesEmpty(page);
   // Playwright matches the most recently registered route first, so the
   // printing routes register AFTER the meta catch-all above.
   await page.route("**/api/v1/m/printing/formats/fields**", async (route) =>

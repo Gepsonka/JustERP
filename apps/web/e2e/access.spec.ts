@@ -2,6 +2,7 @@ import type { Page, Route } from "@playwright/test";
 import { customerFormView, customerListView, customerMeta } from "../src/test/fixtures.js";
 import { stubEmptyActivity } from "./activity-stubs.js";
 import { stubAuth } from "./auth-stubs.js";
+import { stubFrontendModulesEmpty } from "./fixtures.js";
 import { expect, test } from "./hermetic.js";
 
 const RIGHTS = [
@@ -110,6 +111,7 @@ async function installBackend(page: Page, state: AccessState): Promise<void> {
     }
     return json(route, 404, { title: "not found" });
   });
+  await stubFrontendModulesEmpty(page);
   await page.route("**/api/v1/meta/navigation", async (route) =>
     json(route, 200, {
       navigation: [

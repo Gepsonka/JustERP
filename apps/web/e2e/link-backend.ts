@@ -1,7 +1,7 @@
 import { expect, type Page, type Route } from "@playwright/test";
 import { stubEmptyActivity } from "./activity-stubs.js";
 import { stubAuth } from "./auth-stubs.js";
-import { stubShellBoot, stubThemeMode } from "./fixtures.js";
+import { stubFrontendModulesEmpty, stubShellBoot, stubThemeMode } from "./fixtures.js";
 
 function json(route: Route, status: number, body: unknown): Promise<void> {
   return route.fulfill({
@@ -90,6 +90,7 @@ export async function installBackend(page: Page): Promise<void> {
     if (pathname.includes("/views/")) return json(route, 404, { title: "not found" });
     return json(route, 200, META);
   });
+  await stubFrontendModulesEmpty(page);
   // Collection + search + document routes use pathname predicates: a plain
   // string pattern does not match when the client appends query params
   // (e.g. `?order_by=…&limit=20`), which the API then reports as a 401 and

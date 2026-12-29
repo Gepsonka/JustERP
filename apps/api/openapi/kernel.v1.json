@@ -1505,6 +1505,13 @@
             "title": "Integrity",
             "type": "string"
           },
+          "missing_depends": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Missing Depends",
+            "type": "array"
+          },
           "module": {
             "minLength": 1,
             "title": "Module",
@@ -1515,6 +1522,13 @@
               "type": "string"
             },
             "title": "Pages",
+            "type": "array"
+          },
+          "routes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Routes",
             "type": "array"
           },
           "shared": {

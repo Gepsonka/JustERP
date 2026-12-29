@@ -33,7 +33,7 @@ export function RuntimeModuleBoundary({
         }
         frontendRegistry.unregisterModule(module);
         reportError(error, { boundary: `runtime-module:${module}` });
-        toast.error(`Module ${module} failed and was disabled. Reload to try again.`);
+        toast.error(<ModuleMessage id="shell.module.crashed_toast" values={{ module }} />);
       }}
       fallback={({ error }) => <RuntimeModuleFallback module={module} error={error} />}
     >
@@ -42,19 +42,38 @@ export function RuntimeModuleBoundary({
   );
 }
 
+/** A toast's text, in the reader's language also when that arrives after the toast does. */
+export function ModuleMessage({
+  id,
+  values,
+}: {
+  id: string;
+  values: Record<string, string>;
+}): string {
+  const { t } = useI18n();
+  return t(id, values);
+}
+
 /** Visible fallback: the module disabled itself, never the shell. */
 export function RuntimeModuleFallback({
   module,
   error,
+  missing,
 }: {
   module: string;
   error: Error;
+  /** The modules it depends on that are not installed: why it did not load. */
+  missing?: readonly string[] | undefined;
 }): JSX.Element {
   const { t } = useI18n();
   return (
     <div role="alert" className="mx-auto flex w-full max-w-md flex-col items-start gap-3 p-6">
       <p className="text-lg font-semibold">{t("shell.module.failed")}</p>
-      <p className="text-sm text-muted-foreground">{t("shell.module.failed_hint", { module })}</p>
+      <p className="text-sm text-muted-foreground">
+        {missing === undefined
+          ? t("shell.module.failed_hint", { module })
+          : t("shell.module.missing_hint", { module, missing: missing.join(", ") })}
+      </p>
       <Button type="button" onClick={() => window.location.reload()}>
         {t("error.route.reload")}
       </Button>

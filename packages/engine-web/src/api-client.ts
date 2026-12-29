@@ -980,10 +980,9 @@ export function createApiClient(opts: ApiClientOptions) {
     /**
      * Enabled runtime frontend modules for the tenant
      * (`ARCHITECTURE.md` §17.5, Phase 2): entry URL, SRI hash and
-     * version per module plus the bundle trust config. A 200 with an
-     * invalid shape reads as "no runtime modules" — the loader never
-     * breaks the shell over a backend bug — while a 404 (older
-     * backend) resolves to an empty module list.
+     * version per module plus the bundle trust config. A 404 (older
+     * backend) resolves to an empty module list; a 200 with an invalid
+     * shape throws, and the shell reports it.
      */
     getFrontendModules: async (options?: RequestOptions): Promise<FrontendModulesResponse> => {
       const empty: FrontendModulesResponse = {
@@ -999,11 +998,9 @@ export function createApiClient(opts: ApiClientOptions) {
         if (caught instanceof ApiError && caught.isNotFound()) return empty;
         throw caught;
       }
-      try {
-        return parseFrontendModulesResponse(raw);
-      } catch {
-        return empty;
-      }
+      // An answer that cannot be read is an error: taken for an empty list, it hid for weeks
+      // that no signed module loaded.
+      return parseFrontendModulesResponse(raw);
     },
 
     /**

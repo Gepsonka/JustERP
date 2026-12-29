@@ -4,8 +4,9 @@
  * Bundles `<package>/src/index.ts` (Vite library mode equivalent) into
  * a single self-contained ES module `dist/index.js` with the shared
  * dependencies external, then writes `dist/bundle.json` (manifest with
- * SHA-384 hashes, platform range, built-against shared versions and the
- * optional navigation entries). The Platform API install job and
+ * SHA-384 hashes, platform range, built-against shared versions, the
+ * module's route paths and the optional navigation entries). The Platform
+ * API install job and
  * `erp modules publish-frontend` validate and publish the directory.
  *
  *   pnpm --filter @justerp/module-crm build:bundle
@@ -19,8 +20,18 @@
  *     "label": "Loyalty", "path": "/loyalty", "icon": "Gift" }] }
  */
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { build } from "esbuild";
 import {
   exactExternalPlugin,
@@ -101,6 +112,45 @@ function readModuleYaml(moduleDir: string): { name: string; version: string; dep
   return { name, version, depends: parseDepends(text) };
 }
 
+/**
+ * The route paths the module registers, read by running it: the shell has to know a module's
+ * pages when it cannot run the module, and a list written by hand would drift.
+ */
+async function readRoutes(entryPoint: string): Promise<string[]> {
+  const scratch = mkdtempSync(join(tmpdir(), "justerp-routes-"));
+  const outfile = join(scratch, "module.mjs");
+  try {
+    await build({
+      entryPoints: [entryPoint],
+      bundle: true,
+      format: "esm",
+      platform: "node",
+      jsx: "automatic",
+      outfile,
+      loader: { ".css": "empty" },
+      define: { "process.env.NODE_ENV": '"production"' },
+      // Shared dependencies the module has not installed itself come from the shell's.
+      nodePaths: [join(dirname(fileURLToPath(import.meta.url)), "..", "node_modules")],
+      // For the CommonJS among the dependencies.
+      banner: {
+        js: 'import { createRequire } from "node:module";const require = createRequire(import.meta.url);',
+      },
+      logLevel: "silent",
+    });
+    const loaded = (await import(/* @vite-ignore */ pathToFileURL(outfile).href)) as {
+      default?: { routes?: { path: string }[] };
+    };
+    return (loaded.default?.routes ?? []).map((route) => route.path);
+  } catch (error) {
+    throw new Error(
+      `Cannot read the module's routes from ${entryPoint}: it must import without a browser. ` +
+        (error instanceof Error ? error.message : String(error)),
+    );
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
 function sha384Sri(data: Uint8Array): string {
   return `sha384-${createHash("sha384").update(data).digest("base64")}`;
 }
@@ -179,6 +229,7 @@ async function main(): Promise<void> {
     platform: options.platform ?? meta.platform ?? "",
     shared,
     navigation: meta.navigation ?? [],
+    routes: await readRoutes(entryPoint),
   };
   if (options.signKeyFile !== null) {
     // Ed25519 over the raw entry bytes (mirrors `erp_core.frontend`):
@@ -194,3 +245,6 @@ async function main(): Promise<void> {
 }
 
 await main();
+// The module was run to read its routes: a timer or a connection it left open must not hold the
+// build. (A failure ends the process without this.)
+process.exit(0);

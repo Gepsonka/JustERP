@@ -12,10 +12,10 @@ import {
 } from "@justerp/engine";
 import { toast } from "@justerp/ui";
 import { useIsFetching, useQuery, type Query } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef } from "react";
+import { createElement, useEffect, useMemo, useRef } from "react";
 import { getApi } from "../app/api.js";
 import { reportError } from "../app/reportError.js";
-import { wrapRuntimeModule } from "../app/RuntimeModuleBoundary.js";
+import { ModuleMessage, wrapRuntimeModule } from "../app/RuntimeModuleBoundary.js";
 import { frontendModules, frontendModuleVersions } from "../modules/index.js";
 import { SHARED_VERSIONS } from "../shared/versions.js";
 import { crashedModules } from "./crashedModules.js";
@@ -39,6 +39,8 @@ export interface RuntimeModuleStatus {
   isLoading: boolean;
   /** The tenant list itself could not be fetched. */
   isError: boolean;
+  /** Why the latest fetch of the list failed or could not be read, if it did. */
+  listError: Error | null;
 }
 
 /**
@@ -78,6 +80,9 @@ function bundledVersions(): { name: string; version: string }[] {
   return versions;
 }
 
+/** What one round of loading settles. */
+type LoadedModules = Pick<RuntimeModuleStatus, "loaded" | "failures">;
+
 /** Runtime modules registered so far, by name, with the version that was loaded. */
 const runtimeVersions = new Map<string, string>();
 
@@ -112,7 +117,7 @@ function pagePatterns(pages: readonly string[]): string[] {
 async function loadRound(
   response: FrontendModulesResponse,
   signal: AbortSignal,
-): Promise<Omit<RuntimeModuleStatus, "isLoading" | "isError">> {
+): Promise<LoadedModules> {
   const { loaded, failures } = await loadRuntimeModules(
     // A module that crashed stays off until a reload, as its message says.
     response.modules.filter((info) => !crashedModules.has(info.module)),
@@ -149,12 +154,11 @@ async function loadRound(
   }
   return {
     loaded: registeredRuntimeModules(),
-    failures: failures.map((failure) => ({
-      ...failure,
-      paths: pagePatterns(
-        response.modules.find((info) => info.module === failure.module)?.pages ?? [],
-      ),
-    })),
+    failures: failures.map((failure) => {
+      const info = response.modules.find((item) => item.module === failure.module);
+      // Its routes, and for a bundle that lists none, what its menu entries claim.
+      return { ...failure, paths: [...(info?.routes ?? []), ...pagePatterns(info?.pages ?? [])] };
+    }),
   };
 }
 
@@ -180,7 +184,7 @@ export function useRuntimeModules(): RuntimeModuleStatus {
     queryKey: [...frontendModulesKeys.all, tenantId],
     enabled: tenantId !== null,
     staleTime: 60_000,
-    queryFn: async ({ signal }): Promise<Omit<RuntimeModuleStatus, "isLoading" | "isError">> => {
+    queryFn: async ({ signal }): Promise<LoadedModules> => {
       const response = await getApi().getFrontendModules({ signal });
       const round = previousRound.then(() => loadRound(response, signal));
       previousRound = round.catch(() => undefined);
@@ -199,13 +203,31 @@ export function useRuntimeModules(): RuntimeModuleStatus {
       reportError(new Error(`runtime module ${failure.module} disabled: ${failure.reason}`), {
         boundary: `runtime-module:${failure.module}`,
       });
-      toast.error(`Module ${failure.module} could not load: ${failure.reason}`);
+      const { module, reason, missing } = failure;
+      toast.error(
+        createElement(
+          ModuleMessage,
+          missing === undefined
+            ? { id: "shell.module.load_failed_toast", values: { module, reason } }
+            : { id: "shell.module.missing_hint", values: { module, missing: missing.join(", ") } },
+        ),
+      );
     }
   }, [failures]);
+  const listError = query.error;
+  useEffect(() => {
+    if (listError === null) return;
+    reportError(listError, { boundary: "runtime-module-list" });
+    // `reportError` writes to the console in development only; this has to show on a live system.
+    if (!import.meta.env.DEV) {
+      console.error("[JustERP] The list of run-time modules could not be read.", listError);
+    }
+  }, [listError]);
   return {
     loaded: query.data?.loaded ?? [],
     failures,
     isLoading: query.isPending || listing + navigating + gating > 0,
     isError: query.isError && query.data === undefined,
+    listError,
   };
 }

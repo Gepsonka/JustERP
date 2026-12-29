@@ -14,6 +14,7 @@ import json
 import os
 import uuid
 from collections.abc import AsyncIterator
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
@@ -21,6 +22,8 @@ import asyncpg
 import httpx
 import pytest
 import pytest_asyncio
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from erp_api.frontend_modules import invalidate_bundle_index
 from erp_api.main import create_app
 from erp_core.db import close_pool
@@ -32,6 +35,7 @@ from erp_core.frontend import (
     parse_bundle_manifest,
     remove_bundle_files,
     sha384_sri,
+    sign_entry_bytes,
     upsert_bundle_row,
 )
 from erp_core.testing import create_identity_user, delete_identity_user
@@ -46,6 +50,8 @@ VERSION = "0.1.0"
 ENTRY = "index.js"
 ENTRY_BODY = b"export default {name: 't99'};"
 ENTRY_SRI = sha384_sri(ENTRY_BODY)
+#: The list's answer for a signed bundle, which the shell's tests read (#637).
+ANSWER = Path(__file__).parents[3] / "packages/engine-web/tests/frontendModulesAnswer.json"
 
 
 def _manifest() -> dict[str, Any]:
@@ -275,22 +281,77 @@ async def test_list_returns_enabled_runtime_module(bundle_env: dict[str, Any]) -
     assert body["signing"]["required"] is False
 
 
-async def test_list_names_a_signature_as_the_shell_reads_it(bundle_env: dict[str, Any]) -> None:
-    """``key_id``, not the ``keyId`` of ``bundle.json``: the shell refused the whole list (#624)."""
-    signature = {"keyId": "2026-11", "value": "AAAA"}
+async def test_list_answers_what_the_shell_is_tested_with(
+    bundle_env: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The shell parses and verifies this very answer in its own tests (#637).
+
+    After a change of the answer that is meant, write the file anew and look at the diff:
+    ``UPDATE_SERVER_ANSWERS=1 pytest apps/api/tests/test_frontend_modules.py``.
+    """
+    # A fixed key: Ed25519 signs the same bytes the same way every time.
+    private = Ed25519PrivateKey.from_private_bytes(bytes(range(32)))
+    private_pem = private.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    ).decode("ascii")
+    public_pem = (
+        private.public_key()
+        .public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo)
+        .decode("ascii")
+    )
+    monkeypatch.setenv("JUSTERP_FRONTEND_SIGNING_REQUIRED", "1")
+    monkeypatch.setenv("JUSTERP_FRONTEND_SIGNING_KEY_ID", "recorded")
+    monkeypatch.setenv("JUSTERP_FRONTEND_SIGNING_PUBLIC_KEY", public_pem)
+    signed = {
+        **_manifest(),
+        "routes": ["/t99", "/app/t99/board/:id"],
+        "signature": {"keyId": "recorded", "value": sign_entry_bytes(ENTRY_BODY, private_pem)},
+    }
     admin = await asyncpg.connect(ADMIN_DSN)
     try:
-        await upsert_bundle_row(
-            admin, parse_bundle_manifest({**_manifest(), "signature": signature})
+        await upsert_bundle_row(admin, parse_bundle_manifest(signed))
+        answer = (
+            await _get(
+                _app_for(_member(bundle_env), ("Tenant Admin",)),
+                "/api/v1/meta/frontend-modules",
+            )
+        ).json()
+    finally:
+        await upsert_bundle_row(admin, parse_bundle_manifest(_manifest()))
+        await admin.close()
+    recorded = {"entry_source": ENTRY_BODY.decode("ascii"), "answer": answer}
+    if os.environ.get("UPDATE_SERVER_ANSWERS"):
+        ANSWER.write_text(json.dumps(recorded, indent=2) + "\n", encoding="utf-8")
+    assert recorded == json.loads(ANSWER.read_text(encoding="utf-8"))
+
+
+async def test_list_names_the_dependencies_that_are_not_installed(
+    bundle_env: dict[str, Any],
+) -> None:
+    admin = await asyncpg.connect(ADMIN_DSN)
+    try:
+        # Modules without a frontend: installed, with a failed upgrade, removed; and the kernel.
+        await admin.execute(
+            "INSERT INTO meta.installed_module (name, version, state) VALUES"
+            " ('t99base', '0.1.0', 'installed'), ('t99old', '0.1.0', 'to_upgrade'),"
+            " ('t99gone', '0.1.0', 'to_remove')"
         )
+        depends = ["core", "t99base", "t99old", "t99gone", "t99never"]
+        manifest = {**_manifest(), "depends": depends}
+        await upsert_bundle_row(admin, parse_bundle_manifest(manifest))
         body = (
             await _get(
                 _app_for(_member(bundle_env), ("Tenant Admin",)),
                 "/api/v1/meta/frontend-modules",
             )
         ).json()
-        assert body["modules"][0]["signature"] == {"key_id": "2026-11", "value": "AAAA"}
+        assert body["modules"][0]["missing_depends"] == ["t99gone", "t99never"]
     finally:
+        await admin.execute(
+            "DELETE FROM meta.installed_module WHERE name IN ('t99base', 't99old', 't99gone')"
+        )
         await upsert_bundle_row(admin, parse_bundle_manifest(_manifest()))
         await admin.close()
 
@@ -350,9 +411,6 @@ async def test_list_hides_bundle_without_install(
 async def test_list_reflects_signing_configuration(
     bundle_env: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from cryptography.hazmat.primitives import serialization
-    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-
     private = Ed25519PrivateKey.generate()
     public_pem = (
         private.public_key()

@@ -411,17 +411,16 @@ describe("createApiClient", () => {
     });
   });
 
-  it("returns no runtime modules on an invalid shape instead of breaking", async () => {
+  it("fails on a module list it cannot read instead of taking it for an empty one", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => jsonResponse({ modules: [{ module: "xrt" }] })),
     );
     const api = createApiClient({ baseUrl: "", getToken: () => "token" });
 
-    await expect(api.getFrontendModules()).resolves.toEqual({
-      modules: [],
-      signing: { required: false, key_id: null, public_key: null },
-    });
+    await expect(api.getFrontendModules()).rejects.toThrow(
+      /Invalid frontend-modules response: modules\.0\.version/,
+    );
   });
 
   it("parses the enabled runtime modules with their trust config", async () => {

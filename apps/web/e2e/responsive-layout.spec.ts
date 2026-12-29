@@ -2,7 +2,7 @@ import type { Page, Route } from "@playwright/test";
 import { customerFormView, customerListView, customerMeta } from "../src/test/fixtures.js";
 import { stubEmptyActivity } from "./activity-stubs.js";
 import { stubAuth } from "./auth-stubs.js";
-import { stubShellBoot, stubThemeMode } from "./fixtures.js";
+import { stubFrontendModulesEmpty, stubShellBoot, stubThemeMode } from "./fixtures.js";
 import { expect, test } from "./hermetic.js";
 
 /** Long title: wraps the form header at 800px, fits the 1280px breadcrumb. */
@@ -62,6 +62,7 @@ async function installBackend(page: Page): Promise<void> {
     if (url.pathname.includes("/views/")) return json(route, 404, { title: "not found" });
     return json(route, 200, customerMeta);
   });
+  await stubFrontendModulesEmpty(page);
   await page.route("**/api/v1/resource/**", async (route) => {
     const url = new URL(route.request().url());
     const tail = url.pathname.replace(/^\/api\/v1\/resource\//, "").split("/");
