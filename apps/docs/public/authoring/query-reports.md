@@ -30,6 +30,7 @@ allowed_roles: [Tenant Admin]
 sql: |
   SELECT id, status, format, total_rows FROM reporting.report_run
   WHERE tenant_id = :tenant_id AND deleted_at IS NULL
+  ORDER BY status, created_at DESC
 ```
 
 (The module ships exactly this report as `reporting.runs_by_status`:
@@ -47,10 +48,9 @@ it reads only its own run table, so it needs no dependency.)
   (default: Tenant Admin only). A caller outside the list reads the
   report as not found — the same 404 a hidden saved report reads.
 - `scope: rows` (the default) needs `record_id_column`: the result
-  column holding the entity's document id. The engine runs
-  `SELECT ... FROM (<your sql>) r WHERE r.<id> IN (SELECT id FROM
-<entity table> WHERE <the caller's record-rule predicate>)`, so rows
-  the caller cannot read never appear.
+  column holding the entity's document id. The engine filters your rows by
+  the caller's record rules on the entity, so rows the caller cannot read
+  never appear.
 - `scope: aggregate` is for pure aggregates over several entities (no
   document ids). It declares every entity in `reads`, requires read
   permission on each, and is refused for any caller who may not see
@@ -67,6 +67,37 @@ it reads only its own run table, so it needs no dependency.)
   `created_at::date` and `date_trunc('month', created_at)` use their time zone,
   and a `datetime` parameter without an offset is a time of theirs. Do not
   convert with `AT TIME ZONE` yourself.
+
+## The order of the rows
+
+End your SQL with an `ORDER BY`. It decides the order on the screen and in an
+export, and which rows are kept when the report has more than the row cap.
+
+Your SQL can't end in `LIMIT`, `OFFSET` or `FETCH`: the report is refused when
+it loads. Use them in a subquery and order outside it:
+
+```sql
+SELECT id, grand_total FROM (
+  SELECT id, grand_total FROM sales.sales_order
+  WHERE tenant_id = :tenant_id AND deleted_at IS NULL
+  ORDER BY grand_total DESC, id LIMIT 10
+) top
+ORDER BY grand_total DESC
+```
+
+Rows that your `ORDER BY` leaves equal are sorted by the result columns, from
+the first to the last. Without an `ORDER BY` all rows are sorted this way. So
+the same data gives the same order every time.
+
+- Columns of a type without a sort order are skipped, such as `json`, `xml`,
+  `point` or `box`, and columns that hold a whole row. Rows that differ only
+  there may swap places. Use `jsonb` in place of `json` to avoid this.
+- `json_agg`, `array_agg` and `string_agg` have their own order inside one
+  value. Write it in the call, as in `string_agg(name, ', ' ORDER BY name)`.
+- `DISTINCT ON` needs an `ORDER BY`.
+
+Sorting has a price on large reports. An index that starts with the columns
+you filter by, followed by the columns you order by, keeps the first page fast.
 
 ## Field levels are not applied — roles are
 

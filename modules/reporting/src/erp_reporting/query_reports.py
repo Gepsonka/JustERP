@@ -251,6 +251,34 @@ _SYNTAX_FUNC_NODES: tuple[type, ...] = (
 
 _NAME_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 _ENTITY_RE = re.compile(r"^[a-z][a-z0-9_]*\.[A-Z][A-Za-z0-9_]*$")
+#: Column types PostgreSQL can't sort by, their arrays included: every built-in
+#: type without an order (a test asks the database), and rows, which may hold one.
+_UNSORTABLE_TYPES = frozenset(
+    {
+        "aclitem",
+        "box",
+        "cid",
+        "circle",
+        "gtsvector",
+        "json",
+        "jsonpath",
+        "line",
+        "lseg",
+        "path",
+        "pg_brin_bloom_summary",
+        "pg_brin_minmax_multi_summary",
+        "pg_ddl_command",
+        "pg_snapshot",
+        "point",
+        "polygon",
+        "record",
+        "refcursor",
+        "txid_snapshot",
+        "void",
+        "xid",
+        "xml",
+    }
+)
 #: ``:name`` placeholders in code segments (never inside literals or
 #: comments — the rewrite walks the token stream, not the raw text).
 #: A leading ``::`` is a cast, not a placeholder.
@@ -294,6 +322,8 @@ class QueryReport:
     parameters: tuple[QueryParameter, ...] = ()
     columns: tuple[str, ...] = ()
     sql: str = ""
+    #: Whether the statement has an ``ORDER BY`` of its own.
+    ordered: bool = False
     #: Roles that may run this report (YAML ``allowed_roles``, defaulting
     #: to Tenant Admin only). Field permission levels are NOT applied to
     #: query reports — the author is responsible for what ``columns``
@@ -441,7 +471,9 @@ def validate_query_report(
     expected_columns = [str(column) for column in raw_columns]
     if scope == "rows" and record_id_column not in raw_columns:
         raise _fail(f"{source}: 'columns' must include the record_id_column")
-    used = _validate_sql(sql, source=source, tables=tables, expected_columns=expected_columns)
+    used, ordered = _validate_sql(
+        sql, source=source, tables=tables, expected_columns=expected_columns
+    )
     declared = {param.name for param in parameters}
     # NOTE: tenant scoping always uses the engine-provided ``:tenant_id``
     # binding, never a declared parameter.
@@ -461,6 +493,7 @@ def validate_query_report(
         parameters=tuple(parameters),
         columns=tuple(str(column) for column in raw_columns),
         sql=sql.strip(),
+        ordered=ordered,
         allowed_roles=tuple(str(role) for role in raw_roles),
         resolved_tables=tuple(tables[str(item)] for item in reads),
     )
@@ -624,7 +657,7 @@ def _validate_sql(
     source: str,
     tables: dict[str, tuple[str, str]],
     expected_columns: list[str],
-) -> set[str]:
+) -> tuple[set[str], bool]:
     """Validate report SQL through its AST (raises 400 on anything exotic).
 
     The lexical pre-check rejects encodings two parsers could read
@@ -636,7 +669,8 @@ def _validate_sql(
     resolve to the same call), every table reference a declared
     entity's real table or a same-statement CTE, and tenant scoping.
     A statement sqlglot cannot parse is REJECTED, never accepted.
-    Returns the ``:name`` placeholders the AST carries.
+    Returns the ``:name`` placeholders the AST carries, and whether the
+    statement has an ``ORDER BY``.
     """
     _lex_sql(sql, source=source)
     try:
@@ -655,6 +689,16 @@ def _validate_sql(
         branches = [root]
     else:
         raise _fail(f"{source}: sql must be a SELECT statement")
+    # The engine completes the order at the end of the text, where these follow it.
+    if root.args.get("limit") or root.args.get("offset"):
+        raise _fail(
+            f"{source}: LIMIT, OFFSET and FETCH can't end a report; use them in a subquery"
+            " and order outside it"
+        )
+    ordered = root.args.get("order") is not None
+    distinct = root.args.get("distinct")  # ``True`` or ``False`` on a UNION
+    if isinstance(distinct, _exp.Distinct) and distinct.args.get("on") and not ordered:
+        raise _fail(f"{source}: DISTINCT ON needs an ORDER BY")
     ctes = {cte.alias.lower() for cte in root.find_all(_exp.CTE) if cte.alias}
     declared = {(schema, name) for schema, name in tables.values()}
     placeholders: set[str] = set()
@@ -701,7 +745,7 @@ def _validate_sql(
     if "tenant_id" not in placeholders:
         raise _fail(f"{source}: sql must scope rows by tenant_id")
     _check_produced_columns(branches, expected_columns, source=source)
-    return placeholders
+    return placeholders, ordered
 
 
 def _union_branches(root: Any) -> Any:
@@ -878,6 +922,20 @@ def _positional_sql(sql: str, *, source: str, types: dict[str, str]) -> tuple[st
     return "".join(parts), order
 
 
+def _with_tie_breakers(sql: str, ordinals: list[int], *, ordered: bool) -> str:
+    """``sql`` with the result columns at ``ordinals`` added to the end of its own order.
+
+    Rows the report's ``ORDER BY`` leaves tied (all of them, without one) are
+    then sorted by what they show, so they come out the same each time. ``sql``
+    is the executed text, without comments, and nothing follows its order:
+    :func:`_validate_sql` refuses an outermost ``LIMIT``, ``OFFSET`` and ``FETCH``.
+    """
+    if not ordinals:
+        return sql
+    keys = ", ".join(str(ordinal) for ordinal in ordinals)
+    return f"{sql}{',' if ordered else ' ORDER BY'} {keys}"
+
+
 def _check_tenant_scope(sql: str, *, source: str, types: dict[str, str]) -> None:
     """Reject report SQL whose tenant scope the engine cannot prove.
 
@@ -994,6 +1052,24 @@ async def _own_time_zone(engine: EngineHandle) -> AsyncIterator[None]:
     await engine.tx.connection.execute(set_zone, before)
 
 
+async def _in_fixed_order(engine: EngineHandle, report: QueryReport, sql: str) -> str:
+    """The report's SQL with its order completed (:func:`_with_tie_breakers`).
+
+    The database names the result columns: a report may select ``*``.
+    """
+    statement = await engine.tx.connection.prepare(sql)
+    return _with_tie_breakers(
+        sql,
+        [
+            ordinal
+            for ordinal, attribute in enumerate(statement.get_attributes(), start=1)
+            if attribute.type.name.removesuffix("[]") not in _UNSORTABLE_TYPES  # arrays too
+            and attribute.type.kind != "composite"
+        ],
+        ordered=report.ordered,
+    )
+
+
 async def _run_rows_scope(
     engine: EngineHandle, report: QueryReport, sql: str, bound: list[Any], *, entity_bundle: Any
 ) -> dict[str, Any]:
@@ -1019,28 +1095,41 @@ async def _run_rows_scope(
     # NOTE: the wrapper references only quoted identifiers from validated
     # metadata; report values stay bound parameters. Rows whose document
     # id the caller's record rules hide never leave the database.
+    # The page must keep the report's order, which PostgreSQL doesn't promise
+    # through a join: an ``IN`` may be planned as one that reorders the rows. An
+    # ``EXISTS`` inside ``IS TRUE`` never is one, so it only filters the sorted
+    # rows, and the row cap stops early. PostgreSQL may look up the rows one by
+    # one or hash the documents once. The count needs no order and keeps the ``IN``.
     visible = (
+        f"SELECT r.* FROM ({await _in_fixed_order(engine, report, sql)}) r WHERE (EXISTS ("
+        f"SELECT 1 FROM {qualified(entity_bundle)} e"
+        f' WHERE e.tenant_id = $1 AND e.id = r."{column}" AND {inner_where})) IS TRUE'
+    )
+    counted = (
         f"SELECT r.* FROM ({sql}) r"
         f' WHERE r."{column}" IN ('
         f"SELECT e.id FROM {qualified(entity_bundle)} e"
         f" WHERE e.tenant_id = $1 AND {inner_where})"
     )
-    return await _first_rows(engine, report, visible, [*bound, *inner_params])
+    return await _first_rows(engine, report, visible, counted, [*bound, *inner_params])
 
 
 async def _run_aggregate_scope(
     engine: EngineHandle, report: QueryReport, sql: str, bound: list[Any]
 ) -> dict[str, Any]:
     """Run a pure-aggregate report (:func:`require_runnable` saw to the hidden documents)."""
-    return await _first_rows(engine, report, f"SELECT r.* FROM ({sql}) r", bound)
+    ordered = await _in_fixed_order(engine, report, sql)
+    return await _first_rows(
+        engine, report, f"SELECT r.* FROM ({ordered}) r", f"SELECT r.* FROM ({sql}) r", bound
+    )
 
 
 async def _first_rows(
-    engine: EngineHandle, report: QueryReport, query: str, bound: list[Any]
+    engine: EngineHandle, report: QueryReport, query: str, counted: str, bound: list[Any]
 ) -> dict[str, Any]:
-    """The rows of ``query`` up to the cap, and how many there are in all.
+    """The rows of ``query`` up to the cap, and how many there are in all (``counted``).
 
-    Callers pass the whole statement: `tools/ci/check_tenant_sql.py` can't read
+    Callers pass the whole statements: `tools/ci/check_tenant_sql.py` can't read
     one that is put together from parts.
     """
     rows = await engine.tx.connection.fetch(
@@ -1051,7 +1140,7 @@ async def _first_rows(
     total_rows = len(page)
     if overflow:
         total_rows = await engine.tx.connection.fetchval(
-            f"SELECT COUNT(*) FROM ({query}) counted", *bound
+            f"SELECT COUNT(*) FROM ({counted}) counted", *bound
         )
     return {
         "report": report.key,

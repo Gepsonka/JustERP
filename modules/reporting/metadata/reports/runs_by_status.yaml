@@ -16,3 +16,4 @@ columns: [id, status, format, total_rows]
 sql: |
   SELECT id, status, format, total_rows FROM reporting.report_run
   WHERE tenant_id = :tenant_id AND deleted_at IS NULL
+  ORDER BY status, created_at DESC
