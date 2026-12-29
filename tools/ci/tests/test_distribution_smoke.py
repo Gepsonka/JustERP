@@ -142,6 +142,7 @@ def test_an_upload_that_a_browser_would_refuse_fails(stack: _Stack, origin: str 
 def test_a_warning_in_the_log_fails(line: str) -> None:
     usual = (
         "api-1  | INFO:     Application startup complete.\n"
+        "worker-1  | INFO: erp_worker.main: level=WARNING, reports each ERROR: once\n"
         "api-1  | WARNING: erp_core.example_secrets: secrets from .env.example, which everybody"
         " can read, are in use: DATABASE_URL. Set your own before others can reach this server.\n"
     )

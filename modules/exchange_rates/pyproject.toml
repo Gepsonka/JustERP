@@ -18,6 +18,3 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/erp_exchange_rates"]
-
-[tool.hatch.build.targets.sdist]
-packages = ["src/erp_exchange_rates"]

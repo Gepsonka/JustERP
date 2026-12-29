@@ -8,6 +8,7 @@ SQLAlchemy's objects.
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -15,8 +16,14 @@ from erp_core.kernel.schema.field_types import COLUMN_SQL_TYPES, UNSTORED_TYPES
 from erp_core.kernel.schema.names import MAX_IDENTIFIER_BYTES
 from erp_core.metadata.patches import FIELD_TYPES
 from erp_core.metadata.sync import _LEDGER_RESERVED_FIELDS
-from erp_core.modules.manifest import FeatureUse, ModuleManifest
-from erp_core.schema import SchemaError, check_module_links, compile_module_schema, schema_ddl
+from erp_core.modules.manifest import FeatureUse, ModuleManifest, NavigationEntry
+from erp_core.schema import (
+    SchemaError,
+    check_module_links,
+    check_named_entities,
+    compile_module_schema,
+    schema_ddl,
+)
 
 
 def _manifest(*, depends: tuple[str, ...] = (), uses: tuple[str, ...] = ()) -> ModuleManifest:
@@ -494,6 +501,32 @@ def test_links_to_optional_modules_stay_plain_columns() -> None:
 def test_links_to_undeclared_modules_fail() -> None:
     with pytest.raises(SchemaError, match=r"shop\.Doc\.ref.*neither depends on 'books' nor uses"):
         _ddl(_entity("shop.Doc", _link("books.Account")), ACCOUNT)
+
+
+@pytest.mark.parametrize(
+    ("provides", "entry", "missing"),
+    [
+        (("Doc", "Line"), None, "shop.Line"),
+        (("shop.Doc", "shop.Line"), None, "shop.Line"),
+        ((), "shop.Order", "shop.Order"),
+        (("Line",), "shop.Order", "shop.Line, shop.Order"),
+        (("Doc",), "books.Note", None),
+        ((), None, None),
+    ],
+)
+def test_entities_that_the_manifest_names_must_be_there(
+    provides: tuple[str, ...], entry: str | None, missing: str | None
+) -> None:
+    navigation = (
+        NavigationEntry(label="Page", path="/app/page"),
+        *((NavigationEntry(label="List", entity=entry),) if entry else ()),
+    )
+    manifest = replace(_manifest(), provides_entities=provides, navigation=navigation)
+    if missing is None:
+        check_named_entities(manifest, {"shop.Doc"})
+        return
+    with pytest.raises(SchemaError, match=rf"names {missing}, but the module does not define"):
+        check_named_entities(manifest, {"shop.Doc"})
 
 
 def test_links_to_unknown_entities_fail() -> None:

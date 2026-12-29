@@ -189,10 +189,8 @@ def test_load_manifest_rejects(tmp_path: Path, mutate: Callable[[dict[str, objec
 
 def test_schema_layer_catches_what_structural_checks_ignore(tmp_path: Path) -> None:
     manifest = tmp_path / "justerp.deploy.yaml"
-    write_manifest(
-        manifest, [{"name": "oops bad name!", "source": "builtin"}], extra_key="surprise"
-    )
-    # Structural validation tolerates both; the JSON schema rejects them.
+    write_manifest(manifest, [{"name": "crm", "source": "builtin"}], extra_key="surprise")
+    # Structural validation tolerates it; the JSON schema rejects it.
     load_distribution(manifest)
     with pytest.raises(BuildError, match=r"[Aa]dditional properties|fails schema"):
         load_distribution(manifest, schema_path=REAL_DEPLOY_SCHEMA)

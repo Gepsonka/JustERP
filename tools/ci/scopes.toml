@@ -385,6 +385,9 @@ paths = [
   "tools/erp-cli/src/erp_cli/build*.py",
   "distributions/**",
   "modules/*/module.yaml",
+  # What each package has in it besides its code (issues #621 and #633).
+  "packages/*/pyproject.toml",
+  "modules/*/pyproject.toml",
   "uv.lock",
   "pnpm-lock.yaml",
   ".dockerignore",

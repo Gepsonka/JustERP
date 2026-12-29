@@ -998,6 +998,24 @@ uv run erp build --manifest justerp.deploy.yaml --out dist/
 image, and bundles the metadata, migrations and frontend. `ref` should be
 a tag, never a branch: a distribution must rebuild byte-identically.
 
+For a `package` source, publish the module's source package (sdist).
+`erp build` doesn't take a wheel: it has only the Python code, while
+`module.yaml`, `metadata/` and `migrations/` are needed, too. So for this
+kind of source, `pyproject.toml` has to be next to `module.yaml`, with the
+code in `src/`, as in `modules/crm`. Don't set
+`[tool.hatch.build.targets.sdist]`: by default everything is packed that git
+doesn't ignore, and a `packages` entry there leaves out most of it. If the
+package has a `frontend/`, the web app is built from it; otherwise
+`frontend_package` is installed from the npm registry.
+
+A private `index` has to offer the build tool that `pyproject.toml` names, too:
+pip needs `hatchling` to look at a source package, and takes it from the same
+index. A package with a link that leads out of it is refused.
+
+`erp build` and `erp modules install` stop when `module.yaml` names an entity,
+in `provides.entities` or `navigation`, that the module doesn't define. So
+name at least one: then a package without its definitions is noticed.
+
 Out-of-tree modules (a `path`, `git` or `package` source outside the
 platform workspace) carry one constraint: every third-party library they
 import must already be pinned in the platform lock, because the build

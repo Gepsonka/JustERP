@@ -6,10 +6,11 @@ dist
 .venv*/
 __pycache__
 *.pyc
-.git
+# In every folder: the address in a module's .git may hold a password.
+**/.git
 .gitignore
-.env
-.env.*
+**/.env
+**/.env.*
 .pytest_cache
 .mypy_cache
 .ruff_cache
