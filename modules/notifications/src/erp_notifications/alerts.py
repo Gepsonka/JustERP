@@ -15,6 +15,7 @@ from typing import Any
 from uuid import UUID
 
 from erp_core import errors
+from erp_core.custom_entities.applied import entity_facts
 from erp_core.events import EventHandlerRegistry, WorkerEvent, on_event
 from erp_core.i18n import LocalizedText, Message, kernel_translate
 from erp_core.i18n.metadata_labels import label_catalogs, label_path_for_entity, resolve_label
@@ -72,7 +73,7 @@ async def _tell_administrators(
         or "en"
     )
     texts = {name: value.text(language) for name, value in args.items()}
-    texts["entity"] = await _entity_label(ctx.connection, entity, language)
+    texts["entity"] = await _entity_label(ctx.connection, tenant_id, entity, language)
     try:
         result = await notify(
             ctx.connection,
@@ -93,12 +94,12 @@ async def _tell_administrators(
     return {"notified": len(result.ids)}
 
 
-async def _entity_label(connection: Any, entity: str, language: str) -> str:
+async def _entity_label(connection: Any, tenant_id: UUID, entity: str, language: str) -> str:
     """What the company's screens call the entity."""
-    stored = await connection.fetchval("SELECT label FROM meta.entity WHERE key = $1", entity)
+    facts = await entity_facts(connection, tenant_id=tenant_id, keys=[entity])
     return resolve_label(
         label_path_for_entity(entity),
-        str(stored or entity),
+        facts[entity].label if entity in facts else entity,
         language=language,
         catalogs=label_catalogs(entity, language),
     )

@@ -23,6 +23,7 @@ from erp_core.registries import module_entries, publish_registries
 from erp_core.sdk.backend import engine_backend
 
 import erp_worker.attachments  # registers the attachment cleanup schedule
+import erp_worker.custom_entities  # registers the upkeep of records made in the app
 import erp_worker.custom_fields  # registers the jobs of deleted custom fields
 import erp_worker.ledger  # registers the ledger rebuild schedule
 import erp_worker.maintenance  # registers the audit schedule

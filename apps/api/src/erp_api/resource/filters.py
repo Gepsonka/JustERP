@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
 
 from erp_core import errors
+from erp_core.custom_entities.source import filled_first
 from erp_core.custom_values import custom_value_sql
+from erp_core.data.pages import PagePart
 from erp_core.engine import EngineHandle
 from erp_core.filters import (
     MAX_CONDITIONS,
@@ -105,10 +107,10 @@ def _dot_not_readable(entity_key: str, field_path: str, name: str) -> errors.Val
 
 def _link_storage(spec: WriteSpec, *, entity_key: str, field_name: str) -> str:
     """Where a link field's UUID lives: a real column or the custom JSONB."""
+    if field_name in spec.selectable:
+        return "column"
     if field_name in spec.custom_fields:
         return "custom"
-    if field_name in spec.column_fields:
-        return "column"
     raise errors.IntegrationError(
         f"Entity {entity_key!r} field {field_name!r}: link has no column or custom storage"
     )
@@ -240,7 +242,11 @@ async def _resolve_dot_target(
     _require_dot_readable(last, name=final_name, field_path=field_path)
     if for_order:
         _require_dot_sortable(
-            last.target.spec, final_name=final_name, field_path=field_path, order_by=order_by
+            last.target.spec,
+            final_name=final_name,
+            field_path=field_path,
+            order_by=order_by,
+            readable=last.readable,
         )
     return _DotTarget(hops=hops, final_name=final_name, fieldtype=declared.fieldtype)
 
@@ -286,7 +292,7 @@ async def _resolve_link_column(
     return await _dot_value_sql(engine, base_bundle=bundle, hops=hops, select=select)
 
 
-def indexed_sort_fields(spec: WriteSpec) -> list[str]:
+def indexed_sort_fields(spec: WriteSpec, readable: Collection[str] | None = None) -> list[str]:
     """Sort fields backed by a per-tenant access-path index (ADR 0006).
 
     ``id`` and ``modified_at`` have dedicated ``(tenant_id, ...)`` indexes,
@@ -294,6 +300,7 @@ def indexed_sort_fields(spec: WriteSpec) -> list[str]:
     tables sort by ``idx`` through ``(parent_id, parent_field, idx)``, and
     every other entry is a sortable ``in_list_view``/``search_field`` column
     the metadata sync keeps a ``(tenant_id, column, id)`` index for.
+    ``readable`` leaves out the fields that the caller may not know about.
     """
     ordered = ["id", "name", "modified_at"]
     if spec.is_child:
@@ -301,7 +308,8 @@ def indexed_sort_fields(spec: WriteSpec) -> list[str]:
     for name in list(spec.in_list_view) + list(spec.search_fields):
         if (
             name not in ordered
-            and name in spec.column_fields
+            and (readable is None or name in readable)
+            and name in spec.selectable
             and filterable_type(spec, name) is not None
         ):
             ordered.append(name)
@@ -309,7 +317,12 @@ def indexed_sort_fields(spec: WriteSpec) -> list[str]:
 
 
 def _require_dot_sortable(
-    spec: WriteSpec, *, final_name: str, field_path: str, order_by: str | None
+    spec: WriteSpec,
+    *,
+    final_name: str,
+    field_path: str,
+    order_by: str | None,
+    readable: Collection[str],
 ) -> None:
     """Mirror :func:`_parse_order_by` for a dot-path final field.
 
@@ -317,19 +330,19 @@ def _require_dot_sortable(
     """
     if final_name in _SORTABLE_STANDARD:
         return
-    if final_name in spec.custom_fields:
+    if final_name in spec.custom_fields and final_name not in spec.selectable:
         raise errors.ValidationError(
             f"Invalid order_by {order_by!r}: custom fields cannot sort in v0"
             " (no per-tenant index covers custom-field sorts)."
-            f" Indexed sort fields: {', '.join(indexed_sort_fields(spec))}",
+            f" Indexed sort fields: {', '.join(indexed_sort_fields(spec, readable))}",
             field_errors=[{"field": "order_by", "message": "custom fields cannot sort in v0"}],
         )
     mapped = filterable_type(spec, final_name)
-    if final_name and final_name in spec.column_fields and mapped is not None:
+    if final_name and final_name in spec.selectable and mapped is not None:
         return
     raise errors.ValidationError(
         f"Invalid order_by {order_by!r}: unknown or unsortable field {field_path!r}."
-        f" Indexed sort fields: {', '.join(indexed_sort_fields(spec))}",
+        f" Indexed sort fields: {', '.join(indexed_sort_fields(spec, readable))}",
         field_errors=[
             {"field": "order_by", "message": f"unknown or unsortable field {field_path!r}"}
         ],
@@ -406,7 +419,7 @@ async def _dot_exists_sql(
         table_alias=final_alias,
     )
     final_alias_quoted = f'"{final_alias}".'
-    final_qualified = _qualified(final_bundle)
+    final_table = _qualified(final_bundle, final_alias)
     if len(dot.hops) == 1:
         parent_ref = _link_ref_sql(
             parent=base_bundle.table_name,
@@ -424,11 +437,11 @@ async def _dot_exists_sql(
             params.extend(final_rec_params)
         body += f" AND ({_offset_placeholders(leaf_sql_raw, len(params))})"
         params.extend(leaf_params)
-        return f'EXISTS(SELECT 1 FROM {final_qualified} AS "{final_alias}" WHERE {body})', params
+        return f"EXISTS(SELECT 1 FROM {final_table} WHERE {body})", params
     outer_alias = aliases[0]
     outer = dot.hops[0]
     outer_bundle = outer.target
-    outer_qualified = _qualified(outer_bundle)
+    outer_table = _qualified(outer_bundle, outer_alias)
     outer_alias_quoted = f'"{outer_alias}".'
     outer_rec_sql, outer_rec_params = await _record_clause(
         engine,
@@ -468,11 +481,11 @@ async def _dot_exists_sql(
     if outer_rec_sql is not None:
         outer_body += f" AND {outer_rec_sql}"
         params.extend(outer_rec_params)
-    inner_exists = f'EXISTS(SELECT 1 FROM {final_qualified} AS "{final_alias}" WHERE {inner_body})'
+    inner_exists = f"EXISTS(SELECT 1 FROM {final_table} WHERE {inner_body})"
     outer_body += f" AND ({_offset_placeholders(inner_exists, len(params))})"
     params.extend(inner_params)
     return (
-        f'EXISTS(SELECT 1 FROM {outer_qualified} AS "{outer_alias}" WHERE {outer_body})',
+        f"EXISTS(SELECT 1 FROM {outer_table} WHERE {outer_body})",
         params,
     )
 
@@ -616,11 +629,19 @@ async def _require_flat_readable(
     bisection through filters and ordering. Standard columns and child link
     columns are readable to every read grant; ``custom.x`` gates on ``x``.
     """
+    _require_in(await _flat_readable(engine, bundle, grants), bundle, field_name)
+
+
+def _require_in(readable: Collection[str], bundle: CompiledRequest, field_name: str) -> None:
     base = field_name.removeprefix("custom.")
-    if base in READABLE_STANDARD_FIELDS:
-        return
-    if bundle.spec.is_child and base in _CHILD_SORTABLE:
-        return
+    if base not in readable:
+        raise _dot_not_readable(bundle.entity.key, field_name, base)
+
+
+async def _flat_readable(
+    engine: EngineHandle, bundle: CompiledRequest, grants: PermissionBundle
+) -> set[str]:
+    """What the caller may filter and sort a list by."""
     readable = _readable_names(
         grants,
         engine=engine,
@@ -633,8 +654,8 @@ async def _require_flat_readable(
         # recipient's roles (slice 1): lists and search already show them
         # through the same union, so filters and sorts must accept them.
         readable |= level0_field_names(bundle.entity)
-    if base not in readable:
-        raise _dot_not_readable(bundle.entity.key, field_name, base)
+    readable |= set(READABLE_STANDARD_FIELDS)
+    return readable | set(_CHILD_SORTABLE) if bundle.spec.is_child else readable
 
 
 async def _compile_tree_leaf(
@@ -719,9 +740,7 @@ async def _resolve_tree_anchor(
     Several live rows under one name cannot happen (names are unique per
     tenant) but stay a 422 instead of an arbitrary pick.
     """
-    schema = _check_identifier("schema", bundle.schema)
-    table = _check_identifier("table", bundle.table)
-    qualified = f'"{schema}"."{table}"'
+    qualified = _qualified(bundle)
     try:
         candidate = UUID(value)
     except (ValueError, AttributeError, TypeError):
@@ -779,6 +798,7 @@ class _SortPlan:
     expr_sql: str  # ORDER/keyset fragment with local $n (column or subquery)
     expr_params: list[Any]
     id_sql: str  # the tie-breaker column
+    filled_first: bool = False  # its index has no empty values: read those as a part of their own
 
     @property
     def order_sql(self) -> str:
@@ -790,6 +810,12 @@ class _SortPlan:
         """
         nulls = " NULLS LAST" if self.nullable else ""
         return f"{self.expr_sql} {self.direction.upper()}{nulls}, {self.id_sql} ASC"
+
+    def parts(self, after: tuple[str | None, str] | None = None) -> tuple[PagePart, ...]:
+        """The parts to read the list in, from the placeholders ``after`` on."""
+        if not self.filled_first:
+            return ()
+        return filled_first(self.expr_sql, self.direction, self.id_sql, after)
 
 
 async def _column_plan(
@@ -815,6 +841,7 @@ async def _column_plan(
         bundle.table,
         column,
     )
+    source = bundle.spec.source
     return _SortPlan(
         key=column,
         direction=direction,
@@ -825,6 +852,7 @@ async def _column_plan(
         expr_sql=bundle.column(column),
         expr_params=[],
         id_sql=bundle.column("id"),
+        filled_first=source is not None and source.index_lacks_empty(column),
     )
 
 
@@ -852,8 +880,11 @@ async def _resolve_sort(
         direction = "desc"
         name = raw[1:]
     if "." not in name or name.startswith("custom."):
-        column, resolved_direction, fieldtype = _parse_order_by(bundle.spec, order_by)
-        await _require_flat_readable(engine, bundle, grants, name)
+        readable = await _flat_readable(engine, bundle, grants)
+        column, resolved_direction, fieldtype = _parse_order_by(
+            bundle.spec, order_by, readable=readable
+        )
+        _require_in(readable, bundle, name)
         return await _column_plan(
             engine, bundle, column=column, direction=resolved_direction, fieldtype=fieldtype
         )
@@ -915,9 +946,7 @@ async def _dot_value_sql(
     target is hidden has the value ``NULL`` instead of disappearing.
     """
     aliases = [_dot_alias(index) for index in range(len(hops))]
-    froms = [
-        f'{_qualified(hop.target)} AS "{alias}"' for hop, alias in zip(hops, aliases, strict=True)
-    ]
+    froms = [_qualified(hop.target, alias) for hop, alias in zip(hops, aliases, strict=True)]
     parent_refs = [
         _link_ref_sql(
             parent=base_bundle.table_name,
@@ -962,7 +991,9 @@ async def _dot_value_sql(
     )
 
 
-def _parse_order_by(spec: WriteSpec, order_by: str | None) -> tuple[str, str, FieldType]:
+def _parse_order_by(
+    spec: WriteSpec, order_by: str | None, *, readable: Collection[str] | None = None
+) -> tuple[str, str, FieldType]:
     """Resolve ``order_by`` to ``(column, direction, filter-field type)``.
 
     Accepts one field with an optional ``-`` prefix for descending; the
@@ -970,7 +1001,8 @@ def _parse_order_by(spec: WriteSpec, order_by: str | None) -> tuple[str, str, Fi
     (custom JSONB keyset ordering arrives later); unknown fields are 400.
     The returned column always passes through :func:`_check_identifier`:
     sort names originate from metadata, but every identifier that reaches
-    SQL text goes through that one function.
+    SQL text goes through that one function. The error names the fields that can
+    sort, of those that are ``readable``.
     """
     raw = (order_by or "").strip()
     if not raw:
@@ -989,20 +1021,19 @@ def _parse_order_by(spec: WriteSpec, order_by: str | None) -> tuple[str, str, Fi
         return _check_identifier("column", name), direction, _SORTABLE_STANDARD[name]
     if spec.is_child and name in _CHILD_SORTABLE:
         return _check_identifier("column", name), direction, _CHILD_SORTABLE[name]
-    if name in spec.custom_fields or (
-        name.startswith("custom.") and name[len("custom.") :] in spec.custom_fields
-    ):
+    bare = name.removeprefix("custom.")
+    if bare in spec.custom_fields and bare not in spec.selectable:
         raise errors.ValidationError(
             f"Invalid order_by {order_by!r}: custom fields cannot sort in v0"
             " (no per-tenant index covers custom-field sorts)."
-            f" Indexed sort fields: {', '.join(indexed_sort_fields(spec))}",
+            f" Indexed sort fields: {', '.join(indexed_sort_fields(spec, readable))}",
             field_errors=[{"field": "order_by", "message": "custom fields cannot sort in v0"}],
         )
     mapped = filterable_type(spec, name)
-    if name and name in spec.column_fields and mapped is not None:
+    if name and name in spec.selectable and mapped is not None:
         return _check_identifier("column", name), direction, mapped
     raise errors.ValidationError(
         f"Invalid order_by {order_by!r}: unknown or unsortable field {name!r}."
-        f" Indexed sort fields: {', '.join(indexed_sort_fields(spec))}",
+        f" Indexed sort fields: {', '.join(indexed_sort_fields(spec, readable))}",
         field_errors=[{"field": "order_by", "message": f"unknown or unsortable field {name!r}"}],
     )

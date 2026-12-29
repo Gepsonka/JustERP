@@ -114,6 +114,9 @@ async def erase_part(engine: common.EngineHandle, planned: Plan, part: Sequence[
             result[name] = [*result.get(name, []), *outcome[name]]
         for name in ("removed_rows_scrubbed", "saved_filters_deleted"):
             result[name] = result.get(name, 0) + outcome[name]
+        # Entities that the company made since the run are left out now, too.
+        left_out = {*result.get("entities_left_out", []), *outcome["entities_left_out"]}
+        result["entities_left_out"] = sorted(left_out)
         erased = sum(len(ids) for ids in records.values())
     await _store(engine, planned, result, done)
     return erased

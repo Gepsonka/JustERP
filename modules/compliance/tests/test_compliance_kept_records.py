@@ -20,7 +20,7 @@ import asyncpg
 import pytest
 import pytest_asyncio
 from compliance_testkit import ADMIN_DSN, FakeS3, app_for, request, storage_key_for
-from erp_compliance import anonymize, copies, kept, linked
+from erp_compliance import anonymize, common, copies, kept, linked
 from erp_compliance import jobs as compliance_jobs
 from erp_core import time_zones
 from erp_core.db import NoFreeConnectionError
@@ -285,6 +285,29 @@ async def test_the_job_starts_on_the_day_after_and_takes_the_files(
     after = await _state(world, kept)
     assert (after["email"], after["file"]) == (None, False)
     assert "example.com" not in after["history"]
+
+
+async def test_the_job_names_the_entities_that_the_company_made_since(
+    world: dict[str, Any], day: Callable[[date], None], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    kept, made = await _person(world, "PRS-1"), ["custom.Patient"]
+
+    async def left_out(engine: Any) -> list[str]:
+        return list(made)
+
+    monkeypatch.setattr(common, "entities_left_out", left_out)
+    run = await _run(world, kind="document", document_id=str(kept))
+    assert run["preview"]["entities_left_out"] == run["result"]["entities_left_out"] == made
+    assert run["result"]["kept_rows"] == 1
+
+    made.append("custom.Visit")
+    day(date(2031, 1, 1))
+    await _daily_job(world, monkeypatch)
+    stored = await world["admin"].fetchval(
+        "SELECT result::text FROM compliance.anonymization_run WHERE id = $1",
+        UUID(run["preview"]["id"]),
+    )
+    assert json.loads(stored)["entities_left_out"] == ["custom.Patient", "custom.Visit"]
 
 
 async def test_one_failing_run_does_not_hold_up_the_others(

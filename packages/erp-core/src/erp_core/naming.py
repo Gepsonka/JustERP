@@ -58,6 +58,7 @@ __all__ = [
     "allocate_name",
     "allocate_names",
     "allocate_series_value",
+    "can_share_counter",
     "counter_key",
     "is_fixed_series",
     "lock_counters",
@@ -209,6 +210,52 @@ def _parse(source: str) -> SeriesPattern:
 
 parse_series = functools.lru_cache(maxsize=1024)(_parse)
 """Parse ``source`` once into a shared immutable :class:`SeriesPattern`."""
+
+
+def can_share_counter(one: SeriesPattern, other: SeriesPattern) -> bool:
+    """Whether two series can have the same counter key, so one takes the other's numbers.
+
+    A date token stands for its digits and a ``{field}`` for any text.
+    """
+    return _overlap(tuple(_key_parts(one)), tuple(_key_parts(other)))
+
+
+_DIGIT: Final = "any digit"
+_ANYTHING: Final = "any text"
+_DATE_WIDTHS: Final[dict[TokenKind, int]] = {"year4": 4, "year2": 2, "month": 2, "day": 2}
+
+
+def _key_parts(pattern: SeriesPattern) -> Iterable[str]:
+    for token in pattern.tokens:
+        if token.kind == "literal":
+            yield from token.text
+        elif token.kind == "field":
+            yield _ANYTHING
+        elif token.kind != "counter":
+            yield from [_DIGIT] * _DATE_WIDTHS[token.kind]
+
+
+def _overlap(one: tuple[str, ...], other: tuple[str, ...]) -> bool:
+    """Whether some text fits both; built up from the ends of the two."""
+    # fits[j]: whether a text fits what is left of ``one`` and ``other[j:]``.
+    fits = [False] * len(other) + [True]
+    for j in reversed(range(len(other))):
+        fits[j] = other[j] == _ANYTHING and fits[j + 1]
+    for part in reversed(one):
+        before = fits
+        fits = [False] * len(other) + [part == _ANYTHING and before[-1]]
+        for j in reversed(range(len(other))):
+            if _ANYTHING in (part, other[j]):
+                fits[j] = before[j] or fits[j + 1]
+            else:
+                fits[j] = _same_character(part, other[j]) and before[j + 1]
+    return fits[0]
+
+
+def _same_character(one: str, other: str) -> bool:
+    if _DIGIT in (one, other):
+        return all(part == _DIGIT or part.isdecimal() for part in (one, other))
+    return one == other
 
 
 def is_fixed_series(series: str) -> bool:

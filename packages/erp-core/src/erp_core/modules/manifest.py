@@ -30,6 +30,7 @@ import yaml  # pyright: ignore[reportMissingTypeStubs]  # no stubs; see mypy ove
 from packaging.requirements import InvalidRequirement, Requirement  # pyright: ignore[reportMissingImports]  # provided by project venv (typed)
 from packaging.version import InvalidVersion, Version  # pyright: ignore[reportMissingImports]  # provided by project venv (typed)
 
+from erp_core.custom_entities.names import NAMESPACE
 from erp_core.modules.errors import ManifestError
 
 __all__ = [
@@ -309,6 +310,11 @@ def load_manifest(path: str | Path, *, schema_path: str | Path | None = None) ->
 
 def _manifest_from_dict(data: dict[str, object], source: Path) -> ModuleManifest:
     name = _require_string(data, "name", source)
+    if name == NAMESPACE:
+        raise ManifestError(
+            f"Manifest {source}: no module can be called {name!r}, because entities that"
+            " companies make in the app have that name in front."
+        )
     version = _require_string(data, "version", source)
     provides = data.get("provides", {})
     if provides is None:

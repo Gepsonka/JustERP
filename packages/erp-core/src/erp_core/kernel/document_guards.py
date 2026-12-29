@@ -80,6 +80,10 @@ naming the entity, "rejected by the database", with the ``invalid`` code.
 The rule's own message (the trigger's) is logged and kept on
 :attr:`DocumentRuleError.reason`.
 
+The entities made in the app share two tables (ADR 0016). One hook there finds
+the entity that a write is for and holds the rules of its definition; the typed
+copies of values are filled in after everything else was judged.
+
 The in-memory double (:mod:`erp_core.testing`) runs none of these rules.
 """
 
@@ -96,6 +100,10 @@ from typing import TYPE_CHECKING, Any, Final
 from uuid import UUID, uuid4
 
 from erp_core import errors
+from erp_core.custom_entities.applied import CustomEntity, applied_entity_of, parents_of
+from erp_core.custom_entities.copies import fill_copies
+from erp_core.custom_entities.names import is_custom
+from erp_core.custom_entities.source import record_source
 from erp_core.data.write_hooks import (
     HookRegistration,
     RowChange,
@@ -103,10 +111,11 @@ from erp_core.data.write_hooks import (
     WriteHook,
     write_hooks,
 )
-from erp_core.data.writes import NOW, Expr, In, Increment, Table, update_where
+from erp_core.data.writes import NOW, Expr, In, Increment, Table, WriteError, update_where
 from erp_core.data.writes.rowstore import SqlStore, store_for
 from erp_core.kernel._workflow_moves import check_workflow_moves
 from erp_core.kernel.catalog_hooks import register_catalog_loader
+from erp_core.kernel.schema.records import SHARED_TABLES
 
 if TYPE_CHECKING:
     from erp_core.metadata.compiler import CompiledEntity
@@ -149,14 +158,34 @@ class DocumentRuleError(errors.ValidationError):
     """
 
     def __init__(self, entity_key: str, reason: str) -> None:
-        detail = "rejected by the database"
+        self._say(entity_key, "body", "rejected by the database", code="invalid")
+        self.reason = reason
+
+    def _say(self, entity_key: str, field: str, detail: str, *, code: str, **params: Any) -> None:
         super().__init__(
             f"Invalid {entity_key} values: {detail}",
-            field_errors=[{"field": "body", "message": detail, "code": "invalid"}],
-            code="invalid",
-            params={"entity": entity_key},
+            field_errors=[{"field": field, "message": detail, "code": code}],
+            code=code,
+            params={"entity": entity_key, **params},
         )
-        self.reason = reason
+
+
+class TreeRuleError(DocumentRuleError):
+    """A record cannot have the parent that was chosen. The person can choose another."""
+
+    def __init__(
+        self,
+        spec: DocumentTable,
+        rule: TreeRule,
+        reason: str,
+        detail: str,
+        *,
+        code: str,
+        **params: Any,
+    ) -> None:
+        self._say(spec.entity, rule.parent, detail, code=code, **params)
+        self.reason = f"Cannot set {spec.table} parent{reason}"
+        logger.warning("Data violation on %s (document rule): %s", spec.entity, self.reason)
 
 
 def _refuse(spec: DocumentTable, reason: str) -> DocumentRuleError:
@@ -183,7 +212,8 @@ class DocumentTable:
     table outside the catalog gets only the rules its module asks for
     (:func:`register_document_rules`): ``lifecycle`` then means only that
     drafts alone are deleted (no ``allow_on_submit`` fields to read), and
-    ``versioned`` the version bump.
+    ``versioned`` the version bump. ``made`` is the entity of a company whose
+    records are in a shared table.
     """
 
     table: str
@@ -194,6 +224,18 @@ class DocumentTable:
     lifecycle: bool = True
     versioned: bool = True
     cataloged: bool = True
+    made: CustomEntity | None = None
+
+    @classmethod
+    def from_made(cls, entity: CustomEntity) -> DocumentTable:
+        """The rules of an entity made in the app."""
+        return cls(
+            table=entity.table,
+            entity=entity.key,
+            child=entity.is_child,
+            tree=_tree_rule(entity.definition.get("tree")),
+            made=entity,
+        )
 
     @classmethod
     def from_compiled(cls, entity: CompiledEntity) -> DocumentTable:
@@ -387,6 +429,47 @@ def register_document_rules(
             table=name, entity=name, lifecycle=lifecycle, versioned=version, cataloged=False
         )
     )
+
+
+def _made_guard(table: str) -> WriteHook:
+    async def made_entity_guard(event: WriteEvent) -> None:
+        """Hold the rules of the entity that a write to a shared table is for."""
+        if not _on_postgres(event):
+            return
+        if event.entity is None or event.tenant_id is None:
+            raise WriteError(f"{table} is written for one entity of one tenant")
+        made = await applied_entity_of(
+            event.connection, tenant_id=event.tenant_id, entity_id=event.entity.id
+        )
+        if made is None or made.table != table:
+            raise WriteError(f"{event.entity.key} has no records in {table}")
+        for hook in DocumentTable.from_made(made).hooks():
+            await hook(event)
+
+    return made_entity_guard
+
+
+def _then(*hooks: WriteHook) -> WriteHook:
+    async def one_after_the_other(event: WriteEvent) -> None:
+        for hook in hooks:
+            await hook(event)
+
+    return one_after_the_other
+
+
+def _register_shared_tables() -> None:
+    """The rules of the tables that entities made in the app share.
+
+    The copies come last: a rule that saw them would take a filled copy for a
+    change of a submitted document.
+    """
+    for table in SHARED_TABLES:
+        guard = _made_guard(table)
+        spec = DocumentTable(table=table, entity=table, cataloged=False)
+        _registered[table] = _place(spec, [guard], _then(_recheck([guard]), fill_copies))
+
+
+_register_shared_tables()
 
 
 def unregister_document_table(table: str) -> None:
@@ -618,12 +701,16 @@ class _Fields:
     custom: frozenset[str] = frozenset()
 
 
-async def _flagged_fields(event: WriteEvent, entity: str) -> tuple[_Fields, _Fields]:
-    """The active ``allow_on_submit`` and ``personal_data`` fields of ``entity``."""
+async def _flagged_fields(event: WriteEvent, spec: DocumentTable) -> tuple[_Fields, _Fields]:
+    """The active ``allow_on_submit`` and ``personal_data`` fields of an entity."""
+    if spec.made is not None:
+        return _made_flagged(spec.made, "allow_on_submit"), _made_flagged(
+            spec.made, "personal_data"
+        )
     rows = await event.connection.fetch(
         "SELECT fieldname, storage, allow_on_submit, personal_data FROM meta.field"
         " WHERE entity_key = $1 AND is_active AND (allow_on_submit OR personal_data)",
-        entity,
+        spec.entity,
     )
 
     def fields(flag: str) -> _Fields:
@@ -638,6 +725,12 @@ async def _flagged_fields(event: WriteEvent, entity: str) -> tuple[_Fields, _Fie
         )
 
     return fields("allow_on_submit"), fields("personal_data")
+
+
+def _made_flagged(entity: CustomEntity, flag: str) -> _Fields:
+    return _Fields(
+        custom=frozenset(str(field["name"]) for field in entity.fields if field.get(flag))
+    )
 
 
 async def _anonymizing(event: WriteEvent, entity: str) -> bool:
@@ -708,9 +801,11 @@ async def _deleted_fields(event: WriteEvent, entity: str) -> frozenset[str]:
     return frozenset(str(row["name"]) for row in rows)
 
 
-async def _personal_fields(event: WriteEvent, entity: str, *, tenant_custom: bool) -> _Fields:
+async def _personal_fields(
+    event: WriteEvent, spec: DocumentTable, *, tenant_custom: bool
+) -> _Fields:
     """``personal_data`` fields, plus the tenant's personal custom fields if asked."""
-    _, fields = await _flagged_fields(event, entity)
+    _, fields = await _flagged_fields(event, spec)
     if not tenant_custom or event.tenant_id is None:
         return fields
     rows = await event.connection.fetch(
@@ -718,7 +813,7 @@ async def _personal_fields(event: WriteEvent, entity: str, *, tenant_custom: boo
         " WHERE tenant_id = $1 AND target = $2 AND kind = 'custom_field'"
         " AND (payload->>'personal_data') = 'true'",
         event.tenant_id,
-        entity,
+        spec.entity,
     )
     names = frozenset(str(row["name"]) for row in rows if row["name"] is not None)
     return _Fields(columns=fields.columns, custom=fields.custom | names)
@@ -781,7 +876,7 @@ async def _check_lifecycle(
     if any(_docstatus(old) == _docstatus(new) for old, new in frozen) and await _anonymizing(
         event, spec.entity
     ):
-        personal = await _personal_fields(event, spec.entity, tenant_custom=True)
+        personal = await _personal_fields(event, spec, tenant_custom=True)
         ownerless = await _ownerless(event, spec.entity, frozen)
         frozen = [
             (old, new)
@@ -800,7 +895,7 @@ async def _check_lifecycle(
     frozen = await _beyond_deleted_fields(event, spec.entity, frozen, lambda pair: pair)
     if not frozen:
         return
-    editable, _ = await _flagged_fields(event, spec.entity)
+    editable, _ = await _flagged_fields(event, spec)
     for old, new in frozen:
         _check_frozen(spec, old, new, json_columns, editable)
 
@@ -916,8 +1011,13 @@ def _child_writes(event: WriteEvent) -> list[_ChildWrite]:
     return writes
 
 
-async def parent_tables(connection: Any, child: str, fields: Sequence[str]) -> dict[str, str]:
+async def parent_tables(
+    connection: Any, child: str, fields: Sequence[str], *, tenant_id: UUID
+) -> dict[str, str]:
     """The parent entity table per ``parent_field``: the ``table`` field targeting the child."""
+    if is_custom(child):
+        parents = await parents_of(connection, tenant_id=tenant_id, child=child)
+        return {field: parent.table for (_, field), parent in parents.items() if field in fields}
     rows = await connection.fetch(
         "SELECT DISTINCT ON (fld->>'name') fld->>'name' AS field, e.table_name"
         " FROM meta.entity e,"
@@ -941,10 +1041,12 @@ async def _check_children(event: WriteEvent, spec: DocumentTable) -> None:
     if not writes:
         return
     fields = sorted({str(write.parent_field) for write in writes if write.parent_field is not None})
-    parents = await parent_tables(event.connection, spec.entity, fields)
+    if event.tenant_id is None:
+        raise WriteError(f"{spec.table} is written for one tenant")
+    parents = await parent_tables(event.connection, spec.entity, fields, tenant_id=event.tenant_id)
     # Unmapped parent fields stay permissive (a module mid-install), as the trigger.
     writes = [write for write in writes if str(write.parent_field) in parents]
-    statuses = await _parent_statuses(event, writes, parents)
+    statuses = await _parent_statuses(event, spec, writes, parents)
     blocked: list[_ChildWrite] = []
     for write in writes:
         table = parents[str(write.parent_field)]
@@ -971,7 +1073,10 @@ async def _check_children(event: WriteEvent, spec: DocumentTable) -> None:
 
 
 async def _parent_statuses(
-    event: WriteEvent, writes: Sequence[_ChildWrite], parents: Mapping[str, str]
+    event: WriteEvent,
+    spec: DocumentTable,
+    writes: Sequence[_ChildWrite],
+    parents: Mapping[str, str],
 ) -> dict[tuple[str, UUID | None], int]:
     """``docstatus`` of every parent row the writes need, locked ``FOR SHARE``.
 
@@ -979,6 +1084,15 @@ async def _parent_statuses(
     makes a concurrent submit wait for this write, and this write wait for
     a submit in flight (and then see the submitted parent).
     """
+    scope: list[Any] = []
+    owned = "TRUE"
+    if spec.made is not None:
+        # The record of another entity is no parent, though it is in the same table.
+        owners = await parents_of(
+            event.connection, tenant_id=spec.made.tenant_id, child=spec.entity
+        )
+        scope.append(sorted({owner.id for owner in owners.values()}))
+        owned = "entity_id = ANY($3::uuid[])"
     statuses: dict[tuple[str, UUID | None], int] = {}
     for table in sorted(set(parents.values())):
         ids = sorted(
@@ -992,9 +1106,10 @@ async def _parent_statuses(
             continue
         rows = await event.connection.fetch(
             f"SELECT id, docstatus FROM {_quoted(table)}"  # noqa: S608 table from the catalog, quoted
-            " WHERE tenant_id = $1 AND id = ANY($2::uuid[]) ORDER BY id FOR SHARE",
+            f" WHERE tenant_id = $1 AND id = ANY($2::uuid[]) AND {owned} ORDER BY id FOR SHARE",
             event.tenant_id,
             ids,
+            *scope,
         )
         statuses.update({(table, UUID(str(row["id"]))): int(row["docstatus"]) for row in rows})
     return statuses
@@ -1005,7 +1120,7 @@ async def _beyond_personal_data(
 ) -> list[_ChildWrite]:
     """The blocked child updates that change more than personal data (anonymization)."""
     json_columns = await _json_columns_of(event)
-    personal = await _personal_fields(event, spec.entity, tenant_custom=False)
+    personal = await _personal_fields(event, spec, tenant_custom=False)
     updates = [(w.old, w.new) for w in blocked if w.old is not None and w.new is not None]
     ownerless = await _ownerless(event, spec.entity, updates)
     return [
@@ -1124,23 +1239,30 @@ def _tree_moves(
             continue
         # A row inserted without an id has no children yet: any id stands in.
         row_id = _uuid(new.get("id")) or uuid4()
-        parent = _uuid(new.get(rule.parent))
+        parent = _parent_in(spec, rule, new)
         parents[row_id] = parent
         if parent is None or (
-            change.old is not None and _uuid(change.old.get(rule.parent)) == parent
+            change.old is not None and _parent_in(spec, rule, change.old) == parent
         ):
             continue
         if parent == row_id:
-            raise _refuse(spec, f"Cannot set {spec.table} parent to itself")
+            raise _loop(spec, rule, " to itself")
         moved.append(row_id)
     return parents, moved
+
+
+def _parent_in(spec: DocumentTable, rule: TreeRule, row: Mapping[str, Any]) -> UUID | None:
+    """The parent that a stored row names."""
+    values = row if spec.made is None else _custom(row)
+    return _uuid(values.get(rule.parent))
 
 
 async def _check_tree(event: WriteEvent, spec: DocumentTable, rule: TreeRule) -> None:
     parents, moved = _tree_moves(event, spec, rule)
     if not moved:
         return
-    table = _quoted(spec.table)
+    made = spec.made
+    table = _quoted(spec.table) if made is None else f"({record_source(made).select})"
     # Serialize this tenant's tree writes: a concurrent re-parenting that
     # would close a cycle with this one waits and then sees it.
     await event.connection.execute(
@@ -1148,8 +1270,8 @@ async def _check_tree(event: WriteEvent, spec: DocumentTable, rule: TreeRule) ->
     )
     wanted = sorted({parents[row_id] for row_id in moved}, key=str)
     rows = await event.connection.fetch(
-        f"SELECT id FROM {table} WHERE tenant_id = $1 AND id = ANY($2::uuid[])"  # noqa: S608 table from the catalog, quoted
-        " AND deleted_at IS NULL",
+        f"SELECT t.id FROM {table} t WHERE t.tenant_id = $1 AND t.id = ANY($2::uuid[])"  # noqa: S608 table from the catalog, quoted
+        " AND t.deleted_at IS NULL",
         event.tenant_id,
         wanted,
     )
@@ -1169,13 +1291,22 @@ async def _check_tree(event: WriteEvent, spec: DocumentTable, rule: TreeRule) ->
     )
     for shape in shapes:
         if shape["cycle"]:
-            raise _refuse(spec, f"Cannot set {spec.table} parent: it would create a cycle")
+            raise _loop(spec, rule, ": it would create a cycle")
         depth = int(shape["ancestors"] or 0) + 1
         if depth + int(shape["height"] or 1) - 1 > rule.max_depth:
-            raise _refuse(
+            raise TreeRuleError(
                 spec,
-                f"Cannot set {spec.table} parent: the tree is at most {rule.max_depth} levels deep",
+                rule,
+                f": the tree is at most {rule.max_depth} levels deep",
+                f"the tree is at most {rule.max_depth} levels deep",
+                code="tree_too_deep",
+                levels=rule.max_depth,
             )
+
+
+def _loop(spec: DocumentTable, rule: TreeRule, reason: str) -> TreeRuleError:
+    detail = "a record cannot be below itself"
+    return TreeRuleError(spec, rule, reason, detail, code="tree_loop")
 
 
 def _tree_walk(table: str, parent: str) -> str:
@@ -1187,8 +1318,9 @@ def _tree_walk(table: str, parent: str) -> str:
     towards the depth (as the trigger did); ``down`` measures the subtree
     below it. Both stop past
     ``max_depth`` ($5) and on a revisited node, so a corrupted tree
-    cannot loop. ``table`` and ``parent`` are quoted identifiers from the
-    catalog; every reference of the table is scoped by ``tenant_id = $1``.
+    cannot loop. ``table`` is the quoted table, or a query in brackets for an
+    entity made in the app; ``parent`` is a quoted identifier from the catalog.
+    Every reference is scoped by ``tenant_id = $1``.
     """
     return (
         "WITH RECURSIVE batch(id, parent) AS ("  # noqa: S608 quoted catalog identifiers

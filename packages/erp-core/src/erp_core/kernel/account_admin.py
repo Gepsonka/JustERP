@@ -27,6 +27,8 @@ from typing import Any, Final
 from uuid import UUID
 
 from erp_core import errors
+from erp_core.custom_entities.applied import applied_entities
+from erp_core.custom_entities.names import BUILDER
 from erp_core.data import NOW, Increment, delete_where, insert, update
 from erp_core.kernel import KERNEL_NAME
 from erp_core.permissions import PEOPLE_ONLY_SQL, PermissionStore
@@ -108,7 +110,8 @@ async def open_record_types(connection: Any, tenant_id: UUID) -> dict[str, Any]:
     """The record types a scope can name: installed, enabled here and open to accounts.
 
     By key, with ``module``, ``label`` and ``is_submittable``. Rows have no
-    scope of their own: they follow their document.
+    scope of their own: they follow their document. The right to make entities
+    (:data:`~erp_core.custom_entities.names.BUILDER`) is a scope, but no type.
     """
     rows = await connection.fetch(
         "SELECT e.key, e.module, e.label, e.is_submittable FROM meta.entity e"  # noqa: S608 a constant condition
@@ -119,13 +122,18 @@ async def open_record_types(connection: Any, tenant_id: UUID) -> dict[str, Any]:
         tenant_id,
         KERNEL_NAME,
     )
-    return {row["key"]: row for row in rows}
+    made = await applied_entities(connection, tenant_id=tenant_id)
+    return {row["key"]: row for row in rows} | {
+        key: entity.listed
+        for key, entity in made.items()
+        if not entity.is_child and not entity.definition.get("people_only", False)
+    }
 
 
 async def checked_scopes(connection: Any, tenant_id: UUID, wanted: Any) -> tuple[Scope, ...]:
     """Scopes from their JSON form, on record types that accounts can use here."""
     scopes = parse_scopes(wanted)
-    known = await open_record_types(connection, tenant_id)
+    known = await open_record_types(connection, tenant_id) | {BUILDER: {"is_submittable": False}}
     for scope in scopes:
         record_type = known.get(scope.entity)
         if record_type is None:

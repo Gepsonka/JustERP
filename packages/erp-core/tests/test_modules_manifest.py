@@ -447,3 +447,8 @@ def test_navigation_roles_are_a_list_of_role_names(tmp_path: Path) -> None:
         bad = write_manifest(tmp_path, name, "version: 1.0.0\n" + entry.format(roles))
         with pytest.raises(ManifestError, match="roles"):
             load_manifest(bad)
+
+
+def test_no_module_takes_the_name_of_entities_made_in_the_app(tmp_path: Path) -> None:
+    with pytest.raises(ManifestError, match="no module can be called 'custom'"):
+        load_manifest(write_manifest(tmp_path, "custom", "version: 1.0.0\n"))

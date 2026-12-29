@@ -15,10 +15,11 @@ import base64
 import binascii
 import logging
 from datetime import datetime
-from typing import Annotated, Any, Final
+from typing import Annotated, Final
 from uuid import UUID
 
 from erp_core import errors
+from erp_core.custom_entities.applied import entity_facts
 from erp_core.deps import CurrentContext, TransactionContext
 from erp_core.engine import EngineHandle
 from erp_core.error_text import error_traceback
@@ -245,18 +246,15 @@ def _checked(module: str, file: FinishedFile) -> MyFile:
 
 async def _type_names(engine: EngineHandle, keys: set[str], language: str) -> dict[str, str]:
     """The names of the record types as the caller's screens show them."""
-    rows: list[Any] = await engine.tx.connection.fetch(
-        "SELECT key, label FROM meta.entity WHERE key = ANY($1::text[])", sorted(keys)
-    )
+    known = await entity_facts(engine.tx.connection, tenant_id=engine.tenant_id, keys=keys)
     names: dict[str, str] = {}
-    for row in rows:
-        key = str(row["key"])
+    for key, facts in known.items():
         overrides = await fetch_string_overrides(
             engine.tx.connection, tenant_id=engine.tenant_id, entity_key=key, language=language
         )
         names[key] = resolve_label(
             label_path_for_entity(key),
-            str(row["label"]),
+            facts.label,
             language=language,
             catalogs=label_catalogs(key, language),
             overrides=overrides,

@@ -8,10 +8,12 @@ import re
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from decimal import Decimal
-from typing import Any, Final, NoReturn
+from typing import TYPE_CHECKING, Any, Final, NoReturn
 
 import asyncpg
 from erp_core import errors
+from erp_core.custom_entities.names import is_custom
+from erp_core.custom_entities.source import RecordSource
 from erp_core.custom_values import fitting_values
 from erp_core.error_text import error_message
 from pydantic import TypeAdapter
@@ -19,6 +21,9 @@ from pydantic import ValidationError as PydanticValidationError
 
 from erp_api.models import WriteSpec
 from erp_api.resource.emptying import emptied_fields, refuse_empty
+
+if TYPE_CHECKING:
+    from erp_api.resource.compiled import CompiledRequest
 
 logger = logging.getLogger(__name__)
 
@@ -38,7 +43,7 @@ def _field_errors_from_pydantic(exc: PydanticValidationError) -> list[dict[str, 
 # Database-error mapping: client-caused SQL failures are 400/409, never 500
 # ---------------------------------------------------------------------------
 async def _unique_index_columns(
-    connection: Any, schema: str, table: str
+    connection: Any, request: CompiledRequest
 ) -> dict[str, list[str | None]]:
     """Map unique index name → indexed columns for one table (``pg_index``).
 
@@ -47,6 +52,8 @@ async def _unique_index_columns(
     ``None``. Queried before the write: after a violation the transaction
     is aborted and no further SQL is possible.
     """
+    if request.entity.source is not None:
+        return await _shared_unique_columns(connection, request.entity.source)
     rows = await connection.fetch(
         "SELECT i.relname AS index_name,"
         " array_agg(a.attname ORDER BY u.ord) AS columns"
@@ -58,10 +65,42 @@ async def _unique_index_columns(
         " LEFT JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = u.attnum"
         " WHERE n.nspname = $1 AND t.relname = $2 AND x.indisunique"
         " GROUP BY i.relname",
-        schema,
-        table,
+        request.schema,
+        request.table,
     )
     return {str(row["index_name"]): list(row["columns"]) for row in rows}
+
+
+#: The unique indexes of the partitions of a shared table, which never change.
+_partition_indexes: dict[str, dict[str, list[str | None]]] = {}
+
+
+async def _shared_unique_columns(
+    connection: Any, source: RecordSource
+) -> dict[str, list[str | None]]:
+    """The same for a shared table, with the field that a copy is of in its place.
+
+    A violation names the index of the partition, not the one of the table.
+    """
+    if source.table not in _partition_indexes:
+        rows = await connection.fetch(
+            "SELECT i.relname AS index_name, array_agg(a.attname ORDER BY u.ord) AS columns"
+            " FROM pg_partition_tree(to_regclass($1)) t"
+            " JOIN pg_index x ON x.indrelid = t.relid AND x.indisunique"
+            " JOIN pg_class i ON i.oid = x.indexrelid"
+            " CROSS JOIN LATERAL unnest(x.indkey) WITH ORDINALITY AS u(attnum, ord)"
+            " JOIN pg_attribute a ON a.attrelid = t.relid AND a.attnum = u.attnum"
+            " GROUP BY i.relname",
+            source.table,
+        )
+        _partition_indexes[source.table] = {
+            str(row["index_name"]): list(row["columns"]) for row in rows
+        }
+    fields = dict(source.unique)
+    return {
+        index: [fields.get(column or "", column) for column in columns]
+        for index, columns in _partition_indexes[source.table].items()
+    }
 
 
 def _duplicate_field(
@@ -114,6 +153,12 @@ def unique_conflict_error(
             else []
         ),
     )
+    if is_custom(entity_key):  # the index is one that many entities share: it says nothing
+        conflict.code = "duplicate" if field is not None else None
+        conflict.params = {"field": field}
+        if field is not None:
+            conflict.details["field"] = field
+        return conflict
     # A module may word the conflict of its own index, `<module>.conflict.<index>`
     # in its catalog; without one the title above stays.
     conflict.code = f"{entity_key.partition('.')[0]}.conflict.{constraint}"
@@ -253,7 +298,13 @@ def validate_write_values(
             field_errors=problems,
         ) from exc
     dumped: dict[str, Any] = validated.model_dump(mode="python", exclude_unset=partial)
-    return dumped | dict.fromkeys(emptied)
+    # Also what is stored as JSON: its text must mean the same in every time zone.
+    moments = {
+        name: _normalize_datetime(entity_key, name, value)
+        for name, value in dumped.items()
+        if isinstance(value, datetime)
+    }
+    return dumped | moments | dict.fromkeys(emptied)
 
 
 #: Physical integer ranges per Postgres column type (issue #277). The

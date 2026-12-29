@@ -120,7 +120,9 @@ def _split_table(table: str) -> tuple[str, str]:
 
 
 def _json_default(value: Any) -> str:
-    if isinstance(value, UUID | datetime | date | time | Decimal):
+    if isinstance(value, datetime | date | time):
+        return value.isoformat()
+    if isinstance(value, UUID | Decimal):
         return str(value)
     raise TypeError(f"Value of type {type(value).__name__} is not JSON serializable")
 
@@ -246,8 +248,10 @@ def _row_to_document(row: Any, spec: WriteSpec) -> dict[str, Any]:
     A column wins over a custom value of its name, which is from before a module
     brought the column.
     """
-    values = dict(row)
+    values = dict(row) if spec.source is None else spec.source.own_columns(row)
     custom = {name: value for name, value in _stored_custom(row).items() if name not in values}
+    if spec.source is not None:  # every field is one of the entity's own, so all are shown
+        custom = {**dict.fromkeys(spec.custom_fields), **custom}
     return serialize_document(values, fitting_values(custom, spec.field_types))
 
 
@@ -334,7 +338,14 @@ def _filter_fields(spec: WriteSpec, *, table_alias: str | None = None) -> dict[s
             if spec.tree_scope is not None and name == spec.tree_scope.parent_column
             else None
         )
-        if name in spec.custom_fields:
+        if name in spec.selectable:
+            declared = FilterField(
+                name=name, column=name, fieldtype=mapped, table_alias=table_alias, tree=tree
+            )
+            fields[name] = declared
+            if name in spec.custom_fields:
+                fields[f"custom.{name}"] = declared
+        elif name in spec.custom_fields:
             declared = FilterField(
                 name=name,
                 column="custom",
@@ -344,10 +355,6 @@ def _filter_fields(spec: WriteSpec, *, table_alias: str | None = None) -> dict[s
             )
             fields[name] = declared
             fields[f"custom.{name}"] = declared
-        else:
-            fields[name] = FilterField(
-                name=name, column=name, fieldtype=mapped, table_alias=table_alias, tree=tree
-            )
     if spec.is_child:
         # Structural link columns keep child rows joinable in reports (§6.2).
         fields["parent_id"] = FilterField(

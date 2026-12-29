@@ -28,6 +28,9 @@ __all__ = [
     "ATTACHMENT",
     "CHANGE_LOG",
     "CUSTOMIZATION",
+    "CUSTOM_ENTITY",
+    "CUSTOM_ENTITY_COPY",
+    "CUSTOM_ENTITY_VERSION",
     "DEAD_LETTERS",
     "DELETED_CUSTOM_FIELD",
     "DOC_SHARE",
@@ -104,6 +107,11 @@ USER_VIEW_SETTINGS: Final = kernel_table("core.user_view_settings")
 #: Tenant customizations (§8): property overrides, custom fields, matrix
 #: overrides, themes; orphaned when their target disappears.
 CUSTOMIZATION: Final = kernel_table("meta.customization")
+#: The entities that companies made in the app (ADR 0016): what they work on, every
+#: version that was in use, and which field has which copy column.
+CUSTOM_ENTITY: Final = kernel_table("meta.custom_entity")
+CUSTOM_ENTITY_VERSION: Final = kernel_table("meta.custom_entity_version")
+CUSTOM_ENTITY_COPY: Final = kernel_table("meta.custom_entity_copy")
 #: The deleted custom fields whose values may still be in the records.
 DELETED_CUSTOM_FIELD: Final = kernel_table("meta.deleted_custom_field")
 

@@ -28,6 +28,7 @@ line per currency. The limits and "Other" go on counting groups.
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
@@ -38,8 +39,11 @@ from erp_core.permissions import PermissionBundle
 from erp_core.sdk import EngineHandle, ReadSpec, ensure_any_grant, permission_bundle
 from erp_core.sdk.language import choice_labels
 from erp_core.sdk.query import (
+    EVERYTHING,
     OTHER_KEY,
     AmountCurrency,
+    PagePart,
+    Reached,
     aggregate_sql,
     amount_currency,
     check_identifier,
@@ -47,6 +51,7 @@ from erp_core.sdk.query import (
     filter_fields,
     link_labels,
     offset_placeholders,
+    page_sql,
     places_sql,
     qualified,
     read_spec,
@@ -206,8 +211,10 @@ async def run_builder(
 
 async def _base_where(
     engine: EngineHandle, *, bundle: Any, grants: Any, entity_key: str, filters: Any
-) -> tuple[list[str], list[Any]]:
-    """Soft-delete guard, filters DSL and record rules, with the tenant as ``$1``.
+) -> tuple[list[str], str, list[Any]]:
+    """Soft-delete guard and filters DSL, then who may see what, with the tenant as ``$1``.
+
+    The second condition is one of its own, so that no caller takes it for a filter.
 
     The tenant predicate itself (``"_base".tenant_id = $1``) is spelled
     out in each caller's statement so the CI tenant-SQL guard can prove it.
@@ -232,10 +239,10 @@ async def _base_where(
         offset=len(params),
         table_alias=bundle.alias,
     )
-    if clause is not None:
-        params.extend(record_params)
-        clauses.append(clause)
-    return clauses, params
+    if clause is None:
+        return clauses, EVERYTHING, params
+    params.extend(record_params)
+    return clauses, clause, params
 
 
 async def _ensure_may_report(
@@ -288,7 +295,7 @@ async def _run_table(
                 for name in unreadable
             ],
         )
-    clauses, params = await _base_where(
+    clauses, may_see, params = await _base_where(
         engine, bundle=bundle, grants=grants, entity_key=entity_key, filters=cleaned["filters"]
     )
     filtered = len(params)
@@ -317,10 +324,12 @@ async def _run_table(
         params.extend(value_params)
         linked[alias] = name
 
-    order_clause, currency = await _order(engine, bundle, grants, cleaned["sort"], params)
+    order_clause, currency, parts = await _order(engine, bundle, grants, cleaned["sort"], params)
+    sorted_by = str(cleaned["sort"]).strip().removeprefix("-")
+    if parts and sorted_by not in select_names:  # they are put in order together, by its value
+        select_list += f', "{check_identifier("column", sorted_by)}"'
     names = list(cleaned["fields"])
     if currency is not None and currency.field not in names:
-        sorted_by = cleaned["sort"].removeprefix("-")
         select_list += f', {bound(currency, params)[0]} AS "_ccy"'
         params.extend(currency.params)
         linked["_ccy"] = _unused(heading(currency), names)
@@ -328,10 +337,16 @@ async def _run_table(
         names.insert(place, linked["_ccy"])
     params.append(cleaned["limit"] + 1)
     rows = await engine.tx.connection.fetch(
-        f'SELECT {select_list} FROM {qualified(bundle)} AS "_base"'
-        f""" WHERE "_base".tenant_id = $1 AND {" AND ".join(clauses)}"""
-        f" ORDER BY {order_clause}"
-        f" LIMIT ${len(params)}",
+        page_sql(
+            columns=select_list,
+            source=f'{qualified(bundle)} AS "_base"',
+            name="_base",
+            where=['"_base".tenant_id = $1', *clauses],
+            reached=Reached(may_see),
+            parts=parts,
+            order_sql=order_clause,
+            limit=f"${len(params)}",
+        ),
         *params,
     )
     overflow = len(rows) > cleaned["limit"]
@@ -340,15 +355,22 @@ async def _run_table(
     if overflow:
         total_rows = await engine.tx.connection.fetchval(
             f'SELECT COUNT(*) FROM {qualified(bundle)} AS "_base"'
-            f""" WHERE "_base".tenant_id = $1 AND {" AND ".join(clauses)}""",
+            f""" WHERE "_base".tenant_id = $1 AND {" AND ".join(clauses)} AND ({may_see})""",
             *params[:filtered],
         )
     types = await _column_types(engine, bundle, cleaned["fields"])
-    items = []
-    for row in page:
-        document = strip_unreadable(row_to_document(dict(row), spec), readable=readable)
-        document.update({name: row[alias] for alias, name in linked.items()})
-        items.append({name: _cell(value, types.get(name)) for name, value in document.items()})
+    shown = {"id", *names}
+    items = [
+        _shown_row(
+            {
+                **strip_unreadable(row_to_document(dict(row), spec), readable=readable),
+                **{name: row[alias] for alias, name in linked.items()},
+            },
+            shown,
+            types,
+        )
+        for row in page
+    ]
     columns = [{"name": name, "label": name} for name in names]
     return {
         "entity": entity_key,
@@ -360,14 +382,26 @@ async def _run_table(
     }
 
 
+def _shown_row(
+    document: dict[str, Any], shown: set[str], types: Mapping[str, str]
+) -> dict[str, Any]:
+    """The cells of a report line.
+
+    Values in ``custom`` come along with every row; those nobody asked for stay here.
+    """
+    return {
+        name: _cell(value, types.get(name)) for name, value in document.items() if name in shown
+    }
+
+
 async def _order(
     engine: EngineHandle,
     bundle: ReadSpec,
     grants: PermissionBundle,
     order_by: str | None,
     params: list[Any],
-) -> tuple[str, AmountCurrency | None]:
-    """The order of a table, whose values it adds to ``params``.
+) -> tuple[str, AmountCurrency | None, Sequence[PagePart]]:
+    """The order of a table, whose values it adds to ``params``, and the parts to read it in.
 
     5 EUR is neither more nor less than 1000 HUF, so amounts are sorted within
     their currency. It is returned to be shown, or nobody would understand the
@@ -378,13 +412,13 @@ async def _order(
     order = offset_placeholders(sort.order_sql, len(params))
     params.extend(sort.expr_params)
     if order_by is None:
-        return order, None
+        return order, None, sort.parts()
     name = order_by.strip().removeprefix("-") if sort.is_dot else str(sort.column)
     currency = await amount_currency(engine, bundle=bundle, grants=grants, name=name)
     if currency is None or currency.kind != "field":
-        return order, None
+        return order, None, sort.parts()
     sql, params[:] = bound(currency, params)
-    return f"{sql} ASC NULLS LAST, {order}", None if sort.is_dot else currency
+    return f"{sql} ASC NULLS LAST, {order}", None if sort.is_dot else currency, ()
 
 
 async def _column_types(engine: EngineHandle, bundle: ReadSpec, names: list[str]) -> dict[str, str]:
@@ -471,10 +505,10 @@ async def _run_grouped(
         selects.append(_average_sql(reduced) if measure == "avg" else reduced)
     select_list = ", ".join(f"{part} AS v{i}" for i, part in enumerate(selects))
     currencies = await of_measures(engine, bundle=bundle, grants=grants, asked=asked)
-    clauses, params = await _base_where(
+    clauses, may_see, params = await _base_where(
         engine, bundle=bundle, grants=grants, entity_key=entity_key, filters=cleaned["filters"]
     )
-    where = " AND ".join(clauses)
+    where = " AND ".join([*clauses, f"({may_see})"])
     question = _Question(
         bundle=bundle,
         where=where,

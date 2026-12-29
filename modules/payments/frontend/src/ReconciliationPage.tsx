@@ -1,4 +1,10 @@
-import { formatCurrencyDecimal, formatDate, parseDecimalInput, useI18n } from "@justerp/engine";
+import {
+  formatCurrencyDecimal,
+  formatDate,
+  parseDecimalInput,
+  useI18n,
+  useMayDelete,
+} from "@justerp/engine";
 import {
   Button,
   Dialog,
@@ -29,6 +35,7 @@ import {
   type KeyboardEvent,
 } from "react";
 import { Link } from "react-router-dom";
+import { DeleteStatementButton } from "./DeleteStatementButton.js";
 import {
   createPaymentFromLine,
   fetchReconciliation,
@@ -40,7 +47,11 @@ import {
   type DecimalSign,
   type ReconciliationResponse,
   type PaymentRef,
+  type ReadValue,
+  type StatementImportInput,
+  type StatementImportResult,
 } from "./paymentsApi.js";
+import { StatementQuestion } from "./StatementQuestion.js";
 
 const KEY = ["payments", "reconciliation"] as const;
 
@@ -297,6 +308,23 @@ export function ReconciliationPage(): JSX.Element {
               )}
             />
           </div>
+          {reconciliation.data.statement !== null && (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-sm">
+                {t("payments.reconciliation.statement_shown", {
+                  statement: reconciliation.data.statement.name,
+                  date: formatDate(reconciliation.data.statement.statement_date, language),
+                })}
+              </p>
+              <DeleteStatementButton
+                key={reconciliation.data.statement.id}
+                statement={reconciliation.data.statement}
+                onDeleted={() => {
+                  void queryClient.invalidateQueries({ queryKey: [...KEY, bankAccount] });
+                }}
+              />
+            </div>
+          )}
           <div className="grid gap-4 lg:grid-cols-2">
             <div className="rounded-lg border border-border">
               <h2 className="border-b border-border px-3 py-2 text-sm font-semibold">
@@ -500,13 +528,16 @@ function ImportDialog({
   const [referenceColumn, setReferenceColumn] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [done, setDone] = useState<string | null>(null);
+  const [result, setResult] = useState<StatementImportResult | null>(null);
+  const [asking, setAsking] = useState(false);
+  const mayDelete = useMayDelete("payments.BankStatement");
+  const replaceable = result?.created === false && result.lines_with_payment === 0 && mayDelete;
 
   async function onFile(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
     if (file === undefined) return;
     // They were for the last file.
-    setDone(null);
+    setResult(null);
     setError(null);
     setDecimalSign(null);
     setDateOrder(null);
@@ -525,42 +556,44 @@ function ImportDialog({
     );
   }
 
-  async function onImport() {
-    setDone(null);
+  /** What to import, or null after saying what is missing. */
+  function filledIn(): StatementImportInput | null {
     if (csv === "" || statementDate === "") {
       setError(t("payments.reconciliation.import_failed"));
-      return;
+      return null;
     }
     const openingBalance = opening.trim() === "" ? "0" : parseDecimalInput(opening, language);
     const closingBalance = parseDecimalInput(closing, language);
     if (openingBalance === null || closingBalance === null) {
       setError(t("payments.reconciliation.import_balance_unreadable"));
-      return;
+      return null;
     }
+    return {
+      bank_account: bankAccountId,
+      statement_date: statementDate,
+      opening_balance: openingBalance,
+      closing_balance: closingBalance,
+      csv_text: csv,
+      ...(decimalSign === null ? {} : { decimal_sign: decimalSign }),
+      ...(dateOrder === null ? {} : { date_order: dateOrder }),
+      source_file_name: fileName === "" ? undefined : fileName,
+      mapping: {
+        date: dateColumn,
+        description: descriptionColumn,
+        amount: amountColumn,
+        ...(referenceColumn === "" ? {} : { reference: referenceColumn }),
+      },
+    };
+  }
+
+  async function onImport() {
+    setResult(null);
+    const input = filledIn();
+    if (input === null) return;
     setBusy(true);
     setError(null);
     try {
-      const result = await importStatement({
-        bank_account: bankAccountId,
-        statement_date: statementDate,
-        opening_balance: openingBalance,
-        closing_balance: closingBalance,
-        csv_text: csv,
-        ...(decimalSign === null ? {} : { decimal_sign: decimalSign }),
-        ...(dateOrder === null ? {} : { date_order: dateOrder }),
-        source_file_name: fileName === "" ? undefined : fileName,
-        mapping: {
-          date: dateColumn,
-          description: descriptionColumn,
-          amount: amountColumn,
-          ...(referenceColumn === "" ? {} : { reference: referenceColumn }),
-        },
-      });
-      setDone(
-        result.created
-          ? t("payments.reconciliation.import_done", { count: result.line_count })
-          : t("payments.reconciliation.import_repeated"),
-      );
+      setResult(await importStatement(input));
       onImported();
     } catch (caught) {
       setError(
@@ -569,6 +602,17 @@ function ImportDialog({
     } finally {
       setBusy(false);
     }
+  }
+
+  /** The same import, in the place of the statement that the file made before. */
+  async function onReplace(replaces: string) {
+    const input = filledIn();
+    if (input !== null) {
+      setResult(await importStatement({ ...input, replaces }));
+      setError(null);
+      onImported();
+    }
+    setAsking(false);
   }
 
   return (
@@ -685,10 +729,61 @@ function ImportDialog({
               {error}
             </p>
           )}
-          {done !== null && (
-            <p role="status" className="text-sm text-muted-foreground">
-              {done}
-            </p>
+          {result !== null && (
+            <div role="status" className="flex flex-col gap-2 text-sm text-muted-foreground">
+              {result.created ? (
+                <>
+                  <p>{t("payments.reconciliation.import_done", { count: result.line_count })}</p>
+                  {result.read_as.map((read) => (
+                    <p key={read.field}>
+                      {t("payments.reconciliation.import_read_as", {
+                        written: read.written,
+                        row: read.row,
+                        value: shown(read, result.statement.currency_code, language),
+                      })}
+                    </p>
+                  ))}
+                  {result.read_as.length > 0 && (
+                    <p>{t("payments.reconciliation.import_read_wrong")}</p>
+                  )}
+                </>
+              ) : (
+                <p>
+                  {t("payments.reconciliation.import_repeated", {
+                    statement: result.statement.name,
+                  })}{" "}
+                  {result.lines_with_payment > 0
+                    ? t("payments.reconciliation.import_repeated_in_use", {
+                        count: result.lines_with_payment,
+                      })
+                    : mayDelete && t("payments.reconciliation.import_repeated_replace")}
+                </p>
+              )}
+            </div>
+          )}
+          {replaceable && (
+            <Button
+              type="button"
+              variant="outline"
+              className="self-start"
+              disabled={busy}
+              onClick={() => setAsking(true)}
+            >
+              {t("payments.reconciliation.import_replace")}
+            </Button>
+          )}
+          {asking && result !== null && (
+            <StatementQuestion
+              title={t("payments.reconciliation.replace_title", {
+                statement: result.statement.name,
+              })}
+              description={t("payments.reconciliation.replace_description", {
+                count: result.line_count,
+              })}
+              confirm={t("payments.reconciliation.import_replace")}
+              onClose={() => setAsking(false)}
+              onConfirm={() => onReplace(result.statement.id)}
+            />
           )}
         </div>
         <DialogFooter>
@@ -702,6 +797,13 @@ function ImportDialog({
       </DialogContent>
     </Dialog>
   );
+}
+
+/** With the name of the month and the currency, nobody can take it for another value. */
+function shown(read: ReadValue, currency: string, language: string): string {
+  return read.field === "date"
+    ? formatDate(read.value, language, "long")
+    : formatCurrencyDecimal(read.value, currency, language);
 }
 
 const REFERENCE = "Reference";

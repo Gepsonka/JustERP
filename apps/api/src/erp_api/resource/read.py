@@ -20,7 +20,6 @@ from erp_core.filters import (
     coerce_value,
     compile_to_sql,
     tree_member_select,
-    tree_scope_for_table,
 )
 from erp_core.permissions import PermissionBundle, share_allows
 
@@ -318,7 +317,7 @@ async def search_documents(
     for candidate in wanted:
         params.append(escaped)
         placeholder = f"${len(params)}"
-        if candidate in spec.custom_fields:
+        if candidate not in READABLE_STANDARD_FIELDS and candidate not in spec.selectable:
             key = _check_identifier("custom_key", candidate)
             matchers.append(f"(custom ->> '{key}') ILIKE '%' || {placeholder} || '%' ESCAPE '\\'")
         else:
@@ -480,6 +479,7 @@ async def list_documents(
     if sort.is_dot:
         select_list += f', ({_offset_placeholders(sort.expr_sql, len(params))}) AS "__sort"'
         params.extend(sort.expr_params)
+    parts = sort.parts()
     if cursor is not None:
         last_value, last_id = _decode_cursor(
             cursor, column=sort.key, direction=sort.direction, fieldtype=sort.fieldtype
@@ -518,7 +518,9 @@ async def list_documents(
             params.append(last_id)
             id_pos = len(params)
             quoted = f'"{sort.column}"'
-            if last_value is None:
+            if sort.filled_first:
+                parts = sort.parts((None if last_value is None else value_sql, f"${id_pos}"))
+            elif last_value is None:
                 clauses.append(f'({quoted} IS NULL AND "id" > ${id_pos})')
             elif not sort.nullable:
                 # The first condition alone lets the index start at the cursor.
@@ -552,6 +554,7 @@ async def list_documents(
             name=bundle.table_name,
             where=clauses,
             reached=reached,
+            parts=parts,
             order_sql=order_clause,
             limit=f"${limit_pos}",
         ),
@@ -744,10 +747,9 @@ async def list_ancestor_documents(
     visibility, shares and record rules match ``GET`` exactly.
     """
     bundle, grants = await _require_tree_bundle(engine, entity_key)
-    tree = bundle.entity.tree
-    assert tree is not None
     await _require_visible_document(engine, bundle, grants, entity_key, document_id)
-    scope = tree_scope_for_table(bundle.entity.table, parent=tree.parent, max_depth=tree.max_depth)
+    scope = bundle.entity.tree_scope
+    assert scope is not None
     members = tree_member_select(
         scope,
         direction="ancestors",

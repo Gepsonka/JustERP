@@ -229,7 +229,6 @@ async def read_timeline(
     if shared:
         readable |= level0_field_names(bundle.entity)
     fields = {field.name: field for field in bundle.entity.fields}
-    schema_table = f"{bundle.schema}.{bundle.table}"
     show_system = _ADMIN_ROLE in engine.roles
 
     parent_rows = await engine.tx.connection.fetch(
@@ -239,7 +238,7 @@ async def read_timeline(
         + (" AND (created_at, id) < ($4, $5)" if since is not None else "")
         + " ORDER BY created_at DESC, id DESC",
         *(
-            [engine.tenant_id, schema_table, document_id]
+            [engine.tenant_id, bundle.entity.audit_name, document_id]
             + ([since[0], since[1]] if since is not None else [])
         ),
     )
@@ -290,7 +289,6 @@ async def read_timeline(
         if field_name not in readable:
             continue
         child_bundle = await _child_request(engine, child_key)
-        child_schema_table = f"{child_bundle.schema}.{child_bundle.table}"
         child_grants = await _bundle_for(engine, child_key)
         child_readable = _readable_names(
             child_grants,
@@ -307,10 +305,10 @@ async def read_timeline(
             " FROM audit.change_log"
             " WHERE tenant_id = $1 AND entity = $2"
             " AND (diff->>'parent_id' = $3 OR document_id IN ("
-            f' SELECT id FROM "{child_bundle.schema}"."{child_bundle.table}"'
+            f" SELECT id FROM {_qualified(child_bundle)}"
             " WHERE tenant_id = $1 AND parent_id = $4))",
             engine.tenant_id,
-            child_schema_table,
+            child_bundle.entity.audit_name,
             str(document_id),
             document_id,
         )

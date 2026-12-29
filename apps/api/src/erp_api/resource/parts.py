@@ -163,6 +163,8 @@ async def _by_value(
 
 async def _columns_in_list_order(engine: EngineHandle, bundle: CompiledRequest) -> frozenset[str]:
     """The columns of the table with an index for :func:`list_parts`, as of a short time ago."""
+    if bundle.spec.source is not None:
+        return frozenset()  # the shared table of entities made in the app has none (ADR 0016)
     table = (bundle.schema, bundle.table)
     until, columns = _index_answers.get(table, (0.0, frozenset[str]()))
     if until <= time.monotonic():

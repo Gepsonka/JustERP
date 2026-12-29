@@ -35,6 +35,29 @@ beforeEach(() => {
 });
 
 describe("AnonymizationWizard", () => {
+  it("names the entities made in the app that a run does not reach", async () => {
+    const leftOut = { entities_left_out: ["custom.Patient"] };
+    mockApi((url) => {
+      if (url.endsWith("/anonymizations/preview")) return { ...PREVIEW, ...leftOut };
+      if (url.endsWith("/anonymizations/execute")) {
+        return { id: "run-1", status: "done", result: { entities: {}, ...leftOut } };
+      }
+      return 404;
+    });
+    renderWizard(<AnonymizationWizard />);
+    fireEvent.click(await screen.findByRole("button", { name: "Preview" }));
+    const preview = await screen.findByLabelText("Dry-run preview");
+    expect(preview).toHaveTextContent("Not included: custom.Patient.");
+    fireEvent.change(await screen.findByLabelText(/ANONYMIZE 1 ROW/), {
+      target: { value: "ANONYMIZE 1 ROW" },
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "Execute anonymization" }));
+    expect(await screen.findByRole("alertdialog")).toHaveTextContent("custom.Patient");
+    fireEvent.click(await screen.findByRole("button", { name: "Anonymize now" }));
+    const result = await screen.findByLabelText("Anonymization result");
+    expect(result).toHaveTextContent("Not included: custom.Patient.");
+  });
+
   it("previews, confirms with the typed phrase and executes", async () => {
     const calls = mockApi((url, init) => {
       if (url === "/api/v1/m/compliance/anonymizations/preview") return PREVIEW;

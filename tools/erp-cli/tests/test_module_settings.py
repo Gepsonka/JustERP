@@ -60,6 +60,14 @@ NOT_PASSED_ON: dict[str, dict[str, str]] = {
         **_DEVELOPMENT,
         **_MIGRATE_ONLY,
         **dict.fromkeys(("JWT_AUD", "JWT_ISS", "JWT_JWKS_URL"), "nobody signs in to the worker"),
+        **dict.fromkeys(
+            (
+                "CUSTOM_ENTITY_MAX_CHARACTERS",
+                "CUSTOM_ENTITY_MAX_CHOICES",
+                "CUSTOM_ENTITY_MAX_COUNT",
+            ),
+            "nobody makes entities in the worker",
+        ),
     },
     "auth": {
         "AUTH_PORT": "fixed in the container, where web's nginx expects it",

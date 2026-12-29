@@ -91,6 +91,12 @@ reason = "Popping deletes the oldest visible message through a FOR UPDATE SKIP L
 findings = 1
 
 [[allow]]
+path = "packages/erp-core/src/erp_core/custom_entities/upkeep.py"
+scope = "_set"
+reason = "Fills the typed copies of records made in the app from their own custom values (ADR 0016): the record does not change, so no write hook may fire, and the write API sets no copy by hand."
+findings = 1
+
+[[allow]]
 path = "packages/erp-core/src/erp_core/kernel/stored_answers.py"
 scope = "_empty"
 reason = "Emptying the answers that name one of thousands of records needs the condition on the array itself: by composite key, 20,000 answers take 25 seconds."

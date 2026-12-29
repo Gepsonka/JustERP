@@ -105,8 +105,9 @@ async def _compiled_request(
     return CompiledRequest(entity=compiled, etag=etag, spec=spec, schema=schema, table=table)
 
 
-def _qualified(compiled: CompiledRequest) -> str:
-    return f'"{compiled.schema}"."{compiled.table}"'
+def _qualified(compiled: CompiledRequest, alias: str | None = None) -> str:
+    """What a statement reads the entity's records ``FROM``, called ``alias`` if given."""
+    return compiled.entity.from_sql(alias)
 
 
 def entity_table(compiled: CompiledRequest) -> Table:

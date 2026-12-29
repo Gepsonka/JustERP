@@ -60,6 +60,16 @@ table unless it is listed in :data:`GLOBAL_TABLES` or lives in
 :data:`GLOBAL_SCHEMAS`; unknown names (including dynamic table names) are
 tenant tables, so a typo fails closed. A CTE name is not a table.
 
+``core.record`` and ``core.record_row`` (:data:`ENTITY_COLUMNS`) hold the
+records of every entity made in the app (ADR 0016). A statement that names the
+tenant but not the entity would open a record under another entity's rights, so
+**every reference to them needs its entity as well**: ``alias.entity_id = $n``, a
+literal, ``= ANY($n)``, or an edge to another reference that has it, under the rules of
+the tenant key. An ``INSERT`` lists ``entity_id``, ``ON CONFLICT ... DO UPDATE`` has it
+among its conflict columns, and ``SET entity_id`` is refused. The *source* of one
+entity, ``(SELECT * FROM core.record WHERE entity_id = '...') AS record``, counts as a
+reference to the table that has its entity; its tenant is named outside or inside.
+
 A custom field's value may be cast only inside ``CASE WHEN alias.tenant_id = $n
 THEN ... END``, which :mod:`erp_core.custom_values` builds: the same field can
 hold another tenant's text, and a condition beside the cast does not keep
@@ -82,7 +92,7 @@ every SQL literal in the Python sources.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Any, cast
@@ -92,6 +102,7 @@ from sqlglot import exp
 from sqlglot.errors import SqlglotError
 
 __all__ = [
+    "ENTITY_COLUMNS",
     "GLOBAL_FUNCTIONS",
     "GLOBAL_SCHEMAS",
     "GLOBAL_TABLES",
@@ -102,6 +113,8 @@ __all__ = [
     "TENANT_KEY_COLUMNS",
     "ScopeAnalysis",
     "analyze",
+    "clear_cache",
+    "entity_column",
     "is_tenant_table",
     "register_tenant_function",
     "table_key",
@@ -146,6 +159,24 @@ MEMBER_TABLES: dict[str, str] = {"core.user": "id"}
 
 #: Tenant tables whose tenant key is not ``tenant_id``.
 TENANT_KEY_COLUMNS: dict[str, str] = {"core.tenant": "id"}
+
+#: Tables that hold the records of many entities, with the column that says of which.
+ENTITY_COLUMNS: dict[str, str] = {"core.record": "entity_id", "core.record_row": "entity_id"}
+
+#: The partitions of those tables and the names without a schema: nothing reads or
+#: writes them so, but a statement that does is held to the same rule.
+_ENTITY_ALIASES: frozenset[str] = frozenset(
+    spelled
+    for table in ENTITY_COLUMNS
+    for name in (table, *(f"{table}_p{number:02}" for number in range(32)))
+    for spelled in (name, name.partition(".")[2])
+)
+
+
+def entity_column(table: str) -> str | None:
+    """The column that says of which entity a row of ``table`` is, if many share it."""
+    return "entity_id" if table in _ENTITY_ALIASES else ENTITY_COLUMNS.get(table)
+
 
 #: The only tenant tables whose ``tenant_id`` is nullable: a NULL tenant marks
 #: an engine-wide row every tenant shares (``core.managed_index`` holds the
@@ -228,7 +259,7 @@ def register_tenant_function(name: str, *, tenant_arg: int) -> None:
         raise ValueError(f"{key} is already registered with tenant_arg={current}, not {tenant_arg}")
     if current is None:
         _registered_functions[key] = tenant_arg
-        analyze.cache_clear()
+        _analyze.cache_clear()
 
 
 def tenant_function_arg(name: str) -> int | None:
@@ -305,9 +336,23 @@ def _tenant_key_column(key: str) -> str:
     return TENANT_KEY_COLUMNS.get(key, _DEFAULT_KEY)
 
 
-@lru_cache(maxsize=8192)
+#: The entity in the source of an entity's records. Statements that differ in nothing
+#: else have the same analysis, so they share one place in the cache.
+_ENTITY_LITERAL = re.compile(r"(\"entity_id\" = )'[0-9a-f-]{36}'")
+
+
 def analyze(sql: str) -> ScopeAnalysis:
     """Analyze ``sql`` (cached per text; see the module docstring)."""
+    return _analyze(_ENTITY_LITERAL.sub(r"\1'entity'", sql) if "entity_id" in sql else sql)
+
+
+def clear_cache() -> None:
+    """Forget every analysis (tests that change a registry)."""
+    _analyze.cache_clear()
+
+
+@lru_cache(maxsize=8192)
+def _analyze(sql: str) -> ScopeAnalysis:
     try:
         parsed = sqlglot.parse(_PARAM_SPACING.sub(r" $\1 ", sql), read="postgres")
     except (SqlglotError, ValueError, RecursionError) as exc:
@@ -367,6 +412,9 @@ class _Source:
     anchored: bool = False
     #: anchored by ``tenant_id = $n OR tenant_id IS NULL``: rows may be shared
     may_be_shared: bool = False
+    #: the column that must name the entity (:data:`ENTITY_COLUMNS`), and whether it does
+    entity_column: str = ""
+    has_entity: bool = False
 
 
 @dataclass(eq=False)
@@ -419,6 +467,9 @@ class _Checker:
         self.touches = False
         self.blocks: dict[int, _Block] = {}
         self.edges: list[tuple[_Source, _Source]] = []
+        self.entity_edges: list[tuple[_Source, _Source]] = []
+        #: ids of the SELECTs that are the source of one entity's records
+        self.entity_selects: set[int] = set()
         #: ids of the table nodes registered as block sources
         self.registered: set[int] = set()
 
@@ -506,6 +557,9 @@ class _Checker:
             items, block.steps = _plan_from(block.node)
             for item, nullable in items:
                 self._register(block, item, cte_names, nullable=nullable)
+        for block in self.blocks.values():
+            if id(block.node) in self.entity_selects:
+                block.sources.clear()  # its table counts in the block around it
             block.anchors_parent = _is_positive_subquery(block)
 
     def _block(self, node: exp.Expression) -> _Block:
@@ -524,6 +578,9 @@ class _Checker:
         alias = item.alias_or_name.lower()
         if alias:
             block.aliases.add(alias)
+        if isinstance(item, exp.Subquery) and alias:
+            self._register_entity_source(block, item, cte_names, nullable=nullable)
+            return
         if not isinstance(item, exp.Table) or not _is_relation(item):
             return
         key = table_key(item)
@@ -535,9 +592,44 @@ class _Checker:
             )
         elif is_tenant_table(key):
             block.sources[alias] = _Source(
-                key, alias, _tenant_key_column(key), block, nullable=nullable
+                key,
+                alias,
+                _tenant_key_column(key),
+                block,
+                nullable=nullable,
+                entity_column=entity_column(key) or "",
             )
         self.registered.add(id(item))
+
+    def _register_entity_source(
+        self, block: _Block, item: exp.Subquery, cte_names: set[str], *, nullable: bool
+    ) -> None:
+        """``(SELECT * FROM core.record WHERE entity_id = ...) AS alias`` as a source of ``block``.
+
+        Its conditions are at most the entity and the tenant, so what is true of
+        its rows outside is true inside.
+        """
+        found = _entity_source(item)
+        if found is None:
+            return
+        table, tenant_param = found
+        key, alias = table_key(table), item.alias_or_name.lower()
+        if key in cte_names:
+            return
+        self.entity_selects.add(id(item.this))
+        self.registered.add(id(table))
+        block.sources[alias] = _Source(
+            key,
+            alias,
+            _tenant_key_column(key),
+            block,
+            nullable=nullable,
+            anchored=tenant_param is not None,
+            entity_column=ENTITY_COLUMNS[key],
+            has_entity=True,
+        )
+        if tenant_param is not None:
+            self.params.add(tenant_param)
 
     def _report_unregistered(self, tenant_refs: list[exp.Table], statement: exp.Expression) -> None:
         """Fail closed: a tenant table that is not a FROM item of any block is unproven."""
@@ -585,7 +677,25 @@ class _Checker:
             self._anchor_eq(context, left, right)
             self._anchor_eq(context, right, left)
 
+    def _name_entity(
+        self, context: _Context, column: exp.Expression, other: exp.Expression
+    ) -> None:
+        """``<source>.entity_id = <a value from outside, or another source's entity>``."""
+        source = self._resolve_entity(context.block, column)
+        if source is None or not context.may_anchor(source):
+            return
+        value = _unwrap(other.this) if isinstance(other, exp.Any) else other
+        if _param_number(value) is not None or isinstance(value, exp.Literal):
+            source.has_entity = True
+            return
+        peer = self._resolve_entity(context.block, other)
+        if peer is not None and not (
+            source.block is peer.block and peer.nullable and not source.nullable
+        ):
+            self.entity_edges.append((source, peer))
+
     def _anchor_eq(self, context: _Context, column: exp.Expression, other: exp.Expression) -> None:
+        self._name_entity(context, column, other)
         source = self._resolve_key(context.block, column)
         if source is None:
             return
@@ -656,9 +766,20 @@ class _Checker:
                     return source, param
         return None
 
-    @staticmethod
-    def _resolve_key(block: _Block, node: exp.Expression) -> _Source | None:
+    @classmethod
+    def _resolve_key(cls, block: _Block, node: exp.Expression) -> _Source | None:
         """The source whose tenant key ``node`` (a column) names."""
+        return cls._resolve(block, node, lambda source: source.column)
+
+    @classmethod
+    def _resolve_entity(cls, block: _Block, node: exp.Expression) -> _Source | None:
+        """The source whose entity ``node`` (a column) names."""
+        return cls._resolve(block, node, lambda source: source.entity_column)
+
+    @staticmethod
+    def _resolve(
+        block: _Block, node: exp.Expression, column_of: Callable[[_Source], str]
+    ) -> _Source | None:
         if not isinstance(node, exp.Column):
             return None
         column = node.name.lower()
@@ -667,11 +788,11 @@ class _Checker:
         while current is not None:
             if qualifier and qualifier in current.aliases:
                 source = current.sources.get(qualifier)
-                return source if source is not None and source.column == column else None
+                return source if source is not None and column_of(source) == column else None
             if not qualifier:
                 # Postgres resolves an unqualified column in the innermost
                 # block with a FROM item; two candidates would be ambiguous.
-                candidates = [s for s in current.sources.values() if s.column == column]
+                candidates = [s for s in current.sources.values() if column_of(s) == column]
                 if len(candidates) == 1:
                     return candidates[0]
                 if candidates or current.aliases:
@@ -687,6 +808,10 @@ class _Checker:
                 if anchor.anchored and not dependent.anchored:
                     dependent.anchored = True
                     changed = True
+            for dependent, peer in self.entity_edges:
+                if peer.has_entity and not dependent.has_entity:
+                    dependent.has_entity = True
+                    changed = True
 
     def _report_unanchored(self) -> None:
         for block in self.blocks.values():
@@ -695,6 +820,12 @@ class _Checker:
                 f"({source.alias}.{source.column} = $n)"
                 for source in block.sources.values()
                 if not source.anchored
+            )
+            self.violations.extend(
+                f"{source.key} (as {source.alias}) holds the records of many entities and does "
+                f"not say of which ({source.alias}.{source.entity_column} = $n)"
+                for source in block.sources.values()
+                if source.entity_column and not source.has_entity
             )
 
     # -- writes ------------------------------------------------------------
@@ -719,6 +850,9 @@ class _Checker:
                 f"{key}: the INSERT must take {tenant_column} from a $n parameter "
                 "or an anchored tenant column of its own SELECT"
             )
+        of_entity = entity_column(key)
+        if of_entity is not None and of_entity not in columns:
+            self.violations.append(f"{key}: the INSERT does not set {of_entity} explicitly")
         conflict = insert.args.get("conflict")
         if conflict is not None:
             self._check_conflict(key, tenant_column, conflict)
@@ -772,6 +906,12 @@ class _Checker:
                 f"{key}: ON CONFLICT ... DO UPDATE must name its conflict columns, "
                 f"including {tenant_column}, or update only WHERE {tenant_column} = $n"
             )
+        of_entity = entity_column(key)
+        if of_entity is not None and of_entity not in conflict_columns:
+            self.violations.append(
+                f"{key}: ON CONFLICT ... DO UPDATE must have {of_entity} among its"
+                " conflict columns, or it can change a record of another entity"
+            )
         self._check_set(None, conflict.expressions, key=key)
 
     def _update_anchored(self, key: str, tenant_column: str, conflict: exp.Expression) -> bool:
@@ -818,12 +958,19 @@ class _Checker:
             if not isinstance(assignment, exp.EQ):
                 continue
             target = assignment.this
+            self._refuse_other_entity(key, target)
             if isinstance(target, exp.Paren):
                 target = exp.Tuple(expressions=[target.this])  # SET (tenant_id) = ...
             if isinstance(target, exp.Tuple):
                 self._check_tuple_set(key, tenant_column, target, assignment.expression)
             elif _ident(target) == tenant_column:
                 self._require_param(key, tenant_column, assignment.expression)
+
+    def _refuse_other_entity(self, key: str, target: exp.Expression) -> None:
+        """A record never becomes one of another entity."""
+        names = target.expressions if isinstance(target, exp.Tuple) else [_unwrap(target)]
+        if ENTITY_COLUMNS.get(key) in [_ident(name) for name in names]:
+            self.violations.append(f"{key}: SET {ENTITY_COLUMNS[key]} moves a record")
 
     def _check_tuple_set(
         self, key: str, tenant_column: str, target: exp.Tuple, value: exp.Expression
@@ -976,9 +1123,73 @@ def _sources_of(block: _Block, items: list[exp.Expression]) -> list[_Source]:
 
 
 def _source_of(block: _Block, item: exp.Expression) -> _Source | None:
-    if isinstance(item, exp.Table) and _is_relation(item):
+    if isinstance(item, exp.Subquery) or (isinstance(item, exp.Table) and _is_relation(item)):
         return block.sources.get(item.alias_or_name.lower())
     return None
+
+
+#: What the SELECT of an entity's source may consist of.
+_SOURCE_CLAUSES = frozenset({"expressions", "from_", "where"})
+
+
+def _entity_source(item: exp.Subquery) -> tuple[exp.Table, int | None] | None:
+    """The table of ``(SELECT * FROM core.record WHERE entity_id = ...)``, if ``item`` is one.
+
+    And the ``$n`` of the tenant, when the source names it too.
+    """
+    table = _whole_table(item.this)
+    if table is None or item.args.get("joins"):
+        return None
+    given: dict[str, exp.Expression] = {}
+    for conjunct in _conjuncts(item.this.args["where"].this):
+        if not isinstance(conjunct, exp.EQ):
+            return None
+        column = _unwrap(conjunct.this)
+        if not isinstance(column, exp.Column):
+            return None
+        given[_ident(column)] = _unwrap(conjunct.expression)
+    entity = given.pop(ENTITY_COLUMNS[table_key(table)], None)
+    tenant = _param_number(given.pop(_DEFAULT_KEY, None))
+    named = _param_number(entity) is not None or isinstance(entity, exp.Literal)
+    return (table, tenant) if named and not given else None
+
+
+def _whole_table(select: exp.Expression) -> exp.Table | None:
+    """The table that a plain ``SELECT ... FROM <shared table> WHERE ...`` reads.
+
+    Every row is one of the table's, with its own ``tenant_id``: so whoever
+    compares that column outside confines the table itself.
+    """
+    if not isinstance(select, exp.Select):
+        return None
+    if {name for name, value in select.args.items() if value} != _SOURCE_CLAUSES:
+        return None
+    items = _from_expressions(select.args["from_"])
+    if (
+        _keeps_the_tenant(select.expressions)
+        and len(items) == 1
+        and isinstance(items[0], exp.Table)
+    ):
+        table = items[0]
+        return table if table_key(table) in ENTITY_COLUMNS and not table.args.get("joins") else None
+    return None
+
+
+#: What makes a row out of something else than one row of the table.
+_NOT_FROM_ONE_ROW = (exp.Query, exp.AggFunc, exp.Window, exp.UDTF, exp.Unnest, exp.Anonymous)
+
+
+def _keeps_the_tenant(selected: Sequence[exp.Expression]) -> bool:
+    """Whether a select list gives each row's own ``tenant_id``, and one row per row."""
+    if len(selected) == 1 and isinstance(selected[0], exp.Star):
+        return True
+    names = [item.alias_or_name.lower() for item in selected if not isinstance(item, exp.Star)]
+    own = [item for item in selected if isinstance(item, exp.Column) and item.name == _DEFAULT_KEY]
+    return (
+        len(own) == names.count(_DEFAULT_KEY) == 1
+        and len(names) == len(selected)
+        and not any(item.find(*_NOT_FROM_ONE_ROW) for item in selected)
+    )
 
 
 def _insert_target(insert: exp.Insert) -> exp.Expression:

@@ -34,6 +34,7 @@ import {
   type AnonymizationScope,
   type KeptRecords,
 } from "./complianceApi.js";
+import { EntitiesLeftOut } from "./EntitiesLeftOut.js";
 import { TenantAdminOnly } from "./TenantAdminOnly.js";
 
 /** Says how many saved list filters went, because whoever saved them will miss them. */
@@ -366,6 +367,7 @@ function TenantAnonymizationWizard(): JSX.Element {
             <p className="mt-2 text-sm">
               {t("compliance.anonymization.files_deleted")}
               <FilesLeft modules={run.files_left} />
+              <EntitiesLeftOut entities={run.entities_left_out} />
               <DeletedValues preview={run.preview} />
             </p>
             <div className="mt-3">
@@ -399,6 +401,7 @@ function TenantAnonymizationWizard(): JSX.Element {
                         {t("compliance.anonymization.files_deleted")}
                       </span>
                       <DeletedValues preview={run.preview} />
+                      <EntitiesLeftOut entities={run.entities_left_out} />
                       {keptCount(run.preview.entities) > 0 ? (
                         <span className="mt-2 block">
                           {t("compliance.anonymization.kept_count", {
@@ -457,6 +460,7 @@ function TenantAnonymizationWizard(): JSX.Element {
             />
             <p>
               <FilesLeft modules={(result.result as { files_left?: string[] }).files_left} />
+              <EntitiesLeftOut entities={result.result.entities_left_out} />
             </p>
           </div>
         ) : null}

@@ -20,6 +20,7 @@ from erp_core.sdk.written import (
     DateOrder,
     DecimalSign,
     csv_delimiter,
+    cut_decimals,
     is_standard_date,
     orders_of,
     read_amount,
@@ -374,6 +375,26 @@ def test_what_is_usual_in_a_language() -> None:
 )
 def test_decimal_commas_do_not_hide_the_delimiter(text: str, delimiter: str) -> None:
     assert csv_delimiter(text) == delimiter
+
+
+@pytest.mark.parametrize(
+    ("pairs", "place"),
+    [
+        ([("1234", "56")], 0),
+        ([("500", ""), (" -7", "5"), ("1234", "56 ")], 2),
+        ([("7", "5")], None),  # one digit alone is too little to ask about
+        ([("1234", "56"), ("8", "rent")], None),
+        ([("1234", "56"), ("8.25", "10")], None),
+        ([("1234", "56"), ("8", "100")], None),
+        ([("1234", "56"), ("", "10")], None),
+        ([("", ""), ("7", "")], None),
+        ([], None),
+    ],
+)
+def test_a_cut_number_is_asked_about_only_if_every_row_looks_cut(
+    pairs: list[tuple[str, str]], place: int | None
+) -> None:
+    assert cut_decimals(pairs) == place
 
 
 def test_a_single_column_keeps_its_decimal_commas() -> None:

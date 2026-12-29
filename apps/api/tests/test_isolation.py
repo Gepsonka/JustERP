@@ -53,6 +53,8 @@ from erp_core.metadata.indexes import ensure_custom_field_index
 from erp_core.storage import S3Settings
 from erp_core.testing import create_identity_user, delete_identity_user
 from fastapi import FastAPI
+from isolation_kit import Company, drop_companies, make_company
+from made_entities import DEFINITIONS, TRIP, apply, changed
 from scratch import (
     delete_node_rows,
     delete_widget_rows,
@@ -102,6 +104,29 @@ _TABLE_FOR: dict[str, tuple[str, str]] = {
 #: exercise it. The coverage test fails if a named scenario is missing, so
 #: a route can never stay "covered" by a deleted test.
 ISOLATION_SCENARIOS: dict[str, tuple[str, ...]] = {
+    # Entities made in the app; their records: test_custom_entities_isolation.py.
+    "GET /api/v1/entity-definitions": ("test_entity_definition_routes_are_tenant_scoped",),
+    "POST /api/v1/entity-definitions": ("test_entity_definition_routes_are_tenant_scoped",),
+    "GET /api/v1/entity-definitions/access": ("test_entity_definition_routes_are_tenant_scoped",),
+    "PUT /api/v1/entity-definitions/access": ("test_entity_definition_routes_are_tenant_scoped",),
+    "GET /api/v1/entity-definitions/{key}": ("test_entity_definition_routes_are_tenant_scoped",),
+    "PUT /api/v1/entity-definitions/{key}": ("test_entity_definition_routes_are_tenant_scoped",),
+    "DELETE /api/v1/entity-definitions/{key}": ("test_entity_definition_routes_are_tenant_scoped",),
+    "POST /api/v1/entity-definitions/{key}/check": (
+        "test_entity_definition_routes_are_tenant_scoped",
+    ),
+    "POST /api/v1/entity-definitions/{key}/apply": (
+        "test_entity_definition_routes_are_tenant_scoped",
+    ),
+    "POST /api/v1/entity-definitions/{key}/restore": (
+        "test_entity_definition_routes_are_tenant_scoped",
+    ),
+    "GET /api/v1/entity-definitions/{key}/versions": (
+        "test_entity_definition_routes_are_tenant_scoped",
+    ),
+    "GET /api/v1/entity-definitions/{key}/versions/{applied_version}": (
+        "test_entity_definition_routes_are_tenant_scoped",
+    ),
     "GET /api/v1/resource/{entity}": (
         "test_resource_list_returns_only_own_rows",
         "test_filters_cannot_reach_other_tenant",
@@ -370,6 +395,7 @@ ISOLATION_ALLOWLIST: dict[str, str] = {
     "GET /health": "liveness probe: no auth, no tenant data",
     "GET /docs": "ReDoc page: no auth, no tenant data",
     "GET /openapi.json": "OpenAPI schema: route shapes only, no tenant data",
+    "GET /api/v1/entity-definitions/schema": "the rules of a definition, the same for everybody",
     "GET /api/v1/me": "returns only the caller's own identity (see test below)",
     "GET /api/v1/session/tenants": (
         "returns only the caller's own memberships (id/name/slug), like /me"
@@ -1311,6 +1337,54 @@ async def test_deleted_custom_field_values_are_tenant_scoped(seed: dict[str, Any
         "clearing": False,
         "personal_data": True,
     }
+
+
+async def test_entity_definition_routes_are_tenant_scoped() -> None:
+    """A finds nothing of an entity B made, and may make one of the same name (#564)."""
+    admin = await _admin()
+    companies: list[Company] = []
+    try:
+        a = await make_company(admin, "A", ["crm"])
+        companies.append(a)
+        b = await make_company(admin, "B", ["crm"], a.user_id)
+        companies.append(b)
+        await apply(b, TRIP)
+        await apply(b, changed(TRIP, label="B's trip"))
+        theirs = f"{DEFINITIONS}/custom.Trip"
+        body = {"definition": changed(TRIP, label="Mine"), "permissions": []}
+        version = {"version": 2}
+
+        async def attacks() -> list[int]:
+            answers = [
+                await a.send("GET", theirs),
+                await a.send("GET", f"{theirs}/versions"),
+                await a.send("GET", f"{theirs}/versions/1"),
+                await a.send("PUT", theirs, json={**body, **version}),
+                await a.send("DELETE", theirs, params=version),
+                await a.send("POST", f"{theirs}/check"),
+                await a.send("POST", f"{theirs}/apply", json=version),
+                await a.send(
+                    "POST", f"{theirs}/restore", json={"version": 0, "applied_version": 1}
+                ),
+            ]
+            return [answer.status_code for answer in answers]
+
+        held = await b.ok("GET", theirs), await b.ok("GET", f"{theirs}/versions")
+        assert await attacks() == [404] * 8
+        assert (await a.ok("GET", DEFINITIONS))["items"] == []
+        # The same requests work for B, so the refusals are about the company.
+        assert (await b.ok("POST", f"{theirs}/check"))["problems"] == []
+
+        await b.ok("PUT", f"{DEFINITIONS}/access", json={"roles": ["Director"]})
+        assert (await a.ok("GET", f"{DEFINITIONS}/access"))["roles"] == []
+        await a.ok("PUT", f"{DEFINITIONS}/access", json={"roles": ["Stock Manager"]})
+        assert (await b.ok("GET", f"{DEFINITIONS}/access"))["roles"] == ["Director"]
+
+        await a.ok("POST", DEFINITIONS, json=body)
+        assert (await b.ok("GET", theirs), await b.ok("GET", f"{theirs}/versions")) == held
+    finally:
+        await drop_companies(admin, companies)
+        await admin.close()
 
 
 async def test_layout_routes_are_tenant_scoped(seed: dict[str, Any]) -> None:

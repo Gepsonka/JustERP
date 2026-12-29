@@ -23,6 +23,7 @@ from typing import Annotated, Any, Final
 from uuid import UUID
 
 from erp_core import errors
+from erp_core.custom_entities.names import is_custom
 from erp_core.custom_values import default_problem
 from erp_core.data import NOW, In, delete, delete_where, insert, update
 from erp_core.deps import CurrentContext, TransactionContext
@@ -73,7 +74,9 @@ _ADMIN_ROLE: Final = "Tenant Admin"
 _FIELD_NAME: Final = re.compile(r"^[a-z][a-z0-9_]{1,40}$")
 
 #: Field types supported for tenant custom fields in this ticket.
-_CUSTOM_TYPES: Final = frozenset({"data", "text", "int", "decimal", "check", "date", "select"})
+_CUSTOM_TYPES: Final = frozenset(
+    {"data", "text", "int", "decimal", "check", "date", "select", "link"}
+)
 
 _CUSTOMIZATION_KIND: Final = "custom_field"
 
@@ -99,6 +102,8 @@ class CustomFieldCreate(BaseModel):
     type: str
     label: str
     options: list[str] | None = None
+    #: The entity a link points to, shipped or made in the app.
+    target: str | None = None
     required: bool = False
     in_list_view: bool = False
     in_filter: bool | None = None
@@ -160,6 +165,8 @@ class CustomFieldResponse(BaseModel):
     type: str
     label: str
     options: list[str] | None = None
+    #: The entity a link points to.
+    target: str | None = None
     required: bool = False
     in_list_view: bool = False
     in_filter: bool = False
@@ -262,6 +269,28 @@ def _check_type(field_type: Any) -> str:
     return field_type
 
 
+async def _check_target(
+    field_type: str, target: str | None, ctx: CurrentContext, tx: TransactionContext
+) -> str | None:
+    """The entity a link field points to: one with documents of its own, that the caller reads."""
+    if field_type != "link":
+        if target is not None:
+            raise _field_error("target", "only link fields have a target")
+        return None
+    if target is None:
+        raise _field_error("target", "link fields need the entity they point to")
+    try:
+        document, _etag = await get_compiled_entity(
+            tx, tenant_id=UUID(ctx.tenant_id), entity_key=target
+        )
+        await _require_read(target, ctx, tx)
+    except (errors.NotFound, errors.PermissionDenied) as exc:
+        raise _field_error("target", f"there is no entity {target!r} to link to") from exc
+    if document.is_child or document.singleton:
+        raise _field_error("target", f"{target!r} has no documents to link to")
+    return target
+
+
 def _choices_key(options: dict[str, Any]) -> str:
     """Where ``options`` has the choices; a file may call them ``options`` too."""
     return "options" if "options" in options and "choices" not in options else "choices"
@@ -283,6 +312,7 @@ def _payload_to_response(payload: dict[str, Any], *, orphaned: bool = False) -> 
         type=str(payload.get("type")),
         label=str(payload.get("label") or payload.get("name")),
         options=choices,
+        target=payload.get("target"),
         required=bool(payload.get("required", False)),
         in_list_view=bool(payload.get("in_list_view", False)),
         in_filter=bool(payload.get("in_filter", False)),
@@ -309,6 +339,8 @@ def _response_to_payload(
         "in_filter": response.in_filter,
         "personal_data": response.personal_data,
     }
+    if response.target is not None:
+        payload["target"] = response.target
     if response.help_text is not None:
         payload["description"] = response.help_text
     if response.default is not None:
@@ -381,6 +413,18 @@ async def _compiled_for_customization(
             field_errors=[{"field": "entity", "message": "child entities cannot be customized"}],
         )
     return document
+
+
+def _refuse_made_entity(entity: str) -> None:
+    """An entity made in the app has one definition: it is changed there, not on top of it."""
+    if is_custom(entity):
+        message = f"{entity} was made in the app: change its definition instead"
+        raise errors.ValidationError(
+            message,
+            field_errors=[{"field": "entity", "message": message}],
+            code="change_the_definition",
+            params={"entity": entity},
+        )
 
 
 async def _sound_documents(
@@ -476,6 +520,7 @@ async def create_custom_field(
     ``details.old_values``) until they are cleared.
     """
     await _require_admin(entity, ctx, tx)
+    _refuse_made_entity(entity)
     document = await _compiled_for_customization(entity, ctx, tx, rows=True)
     existing = {field.name for field in document.fields}
     name = _check_name(body.name, existing=existing, row=document.is_child)
@@ -489,6 +534,7 @@ async def create_custom_field(
         type=field_type,
         label=label,
         options=options,
+        target=await _check_target(field_type, body.target, ctx, tx),
         required=bool(body.required),
         in_list_view=in_list_view,
         in_filter=in_filter,
@@ -664,6 +710,7 @@ async def count_custom_field_values(
 ) -> CustomFieldValuesResponse:
     """How many records have a value, for a field that exists or was deleted."""
     await _require_admin(entity, ctx, tx)
+    _refuse_made_entity(entity)
     await _compiled_for_customization(entity, ctx, tx, rows=True)
     return _values_response(
         await old_values(
@@ -696,6 +743,7 @@ async def clear_custom_field_values(
     background: the answer says how many records are left.
     """
     await _require_admin(entity, ctx, tx)
+    _refuse_made_entity(entity)
     document = await _compiled_for_customization(entity, ctx, tx, rows=True)
     if any(field.name == field_name for field in document.fields):
         refuse_existing(entity, field_name)
@@ -1151,6 +1199,7 @@ async def create_view_patch(
 ) -> ViewPatchResponse:
     """Validate ops against the compiled layout, then store them as one row."""
     await _require_admin(entity, ctx, tx)
+    _refuse_made_entity(entity)
     view_key = _view_key(entity, body.view)
     document = await _compiled_view(entity, view_key, ctx, tx)
     existing = await tx.connection.fetch(
@@ -1276,6 +1325,7 @@ async def create_property_override(
 ) -> PropertyOverrideResponse:
     """Tighten-only: validated against the registry and the module's base value."""
     await _require_admin(entity, ctx, tx)
+    _refuse_made_entity(entity)
     document = await _compiled_for_customization(entity, ctx, tx)
     field = _compiled_field(document, body.field, source=f"override on {entity!r}")
     prop = _check_overridable(body.property)
@@ -1424,6 +1474,7 @@ async def preview_customization(
 ) -> dict[str, Any]:
     """Dry-run the change against the compiled metadata; nothing is persisted."""
     await _require_admin(entity, ctx, tx)
+    _refuse_made_entity(entity)
     if body.kind == _VIEW_PATCH_KIND:
         if body.view is None or body.operations is None:
             raise _field_error("kind", "view_patch preview needs 'view' and 'operations'")
@@ -1948,6 +1999,7 @@ async def put_workflow(
 ) -> WorkflowResponse:
     """Validate (shape, ceiling, preview) then upsert the single workflow row."""
     await _require_admin(entity, ctx, tx)
+    _refuse_made_entity(entity)
     document = await _compiled_for_customization(entity, ctx, tx)
     base = await _fetch_module_workflow(entity, tx)
     candidate: dict[str, Any] = {

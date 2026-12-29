@@ -173,6 +173,7 @@ def _export_params(body: ExportCreate) -> dict[str, Any]:
             "Full exports take no entity or document_id",
             field_errors=[{"field": "scope", "message": "a full export covers the tenant"}],
         )
+    common.refuse_made_entity(body.entity or "")
     return {
         "entity": body.entity,
         "document_id": str(body.document_id) if body.document_id is not None else None,
@@ -574,6 +575,7 @@ async def preview_anonymization(
         **stored,
         "record": await describe_record(engine, scope),
         "files_left": await files_left(engine),
+        "entities_left_out": await common.entities_left_out(engine),
         "modules_off": await modules_off(engine),
     }
 

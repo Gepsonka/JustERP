@@ -30,6 +30,9 @@ metadata plus the stored blobs, and a manifest.
   the tenant's audit rows (same exclusions apply); `attachments.ndjson` carries
   finalized-attachment metadata (never storage keys) with the blobs
   under `attachments/files/`.
+- **Record types your company made.** The records of
+  [your own entities](../api/own-entities.md) are not in an export yet. The page, `manifest.json`
+  (`entities_left_out`) and `README.txt` name them.
 - **Customizations.** `meta/config-as-code.json` holds tenant
   customizations (custom fields, layouts, themes, workflows, string
   overrides) in the config-as-code format — only when the
@@ -140,7 +143,8 @@ The number of rows you confirm does not include them.
 invoices that finished runs left, with the years that are set on that day. It also finds
 invoices that were amended and issued after the run. If the run was asked to delete
 attachments, those of the invoice go now too. The run's result lists what was done
-(`erased_later`), and `anonymization_log` has a row for it. Like every run, the job also
+(`erased_later`), and `anonymization_log` has a row for it. Record types that your company made
+since the run are added to those that the result names as left out. Like every run, the job also
 deletes the export and report files of the tenant. In a
 [suspended company](../deployment/suspending-a-company.md) it waits until the company is reopened.
 
@@ -290,6 +294,8 @@ fails, nothing else has changed: preview and execute it again.
 What anonymization does **not** touch — these are real copies of
 personal data, review them by hand when a data subject asks:
 
+- the records of [your own entities](../api/own-entities.md), which exports and
+  anonymization do not reach yet. The preview, the result and every export name them,
 - earlier compliance exports until retention deletes them (the S3 ZIP
   and the inline `export_job.result_data` payload),
 - audit rows outside the executed scope (only in-scope documents are

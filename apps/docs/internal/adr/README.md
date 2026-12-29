@@ -23,6 +23,7 @@ decision, alternatives, consequences, open questions.
 | [0013](0013-generated-module-schemas.md)        | Module schemas generated from entity metadata; Alembic writes SQL files, our runner applies them |
 | [0014](0014-service-account-scopes.md)          | Service accounts are authorised by scopes, bounded by the people who answer for them             |
 | [0015](0015-definitions-in-python.md)           | Entities and tables are Python classes that only describe, with a lossless JSON form             |
+| [0016](0016-entities-made-in-the-app.md)        | Records of entities made in the app share one table, partitioned by company, with typed copies   |
 
 ## Still open (see `ARCHITECTURE.md` §27)
 

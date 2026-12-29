@@ -10,6 +10,7 @@ from uuid import UUID
 
 import asyncpg
 from erp_core import errors
+from erp_core.custom_entities.links import linking_entity
 from erp_core.data import NOW, Increment, delete, insert, update
 from erp_core.engine import EngineHandle
 from erp_core.hooks import HookEvent
@@ -274,7 +275,7 @@ async def _move_document(
     if guarded is None:
         raise errors.NotFound(f"Unknown {entity_key} document {document_id}")
     field_names = set(bundle.spec.writable) | set(bundle.spec.read_only)
-    unique_columns = await _unique_index_columns(engine.tx.connection, bundle.schema, bundle.table)
+    unique_columns = await _unique_index_columns(engine.tx.connection, bundle)
     move = WorkflowMove(engine.tenant_id, entity_key, document_id, docstatus, state)
     try:
         with workflow_move(move) if bundle.entity.workflow else nullcontext():
@@ -344,7 +345,7 @@ async def _run_plain_action(
             engine.tx.connection,
             CHANGE_LOG,
             {
-                "entity": bundle.entity.table,
+                "entity": bundle.entity.audit_name,
                 "document_id": document_id,
                 "action": "workflow_skip",
                 "diff": json.dumps(
@@ -633,7 +634,7 @@ async def amend_document(
             row_values[name] = _bind_value(stored_columns[name])
     row_values["custom"] = json.dumps(stored_custom, default=_json_default)
     field_names = set(spec.writable) | set(spec.read_only)
-    unique_columns = await _unique_index_columns(engine.tx.connection, bundle.schema, bundle.table)
+    unique_columns = await _unique_index_columns(engine.tx.connection, bundle)
     try:
         row = await insert(engine.tx.connection, entity_table(bundle), row_values)
     except asyncpg.PostgresError as exc:
@@ -669,6 +670,12 @@ async def amend_document(
         },
     )
     return await read_document(engine, entity_key, amended_id)
+
+
+def _still_linked(entity_key: str, current: Mapping[str, Any]) -> errors.ConflictError:
+    return errors.ConflictError(
+        f"{entity_key} {current['name']} cannot be deleted: other records still link to it"
+    )
 
 
 async def delete_document(
@@ -710,6 +717,14 @@ async def delete_document(
             engine, bundle, entity_key, document_id, expected=expected, for_delete=True
         )
         await hooks.dispatch(entity_key, "before_delete", doc, ctx, controller=controller)
+        # Links without a foreign key; the others are refused by the database below.
+        if await linking_entity(
+            engine.tx.connection,
+            tenant_id=engine.tenant_id,
+            entity_key=entity_key,
+            record_id=document_id,
+        ):
+            raise _still_linked(entity_key, current)
         try:
             for child_key in bundle.spec.child_targets.values():
                 child_bundle = await _child_request(engine, child_key)
@@ -723,9 +738,7 @@ async def delete_document(
         except (asyncpg.ForeignKeyViolationError, asyncpg.RestrictViolationError) as exc:
             # A link with `on_delete: restrict` (the default) still points here,
             # or a hand-written key at one of the child rows.
-            raise errors.ConflictError(
-                f"{entity_key} {current['name']} cannot be deleted: other records still link to it"
-            ) from exc
+            raise _still_linked(entity_key, current) from exc
         except asyncpg.PostgresError as exc:
             reraise_db_error(entity_key, exc, unique_columns={}, field_names=set())
         if deleted is None:

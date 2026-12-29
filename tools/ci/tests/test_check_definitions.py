@@ -55,4 +55,6 @@ def test_a_field_that_lost_its_indentation_is_refused(tmp_path: Path) -> None:
     _write(tmp_path, "thing.py", f"{GOOD}\nDUE = Data()\nshared = 3\n")
     _write(tmp_path, "other.py", "from .thing import shared\n")
     [message] = scan(tmp_path)
-    assert message.startswith("modules/shop/src/erp_shop/definitions/thing.py:11: 'DUE' is not")
+    assert message.startswith(
+        "modules/shop/src/erp_shop/definitions/thing.py:11: no definition file uses 'DUE'"
+    )

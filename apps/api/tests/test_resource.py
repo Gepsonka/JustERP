@@ -868,7 +868,7 @@ def test_parse_order_by_rejects_hostile_column() -> None:
     )
     spec = WriteSpec(entity)
     for hostile in ('a"b', "a b", "a;drop"):
-        spec.column_fields.append(hostile)
+        spec.selectable |= {hostile}
         spec.field_types[hostile] = "text"
         with pytest.raises(IntegrationError):
             _parse_order_by(spec, hostile)

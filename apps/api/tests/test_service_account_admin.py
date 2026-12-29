@@ -25,6 +25,7 @@ from account_world import (
     AccountWorld,
     account_world,
 )
+from erp_core.custom_entities.names import BUILDER
 from erp_core.data import TenantConnection
 from erp_core.db import EngineTransaction
 from erp_core.deps import RequestContext
@@ -277,7 +278,7 @@ async def test_the_list_of_record_types_takes_a_few_queries(world: AccountWorld)
     assert len(before) > 20
     count, again = await ask()
     assert again == before
-    assert count <= 10, count
+    assert count <= 11, count
     # A change to one type costs that one type.
     await world.admin.execute(
         "INSERT INTO meta.customization (tenant_id, target, kind, payload)"
@@ -296,7 +297,8 @@ async def test_the_list_of_record_types_takes_a_few_queries(world: AccountWorld)
         assert count < changed <= count + 20
         assert levels[ORDER].field_levels == before[ORDER].field_levels
         tx = EngineTransaction(cast("Any", world.admin), tenant_id=world.tenant_id)
-        many = await get_compiled_entities(tx, tenant_id=world.tenant_id, entity_keys=list(before))
+        types = [key for key in before if key != BUILDER]  # a right without records
+        many = await get_compiled_entities(tx, tenant_id=world.tenant_id, entity_keys=types)
         for key, entity in many.items():
             alone, _ = await get_compiled_entity(tx, tenant_id=world.tenant_id, entity_key=key)
             assert entity is alone  # from the same place in the cache

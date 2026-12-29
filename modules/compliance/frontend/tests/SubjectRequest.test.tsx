@@ -26,7 +26,7 @@ describe("SubjectRequest", () => {
     const calls = mockApi((url) => {
       if (url === "/api/v1/m/compliance/exports") return { id: "job-9", status: "queued" };
       if (url === "/api/v1/m/compliance/exports/job-9/run") {
-        return { id: "job-9", status: "done" };
+        return { id: "job-9", status: "done", manifest: {} };
       }
       return 404;
     });
@@ -61,7 +61,7 @@ describe("SubjectRequest", () => {
   it("forgets the finished export when the record or the tenant changes", async () => {
     mockApi((url) => {
       if (url === "/api/v1/m/compliance/exports") return { id: "job-9", status: "queued" };
-      return { id: "job-9", status: "done" };
+      return { id: "job-9", status: "done", manifest: {} };
     });
     renderSubject(<SubjectRequest />);
     const fill = async (id: string): Promise<void> => {
@@ -88,7 +88,7 @@ describe("SubjectRequest", () => {
     const calls = mockApi((url) => {
       if (url === "/api/v1/m/compliance/exports") return { id: "job-9", status: "queued" };
       if (url === "/api/v1/m/compliance/exports/job-9/run") {
-        return { id: "job-9", status: "done" };
+        return { id: "job-9", status: "done", manifest: {} };
       }
       if (url === "/api/v1/m/compliance/exports/job-9/download") {
         return new Response('{"format":"justerp-subject-export"}', {
@@ -138,6 +138,7 @@ describe("SubjectRequest", () => {
       Response.json({
         id: "job-9",
         status: "done",
+        manifest: {},
         record: { id: "doc-1", name: "P-1", title: "Dora" },
       });
     const asked: string[] = [];

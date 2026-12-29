@@ -105,7 +105,7 @@ def unused_names(files: Mapping[str, Names]) -> list[tuple[str, int, str]]:
     """
     borrowed = frozenset[tuple[str, str]]().union(*(names.borrowed for names in files.values()))
     return [
-        (file, line, f"{name!r} is not used; indent it if it belongs to a class")
+        (file, line, f"no definition file uses {name!r}; indent it if it belongs to a class")
         for file, names in files.items()
         for name, line in names.values.items()
         if name not in names.used and (file, name) not in borrowed

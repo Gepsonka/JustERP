@@ -39,9 +39,10 @@ class BankStatementLine(Entity):
         currency_field="currency_code",
         column=Stored(default=0),
     )
-    # a hook computes it for a manual line
+    # read-only, so not `required`: a write hook computes it for a manual line. With
+    # another one, a line that has a payment could be paid again.
     fingerprint = Data(
-        server_default=True,
+        read_only=True,
         column=Stored(nullable=False),
         description="Stable hash of the statement row (import idempotency)",
     )

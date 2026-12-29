@@ -63,7 +63,8 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.engine.interfaces import Dialect
-from sqlalchemy.sql.elements import ColumnElement
+from sqlalchemy.sql.elements import ColumnClause, ColumnElement
+from sqlalchemy.sql.selectable import FromClause
 
 from erp_core.custom_values import custom_value
 from erp_core.errors import ValidationError
@@ -159,12 +160,16 @@ class TreeScope:
     every identifier it carries is engine-controlled. ``FilterField.tree``
     carries it for the tree's parent link field only; any other field
     with a tree operator fails with a 400 naming the field.
+
+    ``rows`` is the statement that gives the entity's rows where the table has
+    those of others too (:class:`~erp_core.custom_entities.source.RecordSource`).
     """
 
     schema: str
     table: str
     parent_column: str
     max_depth: int = DEFAULT_TREE_MAX_DEPTH
+    rows: str | None = None
 
     def __post_init__(self) -> None:
         _check_identifier("schema", self.schema)
@@ -182,7 +187,11 @@ class TreeScope:
 
 
 def tree_scope_for_table(
-    table: str, *, parent: str, max_depth: int = DEFAULT_TREE_MAX_DEPTH
+    table: str,
+    *,
+    parent: str,
+    max_depth: int = DEFAULT_TREE_MAX_DEPTH,
+    rows: str | None = None,
 ) -> TreeScope:
     """Build the request-time :class:`TreeScope` for a tree entity (issue #263).
 
@@ -194,7 +203,9 @@ def tree_scope_for_table(
     schema, dot, name = table.partition(".")
     if not dot or not schema or not name:
         raise ValueError(f"invalid entity table {table!r}: expected 'schema.table'")
-    return TreeScope(schema=schema, table=name, parent_column=parent, max_depth=max_depth)
+    return TreeScope(
+        schema=schema, table=name, parent_column=parent, max_depth=max_depth, rows=rows
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -477,14 +488,17 @@ def _tree_cte(
     """
     if direction not in ("descendants", "ancestors"):
         raise ValueError(f"tree direction must be descendants or ancestors, got {direction!r}")
-    scan = sa.table(
-        scope.table,
+    columns: list[ColumnClause[Any]] = [
         sa.column("id", sa.Uuid),
         sa.column(scope.parent_column, sa.Uuid),
         sa.column("tenant_id", sa.Uuid),
         sa.column("deleted_at"),
-        schema=scope.schema,
-    ).alias("tree_scan")
+    ]
+    scan: FromClause = (
+        sa.table(scope.table, *columns, schema=scope.schema).alias("tree_scan")
+        if scope.rows is None
+        else sa.text(scope.rows).columns(*columns).subquery("tree_scan")
+    )
     anchor = (
         sa.select(
             scan.c.id.label("id"),
@@ -585,7 +599,8 @@ def _compile_tree(
     # a constant TRUE whenever the CTE is non-empty. The caller always
     # queries the unaliased base table (tree operators never compile under
     # a dot-path alias), so the qualified name resolves to the outer row.
-    outer_id: ColumnElement[Any] = sa.literal_column(f'"{scope.schema}"."{scope.table}"."id"')
+    outer = f'"{scope.table}"' if scope.rows is not None else f'"{scope.schema}"."{scope.table}"'
+    outer_id: ColumnElement[Any] = sa.literal_column(f'{outer}."id"')
     match: ColumnElement[bool] = cte.c.id == outer_id
     if not include_self:
         match = sa.and_(match, cte.c.id != root_id)

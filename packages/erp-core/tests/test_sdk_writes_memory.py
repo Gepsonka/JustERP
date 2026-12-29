@@ -19,6 +19,7 @@ import asyncpg
 import pytest
 from erp_core import queue as job_queue
 from erp_core import sdk
+from erp_core.custom_entities.copies import Copy, _CopyOf
 from erp_core.data import Expr, JsonbWithout, Predicate, publish
 from erp_core.hooks import HOOK_EVENTS
 from erp_core.kernel import directory
@@ -77,8 +78,9 @@ def test_sdk_version_announces_the_write_api() -> None:
     # ``erp_core.sdk.written`` and ``files.plain_cell``, 1.25.0
     # ``erp_core.definitions``, 1.26.0 ``erp_core.time_zones``, 1.27.0
     # ``forget_copies``, ``keeps_copies``, ``record_name`` and ``ANY_RECORD``,
-    # 1.30.0 ``enqueue_job``.
-    assert sdk.SDK_VERSION == "1.30.0"
+    # 1.28.0 ``query.qualified`` of an entity made in the app is a query in brackets,
+    # 1.30.0 ``enqueue_job``, 1.31.0 ``delete_document``.
+    assert sdk.SDK_VERSION == "1.31.0"
     assert callable(sdk.query.amount_currency)
     assert callable(sdk.query.places_sql)
     assert list(inspect.signature(sdk.query.row_to_document).parameters) == ["row", "spec"]
@@ -473,6 +475,7 @@ _SAMPLES: dict[str, object] = {
     "Column": sdk.Column("qty"),
     "Append": sdk.Append("x"),
     "Coalesce": sdk.Coalesce(sdk.NOW),
+    "_CopyOf": _CopyOf(Copy("number_1", "qty", "decimal", True), 1),  # the kernel's own
     "Like": sdk.Like("a%"),
     "Lt": sdk.Lt(sdk.Column("qty")),
     "Ne": sdk.Ne(None),

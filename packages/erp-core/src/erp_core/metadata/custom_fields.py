@@ -32,7 +32,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any, Final, NoReturn
 from uuid import UUID
@@ -40,6 +40,7 @@ from uuid import UUID
 import asyncpg
 
 from erp_core import errors, queue
+from erp_core.custom_entities.applied import applied_entity
 from erp_core.data.writes import (
     NOW,
     In,
@@ -221,7 +222,8 @@ async def live_custom_fields(
 
     A stored value under any other name belongs to a deleted field, and so does
     one in the history that is older than the field of its name. ``None`` is a
-    field of a module, which was there from the start.
+    field of a module, or of the entity a company made, which was there from the
+    start.
     """
     rows = await connection.fetch(
         "SELECT fieldname AS name, NULL::timestamptz AS since FROM meta.field"
@@ -231,7 +233,11 @@ async def live_custom_fields(
         tenant_id,
         entity_key,
     )
-    return {str(row["name"]): row["since"] for row in rows}
+    live = {str(row["name"]): row["since"] for row in rows}
+    made = await applied_entity(connection, tenant_id=tenant_id, key=entity_key)
+    if made is not None:
+        live |= {str(field["name"]): None for field in made.fields}
+    return live
 
 
 async def old_values(
@@ -293,6 +299,9 @@ async def check_new_field(
     old = _old_values(await field.records(), row)
     if old.records and (old.clearing or old.fieldtype != fieldtype):
         _refuse(name, old)
+    if old.records and fieldtype == "link":
+        # They may point to records of another entity.
+        _refuse(name, replace(old, fieldtype=None))
     await field.forget(row)
     return old.records > 0 and old.personal_data
 
@@ -534,7 +543,9 @@ async def _with_free_parents(field: _Name, rows: Sequence[Any]) -> list[UUID]:
     wanted: dict[str, list[Any]] = {}
     for row in rows:
         wanted.setdefault(str(row["parent_field"]), []).append(row)
-    tables = await parent_tables(connection, field.entity_key, sorted(wanted))
+    tables = await parent_tables(
+        connection, field.entity_key, sorted(wanted), tenant_id=field.tenant_id
+    )
     ids: list[UUID] = []
     for parent_field, items in sorted(wanted.items()):
         parents = {item["parent_id"] for item in items}

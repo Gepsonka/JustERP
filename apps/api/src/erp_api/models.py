@@ -11,17 +11,25 @@ change transparently builds a new model.
 
 from __future__ import annotations
 
-from collections import OrderedDict
 from collections.abc import Mapping
-from datetime import date, datetime, time
+from datetime import UTC, date, datetime, time
 from decimal import Decimal
-from threading import Lock
 from typing import Annotated, Any, Final, Literal
 from uuid import UUID
 
-from erp_core.filters import TreeScope, tree_scope_for_table
+from erp_core.custom_entities.source import RecordSource
+from erp_core.filters import TreeScope
+from erp_core.kernel.schema.field_types import UNSTORED_TYPES
 from erp_core.metadata.compiler import CompiledEntity, CompiledField
-from pydantic import BeforeValidator, ConfigDict, Field, create_model
+from erp_core.weighted_cache import WeightedCache
+from pydantic import (
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    TypeAdapter,
+    ValidationError,
+    create_model,
+)
 
 __all__ = [
     "READABLE_STANDARD_FIELDS",
@@ -74,9 +82,10 @@ _TEXT_TYPES: frozenset[str] = frozenset(
 )
 _DECIMAL_TYPES: frozenset[str] = frozenset({"decimal", "currency", "percent", "quantity"})
 
-_MODEL_CACHE_MAX_SIZE = 256
-_model_cache: OrderedDict[tuple[str, str, str], WriteSpec] = OrderedDict()
-_model_cache_lock = Lock()
+#: What the write specs may weigh together: fields and choices, which is what the
+#: validators behind them grow with.
+_MODEL_CACHE_WEIGHT: Final = 40_000
+_model_cache: WeightedCache[tuple[str, str, str], WriteSpec] = WeightedCache(_MODEL_CACHE_WEIGHT)
 
 
 def _bare_id(value: Any) -> Any:
@@ -146,6 +155,36 @@ def python_type_for(field: CompiledField) -> Any:
     return Any
 
 
+def _stored_default(field: CompiledField) -> Any:
+    """The default as a sent value would arrive.
+
+    A column's type makes the two alike. JSON does not: ``19.99`` beside
+    ``"19.99"``, and a moment without its offset.
+    """
+    default: Any = field.default
+    if default is None or field.storage != "custom":
+        return default
+    if field.type in _DECIMAL_TYPES and isinstance(default, int | float):
+        return Decimal(str(default))
+    if field.type == "datetime" and isinstance(default, str):
+        return datetime.fromisoformat(default)
+    return default
+
+
+def _fixed_default(field: CompiledField) -> Any:
+    """The default of a read-only custom field, read as the write model reads a sent value.
+
+    One that no longer fits (a choice that was removed) stays as it is.
+    """
+    try:
+        value = TypeAdapter(python_type_for(field)).validate_python(_stored_default(field))
+    except ValidationError:
+        return field.default
+    if isinstance(value, datetime):
+        return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+    return value
+
+
 class WriteSpec:
     """Everything the resource routes need to accept and store one entity."""
 
@@ -160,6 +199,15 @@ class WriteSpec:
         self.read_only: set[str] = set(STANDARD_COLUMNS)
         self.column_fields: list[str] = []
         self.custom_fields: list[str] = []
+        #: Where the records of an entity made in the app are read from (ADR 0016).
+        self.source: RecordSource | None = entity.source
+        #: Stored fields that conditions and sorting find as a column of what the
+        #: statement reads from. The value itself may still be in ``custom``.
+        self.selectable: frozenset[str] = frozenset(
+            item.name
+            for item in entity.fields
+            if item.type not in UNSTORED_TYPES and entity.is_selectable(item)
+        )
         self.allow_on_submit: set[str] = set()
         self.required: set[str] = set()
         #: ``table`` field name -> child entity key. Read-only tables stay
@@ -235,21 +283,16 @@ class WriteSpec:
                 # storage like a writable field so reads select it; skip the
                 # write model so creates and patches keep rejecting it.
                 self.read_only.add(item.name)
-                if item.storage == "custom":
-                    self.custom_fields.append(item.name)
-                    if item.default is not None:
-                        self.fixed_defaults[item.name] = item.default
-                else:
-                    self.column_fields.append(item.name)
-                    if item.in_list_view:
-                        self.in_list_view.add(item.name)
+                self._store(item)
+                if item.storage == "custom" and item.default is not None:
+                    self.fixed_defaults[item.name] = _fixed_default(item)
                 continue
             if item.allow_on_submit:
                 self.allow_on_submit.add(item.name)
             annotation = python_type_for(item)
             if item.required:
                 self.required.add(item.name)
-            default = item.default if item.default is not None else None
+            default = _stored_default(item)
             if item.required and default is None:
                 definitions[item.name] = (annotation, Field())
             elif item.storage == "custom" and default is not None:
@@ -261,12 +304,7 @@ class WriteSpec:
                 )
             else:
                 definitions[item.name] = (annotation, Field(default=default))
-            if item.storage == "custom":
-                self.custom_fields.append(item.name)
-            else:
-                self.column_fields.append(item.name)
-                if item.in_list_view:
-                    self.in_list_view.add(item.name)
+            self._store(item)
         self.model = create_model(
             f"{entity.key.replace('.', '_')}Write",
             __config__=ConfigDict(extra="forbid"),
@@ -306,15 +344,13 @@ class WriteSpec:
         #: Tree walk scope for ``descendant_of``/``ancestor_of`` (issue
         #: #263): set when the compiled entity declares ``tree``, so the
         #: parent link field filters through the recursive CTE.
-        self.tree_scope: TreeScope | None = (
-            tree_scope_for_table(
-                entity.table,
-                parent=entity.tree.parent,
-                max_depth=entity.tree.max_depth,
-            )
-            if entity.tree is not None
-            else None
-        )
+        self.tree_scope: TreeScope | None = entity.tree_scope
+
+    def _store(self, item: CompiledField) -> None:
+        """Note where a stored field's value is."""
+        (self.custom_fields if item.storage == "custom" else self.column_fields).append(item.name)
+        if item.in_list_view and item.name in self.selectable:
+            self.in_list_view.add(item.name)
 
     def split_storage(self, values: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
         """Split validated values into ``(column_values, custom_values)``.
@@ -339,17 +375,11 @@ class WriteSpec:
 def get_write_spec(tenant_id: str, entity_key: str, entity: CompiledEntity, etag: str) -> WriteSpec:
     """Return the cached write spec for one tenant, entity and metadata state."""
     cache_key = (tenant_id, entity_key, etag)
-    with _model_cache_lock:
-        cached = _model_cache.get(cache_key)
-        if cached is not None:
-            _model_cache.move_to_end(cache_key)
-            return cached
+    if (cached := _model_cache.get(cache_key)) is not None:
+        return cached
     spec = WriteSpec(entity)
-    with _model_cache_lock:
-        _model_cache[cache_key] = spec
-        _model_cache.move_to_end(cache_key)
-        while len(_model_cache) > _MODEL_CACHE_MAX_SIZE:
-            _model_cache.popitem(last=False)
+    choices = sum(len(_select_choices(item) or ()) for item in entity.fields)
+    _model_cache.put(cache_key, spec, len(entity.fields) + choices)
     return spec
 
 

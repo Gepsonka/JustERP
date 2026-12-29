@@ -17,6 +17,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
+from erp_core.data.pages import EVERYTHING, PagePart, Reached, page_sql
 from erp_core.sdk.backend import AmountCurrency, ReadSpec, SortPlan, WriteSpec, engine_backend
 
 if TYPE_CHECKING:
@@ -29,8 +30,11 @@ if TYPE_CHECKING:
     from erp_core.permissions import PermissionBundle
 
 __all__ = [
+    "EVERYTHING",
     "OTHER_KEY",
     "AmountCurrency",
+    "PagePart",
+    "Reached",
     "aggregate_sql",
     "amount_currency",
     "check_identifier",
@@ -39,6 +43,7 @@ __all__ = [
     "filter_fields",
     "link_labels",
     "offset_placeholders",
+    "page_sql",
     "places_sql",
     "qualified",
     "read_spec",
@@ -89,7 +94,11 @@ def split_table(table: str) -> tuple[str, str]:
 
 
 def qualified(spec: ReadSpec) -> str:
-    """Quoted ``"schema"."table"`` of a read spec."""
+    """What a statement reads a read spec's records ``FROM``; an alias may follow.
+
+    The quoted ``"schema"."table"``, or a query in brackets for an entity made in
+    the app. Name columns alone or by an alias, never by the table.
+    """
     return engine_backend().qualified(spec)
 
 

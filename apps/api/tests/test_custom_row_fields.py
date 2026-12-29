@@ -548,6 +548,20 @@ async def test_amending_copies_the_document_and_brings_no_default(
     assert amended["origin"] == "first"
 
 
+async def test_a_row_that_links_to_its_own_document_goes_with_it(gauge: dict[str, Any]) -> None:
+    app = _admin_app(gauge)
+    payload = {"name": "rel", "type": "link", "label": "Rel", "target": PARENT}
+    await _customize(
+        gauge["admin"], gauge["tenant"]["tenant_id"], payload, target=ROW, kind="custom_field"
+    )
+    document = await _create(app, lines=[{}])
+    line = {"id": document["lines"][0]["id"], "rel": document["id"]}
+    document = await _patch(app, document, lines=[line])
+    body = {"version": document["version"]}
+    deleted = await _request(app, "DELETE", f"{URL}/{document['id']}", json=body)
+    assert deleted.status_code == 204, deleted.text
+
+
 @pytest.mark.parametrize("read_only", [False, True])
 async def test_a_link_default_whose_record_is_gone_is_left_out(
     gauge: dict[str, Any], read_only: bool
@@ -569,6 +583,12 @@ async def test_a_link_default_whose_record_is_gone_is_left_out(
     there = await _create(app, lines=[{}])
     assert (there["rel"], there["lines"][0]["rel"]) == (target["id"], target["id"])
 
+    # A record that others link to stays, also when only a row does (#564).
+    body = {"version": target["version"]}
+    refused = await _request(app, "DELETE", f"{URL}/{target['id']}", json=body)
+    assert refused.status_code == 409, refused.text
+    gone = await _request(app, "DELETE", f"{URL}/{there['id']}", json={"version": there["version"]})
+    assert gone.status_code == 204, gone.text
     deleted = await _request(
         app, "DELETE", f"{URL}/{target['id']}", json={"version": target["version"]}
     )

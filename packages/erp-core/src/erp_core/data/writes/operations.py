@@ -87,7 +87,7 @@ def _resolve_tenant(connection: Any, table: Table, tenant_id: UUID | str | None)
 
 def _check_values(table: Table, values: Mapping[str, Any], op: str) -> None:
     for name, value in values.items():
-        if name == table.tenant_column:
+        if name == table.tenant_column or name in table.fixed:
             raise WriteError(f"{table.name}.{name} is set by the write layer, omit it")
         table.column(name)
         if isinstance(value, Predicate):
@@ -116,6 +116,15 @@ def _check_where(table: Table, where: Where) -> None:
         if isinstance(value, Predicate):
             for column in value.columns():
                 table.column(column)
+
+
+def _confined(table: Table, where: Where) -> dict[WhereKey, Any]:
+    """``where`` within the rows ``table`` stands for (:attr:`Table.fixed`)."""
+    condition: dict[WhereKey, Any] = {**where}
+    for column, value in table.fixed.items():
+        if condition.setdefault(column, value) != value:
+            raise WriteError(f"{table.name}.{column} is set by the write layer, omit it")
+    return condition
 
 
 def _key_of(row: Mapping[str, Any], columns: Sequence[str]) -> tuple[str, ...]:
@@ -223,6 +232,7 @@ class _Hooks:
             changes=changes,
             connection=self._connection,
             tenant_id=self._tenant,
+            entity=self._table.entity,
             raw=self._raw,
             assignments=assignments if assignments is not None else {},
         )
@@ -270,6 +280,7 @@ async def insert_many(
             pending = [dict(change.new or {}) for change in changes]
         for row in pending:
             _check_values(table, row, "insert")
+        pending = [{**row, **table.fixed} for row in pending]
         stored = await store.insert_rows(table, tenant, pending)
         if hooks.active:
             await hooks.fire("after", [RowChange(None, row) for row in stored])
@@ -323,6 +334,7 @@ def _conflict_target(
             )
         if tenant_in_conflict and table.tenant_column not in keys:
             keys.insert(0, table.tenant_column)
+    keys[1:1] = [column for column in table.fixed if column not in keys]
     return keys, natural
 
 
@@ -381,6 +393,8 @@ async def upsert_many(
         else dict.fromkeys(update, Excluded())
     )
     index_where = dict(conflict_where or {})
+    if table.fixed and not tenant_in_conflict:
+        raise WriteError(f"{table.name} has no key without the tenant")
     if keys is None and (assignments or index_where):
         raise WriteError("an untargeted upsert (conflict=None) can only DO NOTHING")
     _check_values(table, assignments, "upsert")
@@ -392,7 +406,7 @@ async def upsert_many(
         if hooks.active:
             if keys is not None:
                 old_rows = await store.select_conflicting(
-                    table, tenant, natural, pending, index_where
+                    table, tenant, natural, pending, _confined(table, index_where)
                 )
             old_by_key = {_key_of(row, natural): row for row in old_rows}
             changes = [
@@ -406,6 +420,7 @@ async def upsert_many(
             _check_values(table, assignments, "upsert")
         for row in pending:
             _check_values(table, row, "insert")
+        pending = [{**row, **table.fixed} for row in pending]
         plan = Upsert(
             target=keys,
             assignments=assignments,
@@ -459,6 +474,7 @@ async def update_where(
         raise WriteError(f"an update of {table.name} needs at least one value")
     _check_values(table, values, "update")
     _check_where(table, where)
+    where = _confined(table, where)
     tenant = _resolve_tenant(connection, table, tenant_id)
     store = store_for(connection)
     hooks = await _Hooks.open(connection, store, table, tenant, "update")
@@ -504,6 +520,7 @@ async def delete_where(
 ) -> list[dict[str, Any]]:
     """Delete every row ``where`` matches (one statement); return the deleted rows."""
     _check_where(table, where)
+    where = _confined(table, where)
     tenant = _resolve_tenant(connection, table, tenant_id)
     store = store_for(connection)
     hooks = await _Hooks.open(connection, store, table, tenant, "delete")
@@ -600,6 +617,7 @@ async def raw_write(
     if pre_read is None:
         raise WriteError(f"{table.name} has write hooks: a raw {op} needs pre_read")
     _check_where(table, pre_read)
+    pre_read = _confined(table, pre_read)
     # The pre-read lock lives as long as the savepoint: on an autocommit
     # connection it would otherwise be released before the statement runs.
     if op == "upsert":

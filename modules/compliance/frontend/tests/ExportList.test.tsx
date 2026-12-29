@@ -43,6 +43,13 @@ beforeEach(() => {
 });
 
 describe("ExportList", () => {
+  it("names the entities made in the app that an export leaves out", async () => {
+    const job = { ...JOBS[0], manifest: { entities_left_out: ["custom.Patient"] } };
+    mockApi((url) => (url === "/api/v1/m/compliance/exports" ? [job] : 404));
+    renderList(<ExportList />);
+    expect(await screen.findByText(/Not included: custom\.Patient\./)).toBeInTheDocument();
+  });
+
   it("lists exports and downloads the finished file", async () => {
     const calls = mockApi((url) => {
       if (url === "/api/v1/m/compliance/exports") return JOBS;

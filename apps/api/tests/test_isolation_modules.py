@@ -44,6 +44,7 @@ from erp_core.modules.features import invalidate_feature_cache
 from erp_core.service_accounts import AccountAccess, Guarantor, Scope
 from erp_core.storage import ensure_bucket, get_s3_client, s3_settings_from_env
 from erp_core.testing import clear_module_enabled_cache, create_app
+from erp_worker.custom_entities import fill_record_copies
 from erp_worker.custom_fields import clear_custom_field_values, drop_custom_field_index
 from erp_worker.sessions import end_sessions
 from fastapi.routing import APIRoute
@@ -299,6 +300,10 @@ def test_every_submittable_record_type_is_attacked() -> None:
 
 #: The kernel's own jobs that take something from their message.
 KERNEL_JOBS = (
+    IdlessJob(
+        fill_record_copies,
+        "attacked in test_custom_entities_isolation.py: the message names an entity",
+    ),
     IdlessJob(drop_custom_field_index, "takes the names of a record type and a field"),
     IdlessJob(
         clear_custom_field_values,

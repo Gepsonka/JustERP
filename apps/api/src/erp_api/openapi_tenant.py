@@ -22,6 +22,8 @@ from collections.abc import Collection
 from typing import Any
 from uuid import UUID
 
+from erp_core.custom_entities.applied import applied_entities
+from erp_core.custom_entities.names import NAMESPACE
 from erp_core.deps import CurrentContext, TransactionContext
 from erp_core.metadata.compiler import CompiledEntity, get_compiled_entity
 from erp_core.modules.registration import RouterRegistration
@@ -316,13 +318,15 @@ async def build_tenant_openapi(
     entity_rows = await tx.connection.fetch(
         "SELECT key FROM meta.entity WHERE is_active AND NOT is_child"
     )
+    made = await applied_entities(tx.connection, tenant_id=tenant_id)
+    keys = [str(row["key"]) for row in entity_rows]
+    keys += [key for key, entity in made.items() if not entity.is_child]
     store = PermissionStore()
     blocked = await store.for_blocked_modules(tx.connection, tenant_id=tenant_id, user_id=user_id)
     role_set = set(roles)
     paths: dict[str, Any] = {}
     schemas: dict[str, Any] = {}
-    for row in entity_rows:
-        key = str(row["key"])
+    for key in keys:
         bundle = await store.for_entity(tx.connection, tenant_id=tenant_id, entity_key=key)
         rights = frozenset(
             right for perm in bundle.permissions if perm.role in role_set for right in perm.rights
@@ -330,7 +334,7 @@ async def build_tenant_openapi(
         if "read" not in rights:
             continue
         compiled, etag = await get_compiled_entity(tx, tenant_id=tenant_id, entity_key=key)
-        if compiled.module != _KERNEL_NAME and compiled.module not in enabled:
+        if compiled.module not in (_KERNEL_NAME, NAMESPACE) and compiled.module not in enabled:
             continue
         if compiled.module in blocked:
             continue

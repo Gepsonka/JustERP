@@ -123,6 +123,187 @@
         "title": "AnonymizationScope",
         "type": "object"
       },
+      "AppliedOut": {
+        "description": "The entity after its draft was applied.",
+        "properties": {
+          "applied_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The version in use, if there is one.",
+            "title": "Applied Version"
+          },
+          "changes": {
+            "items": {
+              "$ref": "#/components/schemas/ChangeOut"
+            },
+            "title": "Changes",
+            "type": "array"
+          },
+          "definition": {
+            "additionalProperties": true,
+            "title": "Definition",
+            "type": "object"
+          },
+          "is_draft": {
+            "description": "Whether there are changes that are not applied.",
+            "title": "Is Draft",
+            "type": "boolean"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "modified_at": {
+            "format": "date-time",
+            "title": "Modified At",
+            "type": "string"
+          },
+          "modified_by": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Modified By"
+          },
+          "permissions": {
+            "items": {},
+            "title": "Permissions",
+            "type": "array"
+          },
+          "remarks": {
+            "items": {
+              "$ref": "#/components/schemas/ProblemOut"
+            },
+            "title": "Remarks",
+            "type": "array"
+          },
+          "version": {
+            "description": "What the next save or apply has to name.",
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "key",
+          "version",
+          "is_draft",
+          "applied_version",
+          "definition",
+          "permissions",
+          "modified_at",
+          "modified_by",
+          "changes",
+          "remarks"
+        ],
+        "title": "AppliedOut",
+        "type": "object"
+      },
+      "AppliedVersionContentsOut": {
+        "description": "A version with what it says.",
+        "properties": {
+          "applied_at": {
+            "format": "date-time",
+            "title": "Applied At",
+            "type": "string"
+          },
+          "applied_by": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Applied By"
+          },
+          "definition": {
+            "additionalProperties": true,
+            "title": "Definition",
+            "type": "object"
+          },
+          "permissions": {
+            "items": {},
+            "title": "Permissions",
+            "type": "array"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "applied_at",
+          "applied_by",
+          "definition",
+          "permissions"
+        ],
+        "title": "AppliedVersionContentsOut",
+        "type": "object"
+      },
+      "AppliedVersionOut": {
+        "description": "A version that was in use, or is.",
+        "properties": {
+          "applied_at": {
+            "format": "date-time",
+            "title": "Applied At",
+            "type": "string"
+          },
+          "applied_by": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Applied By"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "applied_at",
+          "applied_by"
+        ],
+        "title": "AppliedVersionOut",
+        "type": "object"
+      },
+      "AppliedVersionsOut": {
+        "description": "The history of an entity's definition, the newest first.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AppliedVersionOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "AppliedVersionsOut",
+        "type": "object"
+      },
       "AssetMeta": {
         "additionalProperties": false,
         "description": "One stored brand file; ``url`` serves the bytes.",
@@ -649,6 +830,105 @@
           }
         },
         "title": "BrandingResponse",
+        "type": "object"
+      },
+      "BuilderRoles": {
+        "additionalProperties": false,
+        "description": "The roles that may make entities, besides administrators.",
+        "properties": {
+          "roles": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 200,
+            "title": "Roles",
+            "type": "array"
+          }
+        },
+        "required": [
+          "roles"
+        ],
+        "title": "BuilderRoles",
+        "type": "object"
+      },
+      "ChangeOut": {
+        "description": "One thing that applying does.",
+        "properties": {
+          "field": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Field"
+          },
+          "kind": {
+            "description": "`entity_added`, `entity_changed`, `field_added`, `field_changed`, `field_removed` or `permissions_changed`.",
+            "title": "Kind",
+            "type": "string"
+          },
+          "options": {
+            "description": "Which options are different.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Options",
+            "type": "array"
+          }
+        },
+        "required": [
+          "kind",
+          "field",
+          "options"
+        ],
+        "title": "ChangeOut",
+        "type": "object"
+      },
+      "CheckOut": {
+        "description": "What applying the draft would do, or what is in its way.",
+        "properties": {
+          "can_apply": {
+            "title": "Can Apply",
+            "type": "boolean"
+          },
+          "changes": {
+            "items": {
+              "$ref": "#/components/schemas/ChangeOut"
+            },
+            "title": "Changes",
+            "type": "array"
+          },
+          "problems": {
+            "items": {
+              "$ref": "#/components/schemas/ProblemOut"
+            },
+            "title": "Problems",
+            "type": "array"
+          },
+          "records": {
+            "description": "How many records the entity has, trash included.",
+            "title": "Records",
+            "type": "integer"
+          },
+          "remarks": {
+            "items": {
+              "$ref": "#/components/schemas/ProblemOut"
+            },
+            "title": "Remarks",
+            "type": "array"
+          }
+        },
+        "required": [
+          "can_apply",
+          "problems",
+          "remarks",
+          "changes",
+          "records"
+        ],
+        "title": "CheckOut",
         "type": "object"
       },
       "ClearCustomFieldValues": {
@@ -1363,6 +1643,17 @@
             "title": "Required",
             "type": "boolean"
           },
+          "target": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target"
+          },
           "type": {
             "title": "Type",
             "type": "string"
@@ -1565,6 +1856,17 @@
             "default": false,
             "title": "Required",
             "type": "boolean"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target"
           },
           "type": {
             "title": "Type",
@@ -1859,6 +2161,41 @@
           "hints"
         ],
         "title": "DraftHintsResponse",
+        "type": "object"
+      },
+      "DraftRestore": {
+        "additionalProperties": false,
+        "description": "Which version that was in use becomes the draft.",
+        "properties": {
+          "applied_version": {
+            "title": "Applied Version",
+            "type": "integer"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "applied_version"
+        ],
+        "title": "DraftRestore",
+        "type": "object"
+      },
+      "DraftVersion": {
+        "additionalProperties": false,
+        "description": "The draft that the caller saw.",
+        "properties": {
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version"
+        ],
+        "title": "DraftVersion",
         "type": "object"
       },
       "DrillDownEntry": {
@@ -2238,6 +2575,202 @@
           "requested"
         ],
         "title": "EnableResultOut",
+        "type": "object"
+      },
+      "EntityDefinitionCreate": {
+        "additionalProperties": false,
+        "description": "A new entity.",
+        "properties": {
+          "definition": {
+            "$ref": "#/components/schemas/_Definition"
+          },
+          "permissions": {
+            "$ref": "#/components/schemas/_Permissions"
+          }
+        },
+        "required": [
+          "definition"
+        ],
+        "title": "EntityDefinitionCreate",
+        "type": "object"
+      },
+      "EntityDefinitionListOut": {
+        "description": "Every entity the company made.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/EntityDefinitionSummaryOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "EntityDefinitionListOut",
+        "type": "object"
+      },
+      "EntityDefinitionOut": {
+        "description": "An entity as administrators work on it.",
+        "properties": {
+          "applied_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The version in use, if there is one.",
+            "title": "Applied Version"
+          },
+          "definition": {
+            "additionalProperties": true,
+            "title": "Definition",
+            "type": "object"
+          },
+          "is_draft": {
+            "description": "Whether there are changes that are not applied.",
+            "title": "Is Draft",
+            "type": "boolean"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "modified_at": {
+            "format": "date-time",
+            "title": "Modified At",
+            "type": "string"
+          },
+          "modified_by": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Modified By"
+          },
+          "permissions": {
+            "items": {},
+            "title": "Permissions",
+            "type": "array"
+          },
+          "version": {
+            "description": "What the next save or apply has to name.",
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "key",
+          "version",
+          "is_draft",
+          "applied_version",
+          "definition",
+          "permissions",
+          "modified_at",
+          "modified_by"
+        ],
+        "title": "EntityDefinitionOut",
+        "type": "object"
+      },
+      "EntityDefinitionSave": {
+        "additionalProperties": false,
+        "description": "The whole draft, replacing the one at `version`.",
+        "properties": {
+          "definition": {
+            "$ref": "#/components/schemas/_Definition"
+          },
+          "permissions": {
+            "$ref": "#/components/schemas/_Permissions"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "definition",
+          "permissions",
+          "version"
+        ],
+        "title": "EntityDefinitionSave",
+        "type": "object"
+      },
+      "EntityDefinitionSummaryOut": {
+        "description": "An entity in the list; its definition is read on its own.",
+        "properties": {
+          "applied_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The version in use, if there is one.",
+            "title": "Applied Version"
+          },
+          "is_child": {
+            "description": "Whether it has rows of documents.",
+            "title": "Is Child",
+            "type": "boolean"
+          },
+          "is_draft": {
+            "description": "Whether there are changes that are not applied.",
+            "title": "Is Draft",
+            "type": "boolean"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "modified_at": {
+            "format": "date-time",
+            "title": "Modified At",
+            "type": "string"
+          },
+          "modified_by": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Modified By"
+          },
+          "version": {
+            "description": "What the next save or apply has to name.",
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "is_child",
+          "version",
+          "is_draft",
+          "applied_version",
+          "modified_at",
+          "modified_by"
+        ],
+        "title": "EntityDefinitionSummaryOut",
         "type": "object"
       },
       "ExportCreate": {
@@ -2739,6 +3272,21 @@
           "line_count": {
             "title": "Line Count",
             "type": "integer"
+          },
+          "lines_with_payment": {
+            "default": 0,
+            "description": "If the file was imported before: lines that keep it from being replaced",
+            "title": "Lines With Payment",
+            "type": "integer"
+          },
+          "read_as": {
+            "default": [],
+            "description": "The first date and the first amount that depend on how the file writes them",
+            "items": {
+              "$ref": "#/components/schemas/ReadValue"
+            },
+            "title": "Read As",
+            "type": "array"
           },
           "statement": {
             "additionalProperties": true,
@@ -4739,6 +5287,36 @@
         "title": "PreferencesResponse",
         "type": "object"
       },
+      "ProblemOut": {
+        "description": "What is wrong, or worth knowing, and where.",
+        "properties": {
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "path": {
+            "description": "Where in the body: `definition`, `fields`, 3, `label`, for example.",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Path",
+            "type": "array"
+          }
+        },
+        "required": [
+          "path",
+          "message"
+        ],
+        "title": "ProblemOut",
+        "type": "object"
+      },
       "ProfileOut": {
         "additionalProperties": false,
         "description": "The caller's own profile and per-user settings.",
@@ -5122,6 +5700,42 @@
           "marked"
         ],
         "title": "ReadAllResult",
+        "type": "object"
+      },
+      "ReadValue": {
+        "description": "A value of the file that could have been read as another one.",
+        "properties": {
+          "field": {
+            "enum": [
+              "date",
+              "amount"
+            ],
+            "title": "Field",
+            "type": "string"
+          },
+          "row": {
+            "description": "Row of the file; the headings are row 1",
+            "title": "Row",
+            "type": "integer"
+          },
+          "value": {
+            "description": "What it was read as: an ISO date or a plain number",
+            "title": "Value",
+            "type": "string"
+          },
+          "written": {
+            "description": "What the file has there",
+            "title": "Written",
+            "type": "string"
+          }
+        },
+        "required": [
+          "field",
+          "row",
+          "written",
+          "value"
+        ],
+        "title": "ReadValue",
         "type": "object"
       },
       "RecordTypeOut": {
@@ -6371,6 +6985,19 @@
             ],
             "description": "Statement period start",
             "title": "Period Start"
+          },
+          "replaces": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Statement of the same bank account that is deleted, with its lines, first",
+            "title": "Replaces"
           },
           "source_file_name": {
             "anyOf": [
@@ -8268,6 +8895,20 @@
         ],
         "title": "YearCloseResponse",
         "type": "object"
+      },
+      "_Definition": {
+        "additionalProperties": true,
+        "description": "The entity in the form of `/api/v1/entity-definitions/schema`, without `module` and `table`. A draft may be unfinished: only `entity`, its name, is needed.",
+        "type": "object"
+      },
+      "_Permissions": {
+        "description": "What roles may do: `role`, `rights`, and if needed `permlevel` and `if_owner`. Administrators can do everything without being named.",
+        "items": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "maxItems": 500,
+        "type": "array"
       }
     },
     "securitySchemes": {
@@ -12686,6 +13327,722 @@
         "summary": "Read one country pack",
         "tags": [
           "countries"
+        ]
+      }
+    },
+    "/api/v1/entity-definitions": {
+      "get": {
+        "description": "List the entities made in the app, without their contents.",
+        "operationId": "list_entity_definitions_api_v1_entity_definitions_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EntityDefinitionListOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "The caller may not make entities."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Entity Definitions",
+        "tags": [
+          "entity definitions"
+        ]
+      },
+      "post": {
+        "description": "Start an entity as a draft. Nobody can use it before it is applied.",
+        "operationId": "create_entity_definition_api_v1_entity_definitions_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EntityDefinitionCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EntityDefinitionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Something in the body cannot be used."
+          },
+          "403": {
+            "description": "The caller may not make entities."
+          },
+          "404": {
+            "description": "The company has no such entity."
+          },
+          "409": {
+            "description": "Somebody else changed the draft, or the name is taken."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create Entity Definition",
+        "tags": [
+          "entity definitions"
+        ]
+      }
+    },
+    "/api/v1/entity-definitions/access": {
+      "get": {
+        "description": "Which roles may make entities, besides administrators.",
+        "operationId": "read_builder_roles_api_v1_entity_definitions_access_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BuilderRoles"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "The caller may not make entities."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Read Builder Roles",
+        "tags": [
+          "entity definitions"
+        ]
+      },
+      "put": {
+        "description": "Say which roles may make entities, besides administrators.\n\nWhoever makes an entity decides which roles see it when it is applied for the\nfirst time. Changing that later needs an administrator.",
+        "operationId": "save_builder_roles_api_v1_entity_definitions_access_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BuilderRoles"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BuilderRoles"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "The caller may not make entities."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Save Builder Roles",
+        "tags": [
+          "entity definitions"
+        ]
+      }
+    },
+    "/api/v1/entity-definitions/schema": {
+      "get": {
+        "description": "The form that shipped entities have too. The check also says what needs a module.",
+        "operationId": "read_definition_schema_api_v1_entity_definitions_schema_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Read Definition Schema Api V1 Entity Definitions Schema Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "The caller may not make entities."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "The rules of a definition as JSON Schema",
+        "tags": [
+          "entity definitions"
+        ]
+      }
+    },
+    "/api/v1/entity-definitions/{key}": {
+      "delete": {
+        "description": "Discard the draft. What is in use stays; an entity never applied is gone.",
+        "operationId": "discard_entity_draft_api_v1_entity_definitions__key__delete",
+        "parameters": [
+          {
+            "description": "`custom.` and the name.",
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "description": "`custom.` and the name.",
+              "maxLength": 80,
+              "title": "Key",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The version of the draft that the caller saw.",
+            "in": "query",
+            "name": "version",
+            "required": true,
+            "schema": {
+              "description": "The version of the draft that the caller saw.",
+              "title": "Version",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Something in the body cannot be used."
+          },
+          "403": {
+            "description": "The caller may not make entities."
+          },
+          "404": {
+            "description": "The company has no such entity."
+          },
+          "409": {
+            "description": "Somebody else changed the draft, or the name is taken."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Discard Entity Draft",
+        "tags": [
+          "entity definitions"
+        ]
+      },
+      "get": {
+        "description": "Read one entity: its draft, or what is in use when there is none.",
+        "operationId": "read_entity_definition_api_v1_entity_definitions__key__get",
+        "parameters": [
+          {
+            "description": "`custom.` and the name.",
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "description": "`custom.` and the name.",
+              "maxLength": 80,
+              "title": "Key",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EntityDefinitionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "The caller may not make entities."
+          },
+          "404": {
+            "description": "The company has no such entity."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Read Entity Definition",
+        "tags": [
+          "entity definitions"
+        ]
+      },
+      "put": {
+        "description": "Save the whole draft. What is in use does not change.\n\nAn entity that was never applied may get another name; its key changes with it.",
+        "operationId": "save_entity_definition_api_v1_entity_definitions__key__put",
+        "parameters": [
+          {
+            "description": "`custom.` and the name.",
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "description": "`custom.` and the name.",
+              "maxLength": 80,
+              "title": "Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EntityDefinitionSave"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EntityDefinitionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Something in the body cannot be used."
+          },
+          "403": {
+            "description": "The caller may not make entities."
+          },
+          "404": {
+            "description": "The company has no such entity."
+          },
+          "409": {
+            "description": "Somebody else changed the draft, or the name is taken."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Save Entity Definition",
+        "tags": [
+          "entity definitions"
+        ]
+      }
+    },
+    "/api/v1/entity-definitions/{key}/apply": {
+      "post": {
+        "description": "Put the draft into use, at once and for this company only.\n\nIt is checked again. With any problem nothing happens, and the answer lists\nthem (400).",
+        "operationId": "apply_entity_definition_api_v1_entity_definitions__key__apply_post",
+        "parameters": [
+          {
+            "description": "`custom.` and the name.",
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "description": "`custom.` and the name.",
+              "maxLength": 80,
+              "title": "Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DraftVersion"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppliedOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Something in the body cannot be used."
+          },
+          "403": {
+            "description": "The caller may not make entities."
+          },
+          "404": {
+            "description": "The company has no such entity."
+          },
+          "409": {
+            "description": "Somebody else changed the draft, or the name is taken."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Apply Entity Definition",
+        "tags": [
+          "entity definitions"
+        ]
+      }
+    },
+    "/api/v1/entity-definitions/{key}/check": {
+      "post": {
+        "description": "Say every problem of the draft and what applying it would change. Changes nothing.",
+        "operationId": "check_entity_definition_api_v1_entity_definitions__key__check_post",
+        "parameters": [
+          {
+            "description": "`custom.` and the name.",
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "description": "`custom.` and the name.",
+              "maxLength": 80,
+              "title": "Key",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "The caller may not make entities."
+          },
+          "404": {
+            "description": "The company has no such entity."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Check Entity Definition",
+        "tags": [
+          "entity definitions"
+        ]
+      }
+    },
+    "/api/v1/entity-definitions/{key}/restore": {
+      "post": {
+        "description": "Make a version that was in use the draft. Check and apply it like any other.",
+        "operationId": "restore_applied_version_api_v1_entity_definitions__key__restore_post",
+        "parameters": [
+          {
+            "description": "`custom.` and the name.",
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "description": "`custom.` and the name.",
+              "maxLength": 80,
+              "title": "Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DraftRestore"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EntityDefinitionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Something in the body cannot be used."
+          },
+          "403": {
+            "description": "The caller may not make entities."
+          },
+          "404": {
+            "description": "The company has no such entity."
+          },
+          "409": {
+            "description": "Somebody else changed the draft, or the name is taken."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Restore Applied Version",
+        "tags": [
+          "entity definitions"
+        ]
+      }
+    },
+    "/api/v1/entity-definitions/{key}/versions": {
+      "get": {
+        "description": "List the versions of the definition that were in use, the newest first.",
+        "operationId": "list_applied_versions_api_v1_entity_definitions__key__versions_get",
+        "parameters": [
+          {
+            "description": "`custom.` and the name.",
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "description": "`custom.` and the name.",
+              "maxLength": 80,
+              "title": "Key",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppliedVersionsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "The caller may not make entities."
+          },
+          "404": {
+            "description": "The company has no such entity."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Applied Versions",
+        "tags": [
+          "entity definitions"
+        ]
+      }
+    },
+    "/api/v1/entity-definitions/{key}/versions/{applied_version}": {
+      "get": {
+        "description": "Read one definition of the entity that was in use.",
+        "operationId": "read_applied_version_api_v1_entity_definitions__key__versions__applied_version__get",
+        "parameters": [
+          {
+            "description": "`custom.` and the name.",
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "description": "`custom.` and the name.",
+              "maxLength": 80,
+              "title": "Key",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "applied_version",
+            "required": true,
+            "schema": {
+              "title": "Applied Version",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppliedVersionContentsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "The caller may not make entities."
+          },
+          "404": {
+            "description": "The company has no such entity."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Read Applied Version",
+        "tags": [
+          "entity definitions"
         ]
       }
     },
@@ -17864,7 +19221,7 @@
     },
     "/api/v1/payments/statements/import": {
       "post": {
-        "description": "Import a CSV batch; re-importing the same file returns the same statement.\n\n``created`` is false then, and nothing changed, whatever the settings say.",
+        "description": "Import a CSV batch; re-importing the same file returns the same statement.\n\n``created`` is false then, and nothing changed, whatever the settings say.\nTo correct a statement, name it in ``replaces``: it is deleted with its lines\nand the file imported in its place, or nothing changes. That is refused while\na line of it is matched or a payment was created from one.",
         "operationId": "payments_import_statement",
         "requestBody": {
           "content": {
@@ -17891,10 +19248,13 @@
             "description": "Bad mapping, bad row, inactive bank account or currency mismatch"
           },
           "403": {
-            "description": "No statement/line create grant or no bank account read grant"
+            "description": "No statement/line create or delete grant, or no bank account read"
           },
           "404": {
-            "description": "Unknown bank account in this tenant"
+            "description": "Unknown bank account, or no statement to replace"
+          },
+          "409": {
+            "description": "A line of the statement to replace has a payment"
           },
           "422": {
             "content": {

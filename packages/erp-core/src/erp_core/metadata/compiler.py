@@ -62,8 +62,8 @@ import json
 import logging
 import re
 import threading
-from collections import OrderedDict
 from collections.abc import Collection, Iterable, Mapping, Sequence
+from dataclasses import asdict
 from typing import Annotated, Any, Final
 from uuid import UUID
 
@@ -74,14 +74,18 @@ from pydantic.types import GetPydanticSchema
 from pydantic_core import core_schema
 
 from erp_core import errors
+from erp_core.custom_entities.applied import CustomEntity, applied_entities, applied_entity
+from erp_core.custom_entities.names import NAMESPACE, is_custom
+from erp_core.custom_entities.source import RecordSource, record_source
 from erp_core.custom_values import default_problem
 from erp_core.data.checked import CheckedConnection
 from erp_core.db import EngineConnection, EngineSettings, EngineTransaction
+from erp_core.filters import TreeScope, tree_scope_for_table
 from erp_core.i18n.catalog import LocalizedText
 from erp_core.i18n.metadata_labels import select_choices
 from erp_core.kernel.audit import audit_table
 from erp_core.kernel.catalog_hooks import mark_catalog_hooks_stale
-from erp_core.kernel.schema.field_types import holds_record_id
+from erp_core.kernel.schema.field_types import UNSTORED_TYPES, holds_record_id
 from erp_core.metadata.customizations import (
     CUSTOMIZATION_KINDS,
     OVERRIDABLE_FIELD_PROPERTIES,
@@ -94,8 +98,10 @@ from erp_core.metadata.patches import (
     apply_entity_patch,
     apply_view_patch,
 )
+from erp_core.metadata.sync import entity_rows
 from erp_core.naming import NamingRule, is_fixed_series, validate_naming_rule
 from erp_core.realtime import supervise_channel_listener
+from erp_core.weighted_cache import WeightedCache
 
 __all__ = [
     "CompiledEntity",
@@ -262,7 +268,9 @@ _FIELD_NAME: Final = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 _NOTIFY_CHANNEL: Final = "meta_changed"
 
-_CACHE_MAX_SIZE: Final = 512
+#: What the compiled documents may weigh together, in characters of their JSON. In
+#: memory they take several times that.
+_CACHE_WEIGHT: Final = 16_000_000
 
 type JsonValue = str | int | float | bool | list["JsonValue"] | dict[str, "JsonValue"] | None
 """JSON values stored in ``meta`` JSONB columns (options, layouts, payloads)."""
@@ -418,6 +426,39 @@ class CompiledEntity(BaseModel):
     #: Fields the caller reads but may not fill in on a new document, by their
     #: level (issue #538); a column of a table field as ``lines.rate``.
     caller_read_only_fields: list[str] | None = None
+    #: Where the records of an entity made in the app are; ``None`` for one with
+    #: a table of its own. For the statements of the API only.
+    source: SkipJsonSchema[RecordSource | None] = Field(default=None, exclude=True)
+
+    @property
+    def audit_name(self) -> str:
+        """What the audit log calls the entity: its table, or its key when that is shared."""
+        return self.table if self.source is None else self.key
+
+    def from_sql(self, alias: str | None = None) -> str:
+        """What a statement reads the records ``FROM``, called ``alias`` or like the table."""
+        if self.source is not None:
+            return self.source.sql(alias)
+        schema, _, table = self.table.partition(".")
+        return f'"{schema}"."{table}"' + (f' AS "{alias}"' if alias else "")
+
+    @property
+    def tree_scope(self) -> TreeScope | None:
+        """How filters walk its tree, if it is one."""
+        if self.tree is None:
+            return None
+        return tree_scope_for_table(
+            self.table,
+            parent=self.tree.parent,
+            max_depth=self.tree.max_depth,
+            rows=self.source.select if self.source is not None else None,
+        )
+
+    def is_selectable(self, field: CompiledField) -> bool:
+        """Whether a statement finds the field as a column, for conditions and sorting."""
+        if self.source is not None:
+            return field.name in self.source.field_names
+        return field.storage == "column"
 
 
 def _coerce_json(value: Any) -> Any:
@@ -920,6 +961,7 @@ def compile_entity_document(
     skip_customization_ids: Sequence[Any] | None = None,
     workflow: Mapping[str, Any] | None = None,
     not_null: Collection[str] = (),
+    source: RecordSource | None = None,
 ) -> CompiledEntity:
     """Compile one entity from raw ``meta`` rows (pure: no I/O).
 
@@ -1011,10 +1053,10 @@ def compile_entity_document(
     for customization in customizations:
         if customization.get("kind") != _CUSTOM_FIELD_KIND:
             continue
-        source = f"tenant customization {customization.get('id', '?')}"
+        origin = f"tenant customization {customization.get('id', '?')}"
         try:
             definition_entry = _validate_custom_field(
-                _coerce_json(customization.get("payload")) or {}, source=source
+                _coerce_json(customization.get("payload")) or {}, source=origin
             )
         except errors.ValidationError as exc:
             raise MetadataCompileError(
@@ -1022,7 +1064,7 @@ def compile_entity_document(
             ) from exc
         if definition_entry["name"] in {field["name"] for field in working["fields"]}:
             raise MetadataCompileError(
-                f"{source}: custom_field {definition_entry['name']!r} "
+                f"{origin}: custom_field {definition_entry['name']!r} "
                 f"already exists on {entity_key!r}",
                 entity_key=entity_key,
                 layer="customization:custom_field",
@@ -1256,32 +1298,27 @@ def compile_entity_document(
         workflow=compiled_workflow,
         workflow_problem=workflow_problem,
         workflow_offers=workflow_offers,
+        source=source,
     )
 
 
 type _CacheKey = tuple[str, str, int, str]
 """``(tenant_id, entity_key, metadata_version, customization_fingerprint)``."""
 
-_cache: OrderedDict[_CacheKey, tuple[CompiledEntity, str]] = OrderedDict()
-_cache_lock = threading.Lock()
+_cache: WeightedCache[_CacheKey, tuple[CompiledEntity, str]] = WeightedCache(_CACHE_WEIGHT)
+_pending_lock = threading.Lock()
 
 
 def invalidate_cached_entity(*, tenant_id: str, entity_key: str) -> int:
     """Evict every cached document for one tenant and entity; returns evicted count."""
-    with _cache_lock:
-        doomed = [key for key in _cache if key[0] == tenant_id and key[1] == entity_key]
-        for key in doomed:
-            del _cache[key]
-        return len(doomed)
+    return _cache.drop_where(lambda key: key[0] == tenant_id and key[1] == entity_key)
 
 
 def invalidate_all_cached() -> int:
     """Evict the whole compiled cache (reconnects, global changes)."""
     from erp_core.modules.features import invalidate_feature_cache
 
-    with _cache_lock:
-        evicted = len(_cache)
-        _cache.clear()
+    evicted = _cache.clear()
     # Entity tables may have come or changed kind: reload the catalog hooks.
     mark_catalog_hooks_stale()
     # Availability depends on modules and configuration (§9.12): the same
@@ -1550,7 +1587,9 @@ def _compile_tree(
             entity_key=entity_key,
             layer=layer,
         )
-    if declared.type != "link" or declared.storage != "column":
+    # Entities made in the app keep every field in ``custom``, and a copy of links.
+    stored = "custom" if is_custom(entity_key) else "column"
+    if declared.type != "link" or declared.storage != stored:
         raise MetadataCompileError(
             f"tree parent {parent!r} of {entity_key!r} must be a stored"
             " link (column) field to the entity itself",
@@ -1685,6 +1724,7 @@ async def _fetch_child_columns(
     entity_patches: Sequence[Mapping[str, Any]],
     customizations: Sequence[Mapping[str, Any]],
     row_type_rows: Sequence[Mapping[str, Any]] = (),
+    made: Mapping[str, CustomEntity] | None = None,
     enabled_modules: Collection[str] = (),
     module_order: Sequence[str] | None = None,
     version: int = 0,
@@ -1692,7 +1732,7 @@ async def _fetch_child_columns(
     """Load simplified row columns for every ``table`` target of one entity.
 
     ``row_type_rows`` are the tenant's custom fields and field overrides on
-    those targets.
+    those targets, ``made`` the row types among them that the company made itself.
 
     Targets are collected from the base definition, module patches and
     tenant custom fields, then compiled like any entity. Unknown or
@@ -1721,14 +1761,16 @@ async def _fetch_child_columns(
             f"{_SELECT_ENTITIES} where key = any($1) and is_active", sorted(targets)
         )
     }
-    if not children:
-        return {}
     keys = sorted(children)
     not_null = await _fetch_not_null_columns(
         connection, [str(child["table_name"]) for child in children.values()]
     )
     fields = await _fetch_field_rows(connection, keys)
     patches = await _fetch_entity_patches(connection, keys, enabled_modules)
+    for key, child_entity in (made or {}).items():
+        # Its table is shared, so the columns there say nothing about its fields.
+        children[key], fields[key] = _made_rows(child_entity)
+        patches[key] = []
     columns: dict[str, list[dict[str, JsonValue]]] = {}
     for key, child in children.items():
         order = resolve_patch_order(
@@ -1828,8 +1870,12 @@ async def _fetch_customization_rows(
     *,
     tenant_id: UUID,
     entity_key: str,
+    row_types: Collection[str] = (),
 ) -> list[dict[str, Any]]:
-    """Read one entity's customization rows, and those of its row types' fields."""
+    """Read one entity's customization rows, and those of its row types' fields.
+
+    ``row_types`` are those of an entity made in the app, which is not in ``meta.entity``.
+    """
     # View-targeted rows (``view_patch`` on ``"<entity>.<view>"``) belong to
     # this entity too (longest-prefix rule, like the ``meta_changed``
     # trigger in migration ``0021``); an exact match alone would silently
@@ -1838,6 +1884,7 @@ async def _fetch_customization_rows(
         "select id, target, kind, payload, updated_at, is_orphaned, orphan_reason"
         " from meta.customization"
         " where tenant_id = $2 and (target = $1 or target like $1 || '.%'"
+        " or (kind = any($3) and target = any($4::text[]))"
         " or (kind = any($3) and target in ("
         "select f ->> 'target' from meta.entity e,"
         " jsonb_path_query(e.definition, '$.fields[*]') f"
@@ -1850,6 +1897,7 @@ async def _fetch_customization_rows(
         entity_key,
         tenant_id,
         list(_ROW_TYPE_KINDS),
+        sorted(row_types),
     )
     return [_row_dict(row) for row in records]
 
@@ -1873,7 +1921,11 @@ async def documents_with_rows_of(connection: EngineConnection, row_type: str) ->
 
 
 async def _fetch_tenant_customization_rows(
-    connection: EngineConnection, *, tenant_id: UUID, entity_keys: Collection[str]
+    connection: EngineConnection,
+    *,
+    tenant_id: UUID,
+    entity_keys: Collection[str],
+    made: Mapping[str, CustomEntity],
 ) -> dict[str, list[dict[str, Any]]]:
     """The rows of :func:`_fetch_customization_rows` for many entities at once."""
     records = await connection.fetch(
@@ -1884,6 +1936,9 @@ async def _fetch_tenant_customization_rows(
     with_table: dict[str, set[str]] = {}
     if any(record["kind"] in _ROW_TYPE_KINDS for record in records):
         with_table = await _tables_by_row_type(connection)
+        for parent in made.values():
+            for row_type in parent.child_fields.values():
+                with_table.setdefault(row_type, set()).add(parent.key)
     found: dict[str, list[dict[str, Any]]] = {key: [] for key in entity_keys}
     for record in records:
         row = _row_dict(record)
@@ -1921,14 +1976,20 @@ async def get_compiled_entity(
     :class:`MetadataCompileError` for any other layer failure.
     """
     connection = tx.connection
+    made = await _made_with_rows(connection, tenant_id=tenant_id, entity_key=entity_key)
+    own = made.get(entity_key)
     return await _compiled_with(
         connection,
         tenant_id=tenant_id,
         entity_key=entity_key,
         version=await _fetch_version(connection),
         customization_rows=await _fetch_customization_rows(
-            connection, tenant_id=tenant_id, entity_key=entity_key
+            connection,
+            tenant_id=tenant_id,
+            entity_key=entity_key,
+            row_types=own.child_fields.values() if own else (),
         ),
+        made=made,
         module_order=module_order,
         skip_customization_ids=skip_customization_ids,
     )
@@ -1944,8 +2005,13 @@ async def get_compiled_entities(
     """
     connection = tx.connection
     version = await _fetch_version(connection)
+    made = (
+        await applied_entities(connection, tenant_id=tenant_id)
+        if any(is_custom(key) for key in entity_keys)
+        else {}
+    )
     rows = await _fetch_tenant_customization_rows(
-        connection, tenant_id=tenant_id, entity_keys=entity_keys
+        connection, tenant_id=tenant_id, entity_keys=entity_keys, made=made
     )
     compiled: dict[str, CompiledEntity] = {}
     for key in entity_keys:
@@ -1955,8 +2021,38 @@ async def get_compiled_entities(
             entity_key=key,
             version=version,
             customization_rows=rows[key],
+            made=made,
         )
     return compiled
+
+
+async def _made_with_rows(
+    connection: EngineConnection, *, tenant_id: UUID, entity_key: str
+) -> dict[str, CustomEntity]:
+    """The entity made in the app and the entities of its rows; empty for a shipped one."""
+    if not is_custom(entity_key):
+        return {}
+    entity = await applied_entity(connection, tenant_id=tenant_id, key=entity_key)
+    if entity is None:
+        return {}
+    rows = await applied_entities(
+        connection, tenant_id=tenant_id, keys=entity.child_fields.values()
+    )
+    return {entity_key: entity, **rows}
+
+
+def _made_rows(entity: CustomEntity) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """What ``meta.entity`` and ``meta.field`` would hold of an entity made in the app.
+
+    Every value is in ``custom``; the copies beside it are the business of
+    :class:`~erp_core.custom_entities.source.RecordSource`.
+    """
+    data = dict(entity.definition)
+    entity_row, field_rows = entity_rows(NAMESPACE, data)
+    return {**asdict(entity_row), "is_active": True}, [
+        {**asdict(row), "storage": "virtual" if row.fieldtype in UNSTORED_TYPES else "custom"}
+        for row in field_rows
+    ]
 
 
 async def _compiled_with(
@@ -1966,6 +2062,7 @@ async def _compiled_with(
     entity_key: str,
     version: int,
     customization_rows: list[dict[str, Any]],
+    made: Mapping[str, CustomEntity],
     module_order: Sequence[str] | None = None,
     skip_customization_ids: Sequence[Any] | None = None,
 ) -> tuple[CompiledEntity, str]:
@@ -1992,23 +2089,38 @@ async def _compiled_with(
             )
             continue
         live_rows.append(row)
+    own_entity = made.get(entity_key)
+    if own_entity is None and is_custom(entity_key):
+        raise _unknown_entity(entity_key)
     fingerprint = customization_fingerprint(live_rows)
+    row_entities: dict[str, CustomEntity] = {}
+    if own_entity is not None:
+        row_types = own_entity.child_fields.values()
+        row_entities = {key: made[key] for key in row_types if key in made}
+        fingerprint = _with_stamps(fingerprint, [own_entity, *row_entities.values()])
     customization_rows = []
     row_type_rows: list[dict[str, Any]] = []
     for row in live_rows:
         own = str(row["target"]) == entity_key or str(row["target"]).startswith(f"{entity_key}.")
         (customization_rows if own else row_type_rows).append(row)
     cache_key: _CacheKey = (str(tenant_id), entity_key, version, fingerprint)
-    with _cache_lock:
-        if cache_key in _cache:
-            _cache.move_to_end(cache_key)
-            return _cache[cache_key]
+    if (cached := _cache.get(cache_key)) is not None:
+        return cached
+
+    if own_entity is not None:
+        document = await _compiled_custom_entity(
+            connection,
+            own_entity,
+            row_entities,
+            customizations=customization_rows,
+            row_type_rows=row_type_rows,
+            version=version,
+        )
+        return _remember(cache_key, document)
 
     entity_row = await connection.fetchrow(f"{_SELECT_ENTITIES} where key = $1", entity_key)
     if entity_row is None:
-        raise errors.NotFound(
-            f"Unknown entity {entity_key!r}", code="not_found", params={"entity": entity_key}
-        )
+        raise _unknown_entity(entity_key)
     field_rows = (await _fetch_field_rows(connection, [entity_key]))[entity_key]
     enabled_modules = await enabled_patch_modules(connection, tenant_id=tenant_id)
     patch_rows = (await _fetch_entity_patches(connection, [entity_key], enabled_modules))[
@@ -2074,13 +2186,57 @@ async def _compiled_with(
         workflow=_row_dict(workflow_row) if workflow_row is not None else None,
         not_null=not_null.get(table_name, frozenset()),
     )
+    return _remember(cache_key, document)
+
+
+def _remember(cache_key: _CacheKey, document: CompiledEntity) -> tuple[CompiledEntity, str]:
+    """Keep a compiled document; returns it with its ETag."""
+    _tenant, _entity, version, fingerprint = cache_key
     etag = compute_etag(version=version, fingerprint=fingerprint)
-    with _cache_lock:
-        _cache[cache_key] = (document, etag)
-        _cache.move_to_end(cache_key)
-        while len(_cache) > _CACHE_MAX_SIZE:
-            _cache.popitem(last=False)
+    _cache.put(cache_key, (document, etag), len(document.model_dump_json()))
     return document, etag
+
+
+def _unknown_entity(entity_key: str) -> errors.NotFound:
+    return errors.NotFound(
+        f"Unknown entity {entity_key!r}", code="not_found", params={"entity": entity_key}
+    )
+
+
+def _with_stamps(fingerprint: str, entities: Iterable[CustomEntity]) -> str:
+    """The fingerprint of customizations and of what the entities made in the app are now."""
+    parts = [fingerprint, *(entity.stamp for entity in entities)]
+    return hashlib.sha256("\n".join(parts).encode()).hexdigest()
+
+
+async def _compiled_custom_entity(
+    connection: EngineConnection,
+    entity: CustomEntity,
+    row_entities: Mapping[str, CustomEntity],
+    *,
+    customizations: Sequence[Mapping[str, Any]],
+    row_type_rows: Sequence[Mapping[str, Any]],
+    version: int,
+) -> CompiledEntity:
+    """Compile an entity made in the app: no module can patch it or ship views for it."""
+    entity_row, field_rows = _made_rows(entity)
+    return compile_entity_document(
+        entity=entity_row,
+        fields=field_rows,
+        entity_patches=[],
+        customizations=customizations,
+        views=[],
+        version=version,
+        child_columns=await _fetch_child_columns(
+            connection,
+            entity=entity_row,
+            entity_patches=[],
+            customizations=customizations,
+            row_type_rows=row_type_rows,
+            made=row_entities,
+        ),
+        source=record_source(entity),
+    )
 
 
 #: Pending invalidation scopes coalesced from ``meta_changed`` payloads.
@@ -2119,26 +2275,18 @@ def _evict_scope(tenant_id: str | None, entity_key: str | None) -> int:
     """Evict the cache entries matching one scope; returns evicted count."""
     if tenant_id is None:
         mark_catalog_hooks_stale()  # a catalog change, not a tenant customization
-    with _cache_lock:
-        if tenant_id is None and entity_key is None:
-            evicted = len(_cache)
-            _cache.clear()
-            return evicted
-        doomed = [
-            key
-            for key in _cache
-            if (tenant_id is None or key[0] == tenant_id)
+    return _cache.drop_where(
+        lambda key: (
+            (tenant_id is None or key[0] == tenant_id)
             and (entity_key is None or key[1] == entity_key)
-        ]
-        for key in doomed:
-            del _cache[key]
-        return len(doomed)
+        )
+    )
 
 
 def _drain_pending() -> int:
     """Apply every coalesced scope; returns total evicted (test hook)."""
     global _pending_all
-    with _cache_lock:
+    with _pending_lock:
         scopes = set(_pending_scopes)
         _pending_scopes.clear()
         evict_all = _pending_all
@@ -2169,7 +2317,7 @@ def _enqueue_invalidation(payload: str) -> None:
         # A platform change (module sync or install): reload the catalog
         # hooks at once, not only when the coalesced drain runs.
         mark_catalog_hooks_stale()
-    with _cache_lock:
+    with _pending_lock:
         _pending_scopes.add(scope)
         if len(_pending_scopes) > _PENDING_SCOPE_CAP:
             _pending_scopes.clear()

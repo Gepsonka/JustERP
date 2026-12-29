@@ -56,17 +56,26 @@ from uuid import UUID
 import asyncpg
 
 from erp_core import errors
+from erp_core.custom_entities.source import RecordSource
 from erp_core.custom_values import fitting_values
-from erp_core.data.writes import NOW, Increment, JsonbMerge, Table, insert, update
+from erp_core.data.writes import (
+    NOW,
+    Increment,
+    JsonbMerge,
+    SharedEntity,
+    Table,
+    insert,
+    update,
+)
 from erp_core.filters import (
     FieldType,
     FilterField,
     compile_filter,
     compile_to_sql,
-    tree_scope_for_table,
 )
 from erp_core.kernel.document_guards import DocumentTable, register_document_table
 from erp_core.kernel.schema.field_types import UNSTORED_TYPES
+from erp_core.kernel.schema.records import COPY_COLUMNS
 
 if TYPE_CHECKING:
     from erp_core.metadata.compiler import CompiledEntity
@@ -135,6 +144,10 @@ _ENTITY_WRITE_COLUMNS: Final = (
 )
 
 
+#: The write layer fills these itself and refuses them from anybody else (ADR 0016).
+_COPY_COLUMNS: Final = tuple(column for columns in COPY_COLUMNS.values() for column in columns)
+
+
 def entity_write_table(entity: CompiledEntity) -> Table:
     """The write-layer :class:`Table` of an entity table (§6.2, issue #356).
 
@@ -143,8 +156,15 @@ def entity_write_table(entity: CompiledEntity) -> Table:
     standard document columns. Built once per table and column set. It
     also registers the entity's document rules (lifecycle, child, ledger,
     tree, version: :mod:`erp_core.kernel.document_guards`) if this process
-    has not yet.
+    has not yet. For an entity made in the app it is the shared table, confined
+    to that entity.
     """
+    if entity.source is not None:
+        return _entity_write_table(
+            entity.table,
+            _COPY_COLUMNS,
+            SharedEntity(entity.source.entity_id, entity.key, entity.source.revision),
+        )
     columns = tuple(
         field.name
         for field in entity.fields
@@ -155,11 +175,14 @@ def entity_write_table(entity: CompiledEntity) -> Table:
 
 
 @lru_cache(maxsize=1024)
-def _entity_write_table(name: str, columns: tuple[str, ...]) -> Table:
+def _entity_write_table(
+    name: str, columns: tuple[str, ...], shared: SharedEntity | None = None
+) -> Table:
     return Table(
         name,
         columns=(*columns, *_ENTITY_WRITE_COLUMNS),
         tenant_column="tenant_id",
+        entity=shared,
         register=False,
     )
 
@@ -341,15 +364,18 @@ def _bind_value(value: Any) -> Any:
     return value
 
 
-def _row_to_record(row: Mapping[str, Any], fieldtypes: Mapping[str, str]) -> dict[str, Any]:
+def _row_to_record(
+    row: Mapping[str, Any], fieldtypes: Mapping[str, str], source: RecordSource | None = None
+) -> dict[str, Any]:
     """Render one stored row as a flat record (custom merged, types kept).
 
     Unlike the API's JSON serializer this keeps native ``UUID``/``Decimal``
     /``datetime`` values for Python callers. ``custom`` arrives as ``dict``
     or JSON text over asyncpg; its keys merge to the top level. A value that
-    does not fit its field's type (``fieldtypes``) is ``None``.
+    does not fit its field's type (``fieldtypes``) is ``None``. ``source`` is
+    where the records of an entity made in the app come from.
     """
-    record = dict(row)
+    record = dict(row) if source is None else source.own_columns(row)
     raw_custom = record.pop("custom", {})
     custom: dict[str, Any] = {}
     if isinstance(raw_custom, dict):
@@ -445,8 +471,8 @@ class EntityStore:
         self._connection = connection
         self._entity: CompiledEntity = entity
         self._tenant_id = tenant_id if isinstance(tenant_id, UUID) else UUID(str(tenant_id))
-        self._schema, self._table = _split_table(entity.table)
-        self._qualified = _qualified(self._schema, self._table)
+        _split_table(entity.table)  # refuses a name that is none
+        self._qualified = entity.from_sql()
         self._fields = _entity_filter_fields(entity)
         columns: list[str] = []
         custom: list[str] = []
@@ -507,7 +533,9 @@ class EntityStore:
             f"SELECT * FROM {self._qualified} WHERE {' AND '.join(clauses)}",
             *params,
         )
-        return _row_to_record(row, self._field_types) if row is not None else None
+        return (
+            _row_to_record(row, self._field_types, self._entity.source) if row is not None else None
+        )
 
     async def find_one(
         self,
@@ -574,7 +602,7 @@ class EntityStore:
         if offset is not None:
             query += f" OFFSET {int(offset)}"
         rows = await self._connection.fetch(query, *params)
-        return [_row_to_record(row, self._field_types) for row in rows]
+        return [_row_to_record(row, self._field_types, self._entity.source) for row in rows]
 
     async def insert(
         self,
@@ -669,7 +697,7 @@ class EntityStore:
             )
         except asyncpg.UniqueViolationError as exc:
             raise _duplicate_error(entity_key, exc) from exc
-        return _row_to_record(row, self._field_types)
+        return _row_to_record(row, self._field_types, self._entity.source)
 
     async def update(
         self,
@@ -771,7 +799,7 @@ class EntityStore:
         except asyncpg.UniqueViolationError as exc:
             raise _duplicate_error(entity_key, exc) from exc
         if row is not None:
-            return _row_to_record(row, self._field_types)
+            return _row_to_record(row, self._field_types, self._entity.source)
         reread = await self._connection.fetchrow(
             f"SELECT version FROM {self._qualified}"
             " WHERE tenant_id = $1 AND id = $2 AND deleted_at IS NULL",
@@ -860,11 +888,7 @@ def _entity_filter_fields(entity: Any) -> dict[str, FilterField]:
         "modified_by": FilterField(name="modified_by", column="modified_by", fieldtype="uuid"),
         "version": FilterField(name="version", column="version", fieldtype="int"),
     }
-    tree_scope = None
-    if entity.tree is not None:
-        tree_scope = tree_scope_for_table(
-            entity.table, parent=entity.tree.parent, max_depth=entity.tree.max_depth
-        )
+    tree_scope = entity.tree_scope
     for field in entity.fields:
         if field.type in ("table", "computed"):
             continue
@@ -876,7 +900,12 @@ def _entity_filter_fields(entity: Any) -> dict[str, FilterField]:
             if tree_scope is not None and field.name == tree_scope.parent_column
             else None
         )
-        if field.storage == "custom":
+        if entity.is_selectable(field):
+            declared = FilterField(name=field.name, column=field.name, fieldtype=mapped, tree=scope)
+            fields[field.name] = declared
+            if field.storage == "custom":
+                fields[f"custom.{field.name}"] = declared
+        elif field.storage == "custom":
             declared = FilterField(
                 name=field.name,
                 column="custom",
@@ -886,10 +915,6 @@ def _entity_filter_fields(entity: Any) -> dict[str, FilterField]:
             )
             fields[field.name] = declared
             fields[f"custom.{field.name}"] = declared
-        elif field.storage == "column":
-            fields[field.name] = FilterField(
-                name=field.name, column=field.name, fieldtype=mapped, tree=scope
-            )
     if entity.is_child:
         fields["parent_id"] = FilterField(name="parent_id", column="parent_id", fieldtype="uuid")
         fields["parent_field"] = FilterField(name="parent_field", column="parent_field")

@@ -810,9 +810,9 @@ def test_compiled_fields_carry_the_zod_contract() -> None:
 def test_listener_evicts_only_the_notified_scope() -> None:
     invalidate_all_cached()
     document = _compile()
-    compiler._cache[("t1", "test.Widget", 7, "f")] = (document, '"7:f"')
-    compiler._cache[("t2", "test.Widget", 7, "f")] = (document, '"7:f"')
-    compiler._cache[("t1", "test.Order", 7, "f")] = (document, '"7:f"')
+    compiler._cache.put(("t1", "test.Widget", 7, "f"), (document, '"7:f"'), 1)
+    compiler._cache.put(("t2", "test.Widget", 7, "f"), (document, '"7:f"'), 1)
+    compiler._cache.put(("t1", "test.Order", 7, "f"), (document, '"7:f"'), 1)
     try:
         compiler._handle_notification(
             None,
@@ -820,13 +820,13 @@ def test_listener_evicts_only_the_notified_scope() -> None:
             "meta_changed",
             json.dumps({"tenant_id": "t1", "entity_key": "test.Widget"}),
         )
-        assert set(compiler._cache) == {
+        assert set(compiler._cache.keys()) == {
             ("t2", "test.Widget", 7, "f"),
             ("t1", "test.Order", 7, "f"),
         }
         # Legacy bare-module payloads (sync) evict everything.
         compiler._handle_notification(None, 0, "meta_changed", "test")
-        assert compiler._cache == {}
+        assert len(compiler._cache) == 0
     finally:
         invalidate_all_cached()
 
@@ -834,7 +834,7 @@ def test_listener_evicts_only_the_notified_scope() -> None:
 async def test_burst_invalidations_coalesce_and_stay_bounded(monkeypatch: Any) -> None:
     invalidate_all_cached()
     document = _compile()
-    compiler._cache[("t0", "test.Widget", 7, "f")] = (document, '"7:f"')
+    compiler._cache.put(("t0", "test.Widget", 7, "f"), (document, '"7:f"'), 1)
     monkeypatch.setattr(compiler, "_PENDING_SCOPE_CAP", 4)
     try:
         for index in range(200):
@@ -850,7 +850,7 @@ async def test_burst_invalidations_coalesce_and_stay_bounded(monkeypatch: Any) -
         await asyncio.sleep(0)
         assert compiler._pending_scopes == set()
         assert compiler._pending_all is False
-        assert compiler._cache == {}
+        assert len(compiler._cache) == 0
     finally:
         invalidate_all_cached()
 

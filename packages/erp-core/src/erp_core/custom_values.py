@@ -17,6 +17,11 @@ in SQL (``JSON_VALUE`` gives ``NULL`` where ``CAST`` fails) and in every record
 that is read (:func:`fitting_values`). It should not be there, because a field
 keeps its type as long as records have a value (issue #482), but one that is
 must not fail a list for everybody. It stays stored as it is.
+
+The driver sends the first and the last day a ``date`` can be in Python as
+``-infinity`` and ``infinity``, and a column of a table holds them so. The SQL here
+gives the same for ``0001-01-01`` and ``9999-12-31``, or no filter, page or report
+would find the days that people write for "until further notice".
 """
 
 from __future__ import annotations
@@ -37,7 +42,13 @@ from sqlalchemy.sql.elements import ColumnClause, ColumnElement
 if TYPE_CHECKING:
     from erp_core.filters import FieldType
 
-__all__ = ["custom_value", "custom_value_sql", "default_problem", "fitting_values"]
+__all__ = [
+    "custom_value",
+    "custom_value_sql",
+    "default_problem",
+    "fitting_values",
+    "json_value_sql",
+]
 
 _POSTGRES: Final[Dialect] = postgresql.dialect()  # type: ignore[no-untyped-call]
 
@@ -66,6 +77,9 @@ _ONLY: Final[dict[FieldType, str]] = {
     "time": ' ? (@ < "24" && @ like_regex "^..:")',
 }
 
+#: The days the driver knows by another name, with that name.
+_ENDLESS: Final = (("0001-01-01", "-infinity"), ("9999-12-31", "infinity"))
+
 _KEY: Final = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 
@@ -75,12 +89,14 @@ def custom_value(
     *,
     tenant: ColumnElement[Any],
     table: str | None = None,
+    as_days: bool = False,
 ) -> ColumnElement[Any]:
     """The value of custom field ``key`` in the rows of ``tenant``, NULL in all others.
 
     A stored value that does not fit the type is NULL too. A text is the bare
     extraction, for every row: anything fits. ``table`` is the table's name or
-    alias in the statement, an identifier the caller has checked.
+    alias in the statement, an identifier the caller has checked. ``as_days`` leaves
+    the first and the last day days, for a calendar; date columns have them as infinity.
     """
     if _KEY.fullmatch(key) is None:
         raise ValueError(f"invalid custom field name {key!r}")
@@ -90,15 +106,47 @@ def custom_value(
         sa.table(table, custom, owner)  # qualifies both columns
     if fieldtype == "text":
         return custom.op("->>")(sa.literal(key))
-    sql_type = _SQL_TYPES[fieldtype]
-    path = f"'strict $.\"{key}\"{_ONLY.get(fieldtype, '')}'"
-    returning = sql_type.compile(dialect=_POSTGRES)
-    argument = custom.op(",")(sa.literal_column(f"{path} RETURNING {returning}"))
-    return sa.case((owner == tenant, sa.func.JSON_VALUE(argument, type_=sql_type)))
+    argument = custom.op(",")(sa.literal_column(_path(key, fieldtype)))
+    value: ColumnElement[Any] = sa.func.JSON_VALUE(argument, type_=_SQL_TYPES[fieldtype])
+    if fieldtype == "date" and not as_days:
+        days = {_day(day): _day(name) for day, name in _ENDLESS}
+        value = sa.case(days, value=value, else_=value)
+    return sa.case((owner == tenant, value))
+
+
+def _day(text: str) -> ColumnElement[Any]:
+    return sa.literal_column(f"DATE '{text}'", sa.Date())
+
+
+def _path(key: str, fieldtype: FieldType) -> str:
+    """What ``JSON_VALUE`` takes after the document: the path to the value, and its type."""
+    returning = _SQL_TYPES[fieldtype].compile(dialect=_POSTGRES)
+    return f"'strict $.\"{key}\"{_ONLY.get(fieldtype, '')}' RETURNING {returning}"
+
+
+def json_value_sql(document: str, key: str, fieldtype: FieldType) -> str:
+    """The value under ``key`` of the JSON that the SQL ``document`` is, like :func:`custom_value`.
+
+    For a document the statement brings itself, which is of one tenant anyway.
+    """
+    if _KEY.fullmatch(key) is None:
+        raise ValueError(f"invalid custom field name {key!r}")
+    if fieldtype == "text":
+        return f"({document} ->> '{key}')"
+    value = f"JSON_VALUE({document}, {_path(key, fieldtype)})"
+    if fieldtype != "date":
+        return value
+    days = " ".join(f"WHEN DATE '{day}' THEN DATE '{name}'" for day, name in _ENDLESS)
+    return f"(CASE {value} {days} ELSE {value} END)"
 
 
 def custom_value_sql(
-    key: str, fieldtype: FieldType, *, tenant: str | UUID, table: str | None = None
+    key: str,
+    fieldtype: FieldType,
+    *,
+    tenant: str | UUID,
+    table: str | None = None,
+    as_days: bool = False,
 ) -> str:
     """:func:`custom_value` as SQL text, in parentheses.
 
@@ -106,9 +154,8 @@ def custom_value_sql(
     or the id itself for a statement without parameters, such as an index.
     """
     owner = sa.literal(tenant, sa.Uuid) if isinstance(tenant, UUID) else sa.literal_column(tenant)
-    compiled = custom_value(key, fieldtype, tenant=owner, table=table).compile(
-        dialect=_POSTGRES, compile_kwargs={"literal_binds": True}
-    )
+    value = custom_value(key, fieldtype, tenant=owner, table=table, as_days=as_days)
+    compiled = value.compile(dialect=_POSTGRES, compile_kwargs={"literal_binds": True})
     return f"({compiled})"
 
 

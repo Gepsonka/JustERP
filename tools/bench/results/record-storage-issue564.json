@@ -1,0 +1,2109 @@
+{
+ "load": {
+  "json_record": {
+   "data_mb": 683,
+   "index_mb": 150
+  },
+  "slot_record": {
+   "data_mb": 683,
+   "index_mb": 509
+  },
+  "record_value": {
+   "data_mb": 399,
+   "index_mb": 593
+  },
+  "own.big": {
+   "data_mb": 111,
+   "index_mb": 113
+  },
+  "_load": [
+   16.4,
+   19.5,
+   22.3
+  ]
+ },
+ "partitioned": {
+  "partition_of_the_big_company_mb": 212,
+  "_load": [
+   13.2,
+   17.9,
+   21.5
+  ]
+ },
+ "many-tables": {
+  "seconds_to_create": 26.8,
+  "relations": 66326,
+  "catalog_mb": {
+   "before": 13,
+   "after": 168
+  },
+  "seconds_to_add_a_column_to_500": 1.0,
+  "connection_memory_kb": {
+   "fresh": 1324,
+   "after 1,000 tables": 78198
+  },
+  "_load": [
+   13.4,
+   17.5,
+   21.2
+  ]
+ },
+ "read:json": {
+  "big": {
+   "open one record": {
+    "ms": 0.1,
+    "best_ms": 0.06,
+    "first_ms": 11.22,
+    "planning_ms": 0.07,
+    "buffers": 6,
+    "rows": 1,
+    "plan": "Index Scan json_record_tenant_id_id_idx"
+   },
+   "list, newest first": {
+    "ms": 0.11,
+    "best_ms": 0.08,
+    "first_ms": 4.18,
+    "planning_ms": 0.06,
+    "buffers": 26,
+    "rows": 51,
+    "plan": "Index Scan json_record_tenant_id_entity_id_modified_at_id_idx"
+   },
+   "list, a page in the middle": {
+    "ms": 0.18,
+    "best_ms": 0.12,
+    "first_ms": 2.65,
+    "planning_ms": 0.08,
+    "buffers": 27,
+    "rows": 51,
+    "plan": "Index Scan json_record_tenant_id_entity_id_modified_at_id_idx"
+   },
+   "filter by a choice": {
+    "ms": 0.32,
+    "best_ms": 0.19,
+    "first_ms": 13.77,
+    "planning_ms": 0.07,
+    "buffers": 140,
+    "rows": 51,
+    "plan": "Index Scan json_record_tenant_id_entity_id_modified_at_id_idx"
+   },
+   "filter by a unique text": {
+    "ms": 383.06,
+    "best_ms": 339.53,
+    "first_ms": 1700.87,
+    "planning_ms": 0.08,
+    "buffers": 89372,
+    "rows": 1,
+    "plan": "Index Scan json_record_tenant_id_entity_id_modified_at_id_idx"
+   },
+   "filter by price and date": {
+    "ms": 300.98,
+    "best_ms": 244.36,
+    "first_ms": 370.91,
+    "planning_ms": 0.08,
+    "buffers": 89149,
+    "rows": 51,
+    "plan": "Bitmap Heap Scan"
+   },
+   "sort by a text": {
+    "ms": 517.07,
+    "best_ms": 477.3,
+    "first_ms": 491.67,
+    "planning_ms": 0.08,
+    "buffers": 89119,
+    "rows": 51,
+    "plan": "Bitmap Heap Scan"
+   },
+   "sort by a number, highest first": {
+    "ms": 376.74,
+    "best_ms": 309.25,
+    "first_ms": 300.06,
+    "planning_ms": 0.07,
+    "buffers": 89149,
+    "rows": 51,
+    "plan": "Bitmap Heap Scan"
+   },
+   "sort by a date": {
+    "ms": 476.99,
+    "best_ms": 456.58,
+    "first_ms": 469.8,
+    "planning_ms": 0.07,
+    "buffers": 89119,
+    "rows": 51,
+    "plan": "Bitmap Heap Scan"
+   },
+   "search in two texts": {
+    "ms": 536.89,
+    "best_ms": 529.96,
+    "first_ms": 523.46,
+    "planning_ms": 0.07,
+    "buffers": 89372,
+    "rows": 4,
+    "plan": "Index Scan json_record_tenant_id_entity_id_modified_at_id_idx"
+   },
+   "records that link to one": {
+    "ms": 397.06,
+    "best_ms": 388.11,
+    "first_ms": 474.46,
+    "planning_ms": 0.07,
+    "buffers": 89372,
+    "rows": 40,
+    "plan": "Index Scan json_record_tenant_id_entity_id_modified_at_id_idx"
+   },
+   "count": {
+    "ms": 455.74,
+    "best_ms": 397.4,
+    "first_ms": 375.14,
+    "planning_ms": 0.05,
+    "buffers": 89119,
+    "rows": 1,
+    "plan": "Aggregate"
+   },
+   "report: totals per choice": {
+    "ms": 556.11,
+    "best_ms": 379.8,
+    "first_ms": 1443.16,
+    "planning_ms": 0.09,
+    "buffers": 89135,
+    "rows": 6,
+    "plan": "Aggregate"
+   },
+   "report: field without a copy": {
+    "ms": 411.56,
+    "best_ms": 370.35,
+    "first_ms": 470.82,
+    "planning_ms": 0.09,
+    "buffers": 89133,
+    "rows": 2,
+    "plan": "Aggregate"
+   }
+  },
+  "small": {
+   "open one record": {
+    "ms": 0.08,
+    "best_ms": 0.06,
+    "first_ms": 1.0,
+    "planning_ms": 0.06,
+    "buffers": 9,
+    "rows": 1,
+    "plan": "Index Scan json_record_tenant_id_entity_id_modified_at_id_idx"
+   },
+   "list, newest first": {
+    "ms": 0.11,
+    "best_ms": 0.07,
+    "first_ms": 0.23,
+    "planning_ms": 0.04,
+    "buffers": 55,
+    "rows": 51,
+    "plan": "Index Scan json_record_tenant_id_entity_id_modified_at_id_idx"
+   },
+   "list, a page in the middle": {
+    "ms": 0.1,
+    "best_ms": 0.06,
+    "first_ms": 0.34,
+    "planning_ms": 0.05,
+    "buffers": 51,
+    "rows": 48,
+    "plan": "Index Scan json_record_tenant_id_entity_id_modified_at_id_idx"
+   },
+   "filter by a choice": {
+    "ms": 0.14,
+    "best_ms": 0.1,
+    "first_ms": 0.21,
+    "planning_ms": 0.04,
+    "buffers": 104,
+    "rows": 34,
+    "plan": "Index Scan json_record_tenant_id_entity_id_modified_at_id_idx"
+   },
+   "filter by a unique text": {
+    "ms": 0.13,
+    "best_ms": 0.07,
+    "first_ms": 0.12,
+    "planning_ms": 0.04,
+    "buffers": 104,
+    "rows": 1,
+    "plan": "Index Scan json_record_tenant_id_entity_id_modified_at_id_idx"
+   },
+   "filter by price and date": {
+    "ms": 0.14,
+    "best_ms": 0.12,
+    "first_ms": 0.17,
+    "planning_ms": 0.05,
+    "buffers": 104,
+    "rows": 0,
+    "plan": "Index Scan json_record_tenant_id_entity_id_modified_at_id_idx"
+   },
+   "sort by a text": {
+    "ms": 0.34,
+    "best_ms": 0.26,
+    "first_ms": 0.27,
+    "planning_ms": 0.05,
+    "buffers": 104,
+    "rows": 51,
+    "plan": "Index Scan json_record_tenant_id_entity_id_modified_at_id_idx"
+   },
+   "sort by a number, highest first": {
+    "ms": 0.34,
+    "best_ms": 0.28,
+    "first_ms": 1.13,
+    "planning_ms": 0.07,
+    "buffers": 104,
+    "rows": 51,
+    "plan": "Index Scan json_record_tenant_id_entity_id_modified_at_id_idx"
+   },
+   "sort by a date": {
+    "ms": 0.25,
+    "best_ms": 0.19,
+    "first_ms": 0.21,
+    "planning_ms": 0.05,
+    "buffers": 104,
+    "rows": 51,
+    "plan": "Index Scan json_record_tenant_id_entity_id_modified_at_id_idx"
+   },
+   "search in two texts": {
+    "ms": 0.23,
+    "best_ms": 0.21,
+    "first_ms": 0.31,
+    "planning_ms": 0.05,
+    "buffers": 104,
+    "rows": 0,
+    "plan": "Index Scan json_record_tenant_id_entity_id_modified_at_id_idx"
+   },
+   "records that link to one": {
+    "ms": 0.16,
+    "best_ms": 0.13,
+    "first_ms": 0.2,
+    "planning_ms": 0.05,
+    "buffers": 104,
+    "rows": 0,
+    "plan": "Index Scan json_record_tenant_id_entity_id_modified_at_id_idx"
+   },
+   "count": {
+    "ms": 0.13,
+    "best_ms": 0.1,
+    "first_ms": 0.19,
+    "planning_ms": 0.03,
+    "buffers": 104,
+    "rows": 1,
+    "plan": "Aggregate"
+   },
+   "report: totals per choice": {
+    "ms": 0.22,
+    "best_ms": 0.19,
+    "first_ms": 0.28,
+    "planning_ms": 0.05,
+    "buffers": 104,
+    "rows": 3,
+    "plan": "Aggregate"
+   },
+   "report: field without a copy": {
+    "ms": 0.3,
+    "best_ms": 0.22,
+    "first_ms": 0.32,
+    "planning_ms": 0.05,
+    "buffers": 104,
+    "rows": 1,
+    "plan": "Aggregate"
+   }
+  },
+  "_load": [
+   15.0,
+   17.5,
+   21.1
+  ]
+ },
+ "read:slots": {
+  "big": {
+   "open one record": {
+    "ms": 0.18,
+    "best_ms": 0.13,
+    "first_ms": 16.13,
+    "planning_ms": 0.15,
+    "buffers": 6,
+    "rows": 1,
+    "plan": "Index Scan slot_record_tenant_id_id_idx"
+   },
+   "list, newest first": {
+    "ms": 0.14,
+    "best_ms": 0.13,
+    "first_ms": 3.37,
+    "planning_ms": 0.1,
+    "buffers": 26,
+    "rows": 51,
+    "plan": "Index Scan slot_record_tenant_id_entity_id_modified_at_id_idx"
+   },
+   "list, a page in the middle": {
+    "ms": 0.15,
+    "best_ms": 0.12,
+    "first_ms": 1.47,
+    "planning_ms": 0.11,
+    "buffers": 26,
+    "rows": 51,
+    "plan": "Index Scan slot_record_tenant_id_entity_id_modified_at_id_idx"
+   },
+   "filter by a choice": {
+    "ms": 0.31,
+    "best_ms": 0.25,
+    "first_ms": 7.14,
+    "planning_ms": 0.14,
+    "buffers": 139,
+    "rows": 51,
+    "plan": "Index Scan slot_record_tenant_id_entity_id_modified_at_id_idx"
+   },
+   "filter by a unique text": {
+    "ms": 0.14,
+    "best_ms": 0.1,
+    "first_ms": 2.04,
+    "planning_ms": 0.11,
+    "buffers": 4,
+    "rows": 1,
+    "plan": "Index Scan slot_record_tenant_id_entity_id_text_2_id_idx"
+   },
+   "filter by price and date": {
+    "ms": 1.55,
+    "best_ms": 1.34,
+    "first_ms": 16.72,
+    "planning_ms": 0.17,
+    "buffers": 1087,
+    "rows": 51,
+    "plan": "Bitmap Heap Scan"
+   },
+   "sort by a text": {
+    "ms": 0.19,
+    "best_ms": 0.15,
+    "first_ms": 1.42,
+    "planning_ms": 0.12,
+    "buffers": 56,
+    "rows": 51,
+    "plan": "Index Scan slot_record_tenant_id_entity_id_text_1_id_idx"
+   },
+   "sort by a number, highest first": {
+    "ms": 0.18,
+    "best_ms": 0.12,
+    "first_ms": 1.56,
+    "planning_ms": 0.13,
+    "buffers": 56,
+    "rows": 51,
+    "plan": "Index Scan slot_record_tenant_id_entity_id_number_1_id_idx"
+   },
+   "sort by a date": {
+    "ms": 0.26,
+    "best_ms": 0.16,
+    "first_ms": 2.44,
+    "planning_ms": 0.15,
+    "buffers": 54,
+    "rows": 51,
+    "plan": "Index Scan slot_record_tenant_id_entity_id_time_1_id_idx"
+   },
+   "search in two texts": {
+    "ms": 991.73,
+    "best_ms": 722.72,
+    "first_ms": 1070.0,
+    "planning_ms": 0.37,
+    "buffers": 89119,
+    "rows": 4,
+    "plan": "Bitmap Heap Scan"
+   },
+   "records that link to one": {
+    "ms": 0.26,
+    "best_ms": 0.16,
+    "first_ms": 1.63,
+    "planning_ms": 0.18,
+    "buffers": 24,
+    "rows": 40,
+    "plan": "Index Scan slot_record_tenant_id_entity_id_link_1_id_idx"
+   },
+   "count": {
+    "ms": 416.36,
+    "best_ms": 400.68,
+    "first_ms": 406.84,
+    "planning_ms": 0.43,
+    "buffers": 89119,
+    "rows": 1,
+    "plan": "Aggregate"
+   },
+   "report: totals per choice": {
+    "ms": 451.35,
+    "best_ms": 425.65,
+    "first_ms": 737.49,
+    "planning_ms": 0.25,
+    "buffers": 89119,
+    "rows": 6,
+    "plan": "Aggregate"
+   },
+   "report: field without a copy": {
+    "ms": 538.82,
+    "best_ms": 507.7,
+    "first_ms": 585.48,
+    "planning_ms": 0.27,
+    "buffers": 89122,
+    "rows": 2,
+    "plan": "Aggregate"
+   }
+  },
+  "small": {
+   "open one record": {
+    "ms": 0.18,
+    "best_ms": 0.12,
+    "first_ms": 2.15,
+    "planning_ms": 0.13,
+    "buffers": 9,
+    "rows": 1,
+    "plan": "Index Scan slot_record_tenant_id_entity_id_modified_at_id_idx"
+   },
+   "list, newest first": {
+    "ms": 0.22,
+    "best_ms": 0.16,
+    "first_ms": 0.39,
+    "planning_ms": 0.14,
+    "buffers": 55,
+    "rows": 51,
+    "plan": "Index Scan slot_record_tenant_id_entity_id_modified_at_id_idx"
+   },
+   "list, a page in the middle": {
+    "ms": 0.17,
+    "best_ms": 0.13,
+    "first_ms": 0.34,
+    "planning_ms": 0.12,
+    "buffers": 51,
+    "rows": 48,
+    "plan": "Index Scan slot_record_tenant_id_entity_id_modified_at_id_idx"
+   },
+   "filter by a choice": {
+    "ms": 0.24,
+    "best_ms": 0.15,
+    "first_ms": 0.29,
+    "planning_ms": 0.12,
+    "buffers": 104,
+    "rows": 34,
+    "plan": "Index Scan slot_record_tenant_id_entity_id_modified_at_id_idx"
+   },
+   "filter by a unique text": {
+    "ms": 0.14,
+    "best_ms": 0.13,
+    "first_ms": 0.2,
+    "planning_ms": 0.08,
+    "buffers": 104,
+    "rows": 1,
+    "plan": "Index Scan slot_record_tenant_id_entity_id_modified_at_id_idx"
+   },
+   "filter by price and date": {
+    "ms": 0.16,
+    "best_ms": 0.14,
+    "first_ms": 0.27,
+    "planning_ms": 0.1,
+    "buffers": 104,
+    "rows": 0,
+    "plan": "Index Scan slot_record_tenant_id_entity_id_modified_at_id_idx"
+   },
+   "sort by a text": {
+    "ms": 0.31,
+    "best_ms": 0.26,
+    "first_ms": 0.41,
+    "planning_ms": 0.14,
+    "buffers": 104,
+    "rows": 51,
+    "plan": "Index Scan slot_record_tenant_id_entity_id_modified_at_id_idx"
+   },
+   "sort by a number, highest first": {
+    "ms": 0.29,
+    "best_ms": 0.14,
+    "first_ms": 1.46,
+    "planning_ms": 0.19,
+    "buffers": 54,
+    "rows": 51,
+    "plan": "Index Scan slot_record_tenant_id_entity_id_number_1_id_idx"
+   },
+   "sort by a date": {
+    "ms": 0.29,
+    "best_ms": 0.16,
+    "first_ms": 1.6,
+    "planning_ms": 0.14,
+    "buffers": 55,
+    "rows": 51,
+    "plan": "Index Scan slot_record_tenant_id_entity_id_time_1_id_idx"
+   },
+   "search in two texts": {
+    "ms": 0.41,
+    "best_ms": 0.33,
+    "first_ms": 0.61,
+    "planning_ms": 0.22,
+    "buffers": 104,
+    "rows": 0,
+    "plan": "Index Scan slot_record_tenant_id_entity_id_modified_at_id_idx"
+   },
+   "records that link to one": {
+    "ms": 0.2,
+    "best_ms": 0.16,
+    "first_ms": 0.34,
+    "planning_ms": 0.12,
+    "buffers": 104,
+    "rows": 0,
+    "plan": "Index Scan slot_record_tenant_id_entity_id_modified_at_id_idx"
+   },
+   "count": {
+    "ms": 0.13,
+    "best_ms": 0.12,
+    "first_ms": 0.23,
+    "planning_ms": 0.07,
+    "buffers": 104,
+    "rows": 1,
+    "plan": "Aggregate"
+   },
+   "report: totals per choice": {
+    "ms": 0.26,
+    "best_ms": 0.17,
+    "first_ms": 0.34,
+    "planning_ms": 0.12,
+    "buffers": 104,
+    "rows": 3,
+    "plan": "Aggregate"
+   },
+   "report: field without a copy": {
+    "ms": 0.27,
+    "best_ms": 0.21,
+    "first_ms": 0.25,
+    "planning_ms": 0.1,
+    "buffers": 104,
+    "rows": 1,
+    "plan": "Aggregate"
+   }
+  },
+  "_load": [
+   17.9,
+   17.9,
+   21.0
+  ]
+ },
+ "read:partitioned": {
+  "big": {
+   "open one record": {
+    "ms": 0.22,
+    "best_ms": 0.18,
+    "first_ms": 6.52,
+    "planning_ms": 0.2,
+    "buffers": 6,
+    "rows": 1,
+    "plan": "Index Scan part_record_30_pkey"
+   },
+   "list, newest first": {
+    "ms": 0.14,
+    "best_ms": 0.12,
+    "first_ms": 1.09,
+    "planning_ms": 0.11,
+    "buffers": 10,
+    "rows": 51,
+    "plan": "Index Scan part_record_30_tenant_id_entity_id_modified_at_id_idx"
+   },
+   "list, a page in the middle": {
+    "ms": 0.2,
+    "best_ms": 0.13,
+    "first_ms": 1.32,
+    "planning_ms": 0.16,
+    "buffers": 12,
+    "rows": 51,
+    "plan": "Index Scan part_record_30_tenant_id_entity_id_modified_at_id_idx"
+   },
+   "filter by a choice": {
+    "ms": 0.25,
+    "best_ms": 0.22,
+    "first_ms": 2.64,
+    "planning_ms": 0.15,
+    "buffers": 48,
+    "rows": 51,
+    "plan": "Index Scan part_record_30_tenant_id_entity_id_modified_at_id_idx"
+   },
+   "filter by a unique text": {
+    "ms": 0.21,
+    "best_ms": 0.18,
+    "first_ms": 0.37,
+    "planning_ms": 0.18,
+    "buffers": 4,
+    "rows": 1,
+    "plan": "Index Scan part_record_30_tenant_id_entity_id_text_2_id_idx"
+   },
+   "filter by price and date": {
+    "ms": 1.57,
+    "best_ms": 1.08,
+    "first_ms": 9.73,
+    "planning_ms": 0.24,
+    "buffers": 2027,
+    "rows": 51,
+    "plan": "Index Scan part_record_30_tenant_id_entity_id_number_1_id_idx"
+   },
+   "sort by a text": {
+    "ms": 0.24,
+    "best_ms": 0.21,
+    "first_ms": 0.87,
+    "planning_ms": 0.17,
+    "buffers": 55,
+    "rows": 51,
+    "plan": "Index Scan part_record_30_tenant_id_entity_id_text_1_id_idx"
+   },
+   "sort by a number, highest first": {
+    "ms": 0.22,
+    "best_ms": 0.18,
+    "first_ms": 1.35,
+    "planning_ms": 0.15,
+    "buffers": 56,
+    "rows": 51,
+    "plan": "Index Scan part_record_30_tenant_id_entity_id_number_1_id_idx"
+   },
+   "sort by a date": {
+    "ms": 0.22,
+    "best_ms": 0.17,
+    "first_ms": 0.97,
+    "planning_ms": 0.16,
+    "buffers": 54,
+    "rows": 51,
+    "plan": "Index Scan part_record_30_tenant_id_entity_id_time_1_id_idx"
+   },
+   "search in two texts": {
+    "ms": 93.88,
+    "best_ms": 91.0,
+    "first_ms": 169.86,
+    "planning_ms": 0.34,
+    "buffers": 27225,
+    "rows": 4,
+    "plan": "Seq Scan"
+   },
+   "records that link to one": {
+    "ms": 0.24,
+    "best_ms": 0.2,
+    "first_ms": 0.94,
+    "planning_ms": 0.19,
+    "buffers": 23,
+    "rows": 40,
+    "plan": "Index Scan part_record_30_tenant_id_entity_id_link_1_id_idx"
+   },
+   "count": {
+    "ms": 28.03,
+    "best_ms": 26.32,
+    "first_ms": 141.7,
+    "planning_ms": 0.2,
+    "buffers": 1876,
+    "rows": 1,
+    "plan": "Aggregate"
+   },
+   "report: totals per choice": {
+    "ms": 46.92,
+    "best_ms": 44.77,
+    "first_ms": 47.84,
+    "planning_ms": 0.22,
+    "buffers": 27141,
+    "rows": 6,
+    "plan": "Aggregate"
+   },
+   "report: field without a copy": {
+    "ms": 148.57,
+    "best_ms": 146.09,
+    "first_ms": 145.57,
+    "planning_ms": 0.23,
+    "buffers": 27125,
+    "rows": 2,
+    "plan": "Aggregate"
+   }
+  },
+  "small": {
+   "open one record": {
+    "ms": 0.3,
+    "best_ms": 0.24,
+    "first_ms": 7.58,
+    "planning_ms": 0.27,
+    "buffers": 7,
+    "rows": 1,
+    "plan": "Index Scan part_record_20_pkey"
+   },
+   "list, newest first": {
+    "ms": 0.34,
+    "best_ms": 0.28,
+    "first_ms": 1.92,
+    "planning_ms": 0.18,
+    "buffers": 104,
+    "rows": 51,
+    "plan": "Bitmap Heap Scan"
+   },
+   "list, a page in the middle": {
+    "ms": 0.25,
+    "best_ms": 0.22,
+    "first_ms": 0.29,
+    "planning_ms": 0.15,
+    "buffers": 51,
+    "rows": 48,
+    "plan": "Bitmap Heap Scan"
+   },
+   "filter by a choice": {
+    "ms": 0.35,
+    "best_ms": 0.21,
+    "first_ms": 0.37,
+    "planning_ms": 0.21,
+    "buffers": 37,
+    "rows": 34,
+    "plan": "Index Scan part_record_20_tenant_id_entity_id_text_3_id_idx"
+   },
+   "filter by a unique text": {
+    "ms": 0.18,
+    "best_ms": 0.16,
+    "first_ms": 0.43,
+    "planning_ms": 0.16,
+    "buffers": 4,
+    "rows": 1,
+    "plan": "Index Scan part_record_20_tenant_id_entity_id_text_2_id_idx"
+   },
+   "filter by price and date": {
+    "ms": 0.25,
+    "best_ms": 0.19,
+    "first_ms": 0.39,
+    "planning_ms": 0.22,
+    "buffers": 3,
+    "rows": 0,
+    "plan": "Index Scan part_record_20_tenant_id_entity_id_time_1_id_idx"
+   },
+   "sort by a text": {
+    "ms": 0.42,
+    "best_ms": 0.37,
+    "first_ms": 2.27,
+    "planning_ms": 0.18,
+    "buffers": 105,
+    "rows": 51,
+    "plan": "Bitmap Heap Scan"
+   },
+   "sort by a number, highest first": {
+    "ms": 0.31,
+    "best_ms": 0.23,
+    "first_ms": 0.56,
+    "planning_ms": 0.17,
+    "buffers": 104,
+    "rows": 51,
+    "plan": "Bitmap Heap Scan"
+   },
+   "sort by a date": {
+    "ms": 0.35,
+    "best_ms": 0.25,
+    "first_ms": 0.84,
+    "planning_ms": 0.2,
+    "buffers": 104,
+    "rows": 51,
+    "plan": "Bitmap Heap Scan"
+   },
+   "search in two texts": {
+    "ms": 0.54,
+    "best_ms": 0.45,
+    "first_ms": 0.7,
+    "planning_ms": 0.32,
+    "buffers": 104,
+    "rows": 0,
+    "plan": "Bitmap Heap Scan"
+   },
+   "records that link to one": {
+    "ms": 0.21,
+    "best_ms": 0.18,
+    "first_ms": 0.26,
+    "planning_ms": 0.19,
+    "buffers": 3,
+    "rows": 0,
+    "plan": "Index Scan part_record_20_tenant_id_entity_id_link_1_id_idx"
+   },
+   "count": {
+    "ms": 0.18,
+    "best_ms": 0.15,
+    "first_ms": 0.29,
+    "planning_ms": 0.15,
+    "buffers": 5,
+    "rows": 1,
+    "plan": "Aggregate"
+   },
+   "report: totals per choice": {
+    "ms": 0.33,
+    "best_ms": 0.29,
+    "first_ms": 0.45,
+    "planning_ms": 0.16,
+    "buffers": 104,
+    "rows": 3,
+    "plan": "Aggregate"
+   },
+   "report: field without a copy": {
+    "ms": 0.39,
+    "best_ms": 0.3,
+    "first_ms": 0.51,
+    "planning_ms": 0.17,
+    "buffers": 104,
+    "rows": 1,
+    "plan": "Aggregate"
+   }
+  },
+  "_load": [
+   19.2,
+   18.3,
+   21.1
+  ]
+ },
+ "read:projected": {
+  "big": {
+   "open one record": {
+    "ms": 0.33,
+    "best_ms": 0.24,
+    "first_ms": 2.25,
+    "planning_ms": 0.28,
+    "buffers": 6,
+    "rows": 1,
+    "plan": "Index Scan part_record_30_pkey"
+   },
+   "list, newest first": {
+    "ms": 0.3,
+    "best_ms": 0.25,
+    "first_ms": 0.76,
+    "planning_ms": 0.17,
+    "buffers": 10,
+    "rows": 51,
+    "plan": "Index Scan part_record_30_tenant_id_entity_id_modified_at_id_idx"
+   },
+   "list, a page in the middle": {
+    "ms": 0.29,
+    "best_ms": 0.26,
+    "first_ms": 0.54,
+    "planning_ms": 0.19,
+    "buffers": 12,
+    "rows": 51,
+    "plan": "Index Scan part_record_30_tenant_id_entity_id_modified_at_id_idx"
+   },
+   "filter by a choice": {
+    "ms": 0.42,
+    "best_ms": 0.31,
+    "first_ms": 0.57,
+    "planning_ms": 0.24,
+    "buffers": 48,
+    "rows": 51,
+    "plan": "Index Scan part_record_30_tenant_id_entity_id_modified_at_id_idx"
+   },
+   "filter by a unique text": {
+    "ms": 0.23,
+    "best_ms": 0.2,
+    "first_ms": 0.34,
+    "planning_ms": 0.18,
+    "buffers": 4,
+    "rows": 1,
+    "plan": "Index Scan part_record_30_tenant_id_entity_id_text_2_id_idx"
+   },
+   "filter by price and date": {
+    "ms": 2.1,
+    "best_ms": 1.92,
+    "first_ms": 2.55,
+    "planning_ms": 0.25,
+    "buffers": 2027,
+    "rows": 51,
+    "plan": "Index Scan part_record_30_tenant_id_entity_id_number_1_id_idx"
+   },
+   "sort by a text": {
+    "ms": 0.3,
+    "best_ms": 0.24,
+    "first_ms": 0.36,
+    "planning_ms": 0.17,
+    "buffers": 55,
+    "rows": 51,
+    "plan": "Index Scan part_record_30_tenant_id_entity_id_text_1_id_idx"
+   },
+   "sort by a number, highest first": {
+    "ms": 0.35,
+    "best_ms": 0.32,
+    "first_ms": 0.43,
+    "planning_ms": 0.2,
+    "buffers": 56,
+    "rows": 51,
+    "plan": "Index Scan part_record_30_tenant_id_entity_id_number_1_id_idx"
+   },
+   "sort by a date": {
+    "ms": 0.32,
+    "best_ms": 0.29,
+    "first_ms": 0.37,
+    "planning_ms": 0.18,
+    "buffers": 54,
+    "rows": 51,
+    "plan": "Index Scan part_record_30_tenant_id_entity_id_time_1_id_idx"
+   },
+   "search in two texts": {
+    "ms": 104.65,
+    "best_ms": 93.83,
+    "first_ms": 102.3,
+    "planning_ms": 0.4,
+    "buffers": 27225,
+    "rows": 4,
+    "plan": "Seq Scan"
+   },
+   "records that link to one": {
+    "ms": 0.32,
+    "best_ms": 0.3,
+    "first_ms": 0.47,
+    "planning_ms": 0.19,
+    "buffers": 23,
+    "rows": 40,
+    "plan": "Index Scan part_record_30_tenant_id_entity_id_link_1_id_idx"
+   },
+   "count": {
+    "ms": 27.86,
+    "best_ms": 26.03,
+    "first_ms": 29.33,
+    "planning_ms": 0.23,
+    "buffers": 1875,
+    "rows": 1,
+    "plan": "Aggregate"
+   },
+   "report: totals per choice": {
+    "ms": 54.44,
+    "best_ms": 49.88,
+    "first_ms": 58.13,
+    "planning_ms": 0.26,
+    "buffers": 27141,
+    "rows": 6,
+    "plan": "Aggregate"
+   },
+   "report: field without a copy": {
+    "ms": 151.63,
+    "best_ms": 147.16,
+    "first_ms": 182.08,
+    "planning_ms": 0.36,
+    "buffers": 27125,
+    "rows": 2,
+    "plan": "Aggregate"
+   }
+  },
+  "small": {
+   "open one record": {
+    "ms": 0.38,
+    "best_ms": 0.23,
+    "first_ms": 1.02,
+    "planning_ms": 0.34,
+    "buffers": 7,
+    "rows": 1,
+    "plan": "Index Scan part_record_20_pkey"
+   },
+   "list, newest first": {
+    "ms": 0.46,
+    "best_ms": 0.41,
+    "first_ms": 0.53,
+    "planning_ms": 0.19,
+    "buffers": 104,
+    "rows": 51,
+    "plan": "Bitmap Heap Scan"
+   },
+   "list, a page in the middle": {
+    "ms": 0.31,
+    "best_ms": 0.27,
+    "first_ms": 0.53,
+    "planning_ms": 0.17,
+    "buffers": 51,
+    "rows": 48,
+    "plan": "Bitmap Heap Scan"
+   },
+   "filter by a choice": {
+    "ms": 0.3,
+    "best_ms": 0.28,
+    "first_ms": 0.38,
+    "planning_ms": 0.19,
+    "buffers": 37,
+    "rows": 34,
+    "plan": "Index Scan part_record_20_tenant_id_entity_id_text_3_id_idx"
+   },
+   "filter by a unique text": {
+    "ms": 0.22,
+    "best_ms": 0.17,
+    "first_ms": 0.22,
+    "planning_ms": 0.18,
+    "buffers": 4,
+    "rows": 1,
+    "plan": "Index Scan part_record_20_tenant_id_entity_id_text_2_id_idx"
+   },
+   "filter by price and date": {
+    "ms": 0.24,
+    "best_ms": 0.16,
+    "first_ms": 0.56,
+    "planning_ms": 0.22,
+    "buffers": 3,
+    "rows": 0,
+    "plan": "Index Scan part_record_20_tenant_id_entity_id_time_1_id_idx"
+   },
+   "sort by a text": {
+    "ms": 0.86,
+    "best_ms": 0.64,
+    "first_ms": 0.8,
+    "planning_ms": 0.27,
+    "buffers": 105,
+    "rows": 51,
+    "plan": "Bitmap Heap Scan"
+   },
+   "sort by a number, highest first": {
+    "ms": 0.58,
+    "best_ms": 0.44,
+    "first_ms": 0.91,
+    "planning_ms": 0.25,
+    "buffers": 104,
+    "rows": 51,
+    "plan": "Bitmap Heap Scan"
+   },
+   "sort by a date": {
+    "ms": 0.53,
+    "best_ms": 0.4,
+    "first_ms": 1.65,
+    "planning_ms": 0.24,
+    "buffers": 104,
+    "rows": 51,
+    "plan": "Bitmap Heap Scan"
+   },
+   "search in two texts": {
+    "ms": 0.83,
+    "best_ms": 0.55,
+    "first_ms": 0.92,
+    "planning_ms": 0.38,
+    "buffers": 104,
+    "rows": 0,
+    "plan": "Bitmap Heap Scan"
+   },
+   "records that link to one": {
+    "ms": 0.48,
+    "best_ms": 0.23,
+    "first_ms": 0.25,
+    "planning_ms": 0.45,
+    "buffers": 3,
+    "rows": 0,
+    "plan": "Index Scan part_record_20_tenant_id_entity_id_link_1_id_idx"
+   },
+   "count": {
+    "ms": 0.24,
+    "best_ms": 0.15,
+    "first_ms": 0.34,
+    "planning_ms": 0.2,
+    "buffers": 5,
+    "rows": 1,
+    "plan": "Aggregate"
+   },
+   "report: totals per choice": {
+    "ms": 0.33,
+    "best_ms": 0.21,
+    "first_ms": 0.63,
+    "planning_ms": 0.17,
+    "buffers": 104,
+    "rows": 3,
+    "plan": "Aggregate"
+   },
+   "report: field without a copy": {
+    "ms": 0.5,
+    "best_ms": 0.32,
+    "first_ms": 0.39,
+    "planning_ms": 0.21,
+    "buffers": 104,
+    "rows": 1,
+    "plan": "Aggregate"
+   }
+  },
+  "_load": [
+   19.2,
+   18.3,
+   21.0
+  ]
+ },
+ "read:values": {
+  "big": {
+   "filter by a choice": {
+    "ms": 159.05,
+    "best_ms": 145.53,
+    "first_ms": 487.14,
+    "planning_ms": 0.26,
+    "buffers": 133690,
+    "rows": 51,
+    "plan": "Nested Loop"
+   },
+   "filter by a unique text": {
+    "ms": 0.21,
+    "best_ms": 0.16,
+    "first_ms": 2.65,
+    "planning_ms": 0.18,
+    "buffers": 9,
+    "rows": 1,
+    "plan": "Nested Loop"
+   },
+   "filter by price and date": {
+    "ms": 10.97,
+    "best_ms": 7.33,
+    "first_ms": 43.93,
+    "planning_ms": 0.45,
+    "buffers": 3615,
+    "rows": 51,
+    "plan": "Nested Loop"
+   },
+   "sort by a text": {
+    "ms": 0.38,
+    "best_ms": 0.3,
+    "first_ms": 0.84,
+    "planning_ms": 0.16,
+    "buffers": 229,
+    "rows": 51,
+    "plan": "Nested Loop"
+   },
+   "sort by a number, highest first": {
+    "ms": 0.34,
+    "best_ms": 0.25,
+    "first_ms": 1.87,
+    "planning_ms": 0.17,
+    "buffers": 217,
+    "rows": 51,
+    "plan": "Nested Loop"
+   },
+   "sort by a date": {
+    "ms": 0.31,
+    "best_ms": 0.23,
+    "first_ms": 1.44,
+    "planning_ms": 0.14,
+    "buffers": 211,
+    "rows": 51,
+    "plan": "Nested Loop"
+   },
+   "records that link to one": {
+    "ms": 0.66,
+    "best_ms": 0.31,
+    "first_ms": 12.2,
+    "planning_ms": 0.37,
+    "buffers": 167,
+    "rows": 40,
+    "plan": "Nested Loop"
+   }
+  },
+  "small": {
+   "filter by a choice": {
+    "ms": 1.46,
+    "best_ms": 0.96,
+    "first_ms": 3.62,
+    "planning_ms": 0.19,
+    "buffers": 659,
+    "rows": 34,
+    "plan": "Nested Loop"
+   },
+   "filter by a unique text": {
+    "ms": 0.51,
+    "best_ms": 0.46,
+    "first_ms": 1.08,
+    "planning_ms": 0.19,
+    "buffers": 505,
+    "rows": 1,
+    "plan": "Nested Loop"
+   },
+   "filter by price and date": {
+    "ms": 0.79,
+    "best_ms": 0.55,
+    "first_ms": 2.59,
+    "planning_ms": 0.44,
+    "buffers": 409,
+    "rows": 0,
+    "plan": "Nested Loop"
+   },
+   "sort by a text": {
+    "ms": 0.32,
+    "best_ms": 0.24,
+    "first_ms": 4.85,
+    "planning_ms": 0.2,
+    "buffers": 232,
+    "rows": 51,
+    "plan": "Nested Loop"
+   },
+   "sort by a number, highest first": {
+    "ms": 0.44,
+    "best_ms": 0.27,
+    "first_ms": 1.18,
+    "planning_ms": 0.29,
+    "buffers": 252,
+    "rows": 51,
+    "plan": "Nested Loop"
+   },
+   "sort by a date": {
+    "ms": 0.41,
+    "best_ms": 0.25,
+    "first_ms": 0.38,
+    "planning_ms": 0.24,
+    "buffers": 214,
+    "rows": 51,
+    "plan": "Nested Loop"
+   },
+   "records that link to one": {
+    "ms": 0.43,
+    "best_ms": 0.35,
+    "first_ms": 1.29,
+    "planning_ms": 0.17,
+    "buffers": 504,
+    "rows": 0,
+    "plan": "Nested Loop"
+   }
+  },
+  "_load": [
+   19.0,
+   18.2,
+   21.0
+  ]
+ },
+ "read:own": {
+  "big": {
+   "open one record": {
+    "ms": 0.14,
+    "best_ms": 0.1,
+    "first_ms": 6.63,
+    "planning_ms": 0.1,
+    "buffers": 6,
+    "rows": 1,
+    "plan": "Index Scan big_tenant_id_id_idx"
+   },
+   "list, newest first": {
+    "ms": 0.15,
+    "best_ms": 0.09,
+    "first_ms": 1.81,
+    "planning_ms": 0.12,
+    "buffers": 7,
+    "rows": 51,
+    "plan": "Index Scan big_tenant_id_modified_at_id_idx"
+   },
+   "list, a page in the middle": {
+    "ms": 0.13,
+    "best_ms": 0.11,
+    "first_ms": 0.85,
+    "planning_ms": 0.1,
+    "buffers": 8,
+    "rows": 51,
+    "plan": "Index Scan big_tenant_id_modified_at_id_idx"
+   },
+   "filter by a choice": {
+    "ms": 0.15,
+    "best_ms": 0.11,
+    "first_ms": 3.91,
+    "planning_ms": 0.07,
+    "buffers": 27,
+    "rows": 51,
+    "plan": "Index Scan big_tenant_id_modified_at_id_idx"
+   },
+   "filter by a unique text": {
+    "ms": 0.09,
+    "best_ms": 0.08,
+    "first_ms": 1.01,
+    "planning_ms": 0.07,
+    "buffers": 4,
+    "rows": 1,
+    "plan": "Index Scan big_tenant_id_plate_idx"
+   },
+   "filter by price and date": {
+    "ms": 1.27,
+    "best_ms": 0.95,
+    "first_ms": 11.04,
+    "planning_ms": 0.12,
+    "buffers": 2022,
+    "rows": 51,
+    "plan": "Index Scan big_tenant_id_price_id_idx"
+   },
+   "sort by a text": {
+    "ms": 0.13,
+    "best_ms": 0.1,
+    "first_ms": 2.11,
+    "planning_ms": 0.07,
+    "buffers": 54,
+    "rows": 51,
+    "plan": "Index Scan big_tenant_id_title_id_idx"
+   },
+   "sort by a number, highest first": {
+    "ms": 0.17,
+    "best_ms": 0.11,
+    "first_ms": 1.94,
+    "planning_ms": 0.1,
+    "buffers": 56,
+    "rows": 51,
+    "plan": "Index Scan big_tenant_id_price_id_idx"
+   },
+   "sort by a date": {
+    "ms": 0.17,
+    "best_ms": 0.11,
+    "first_ms": 3.22,
+    "planning_ms": 0.09,
+    "buffers": 54,
+    "rows": 51,
+    "plan": "Index Scan big_tenant_id_bought_id_idx"
+   },
+   "search in two texts": {
+    "ms": 89.93,
+    "best_ms": 80.85,
+    "first_ms": 126.46,
+    "planning_ms": 0.23,
+    "buffers": 14386,
+    "rows": 4,
+    "plan": "Seq Scan"
+   },
+   "records that link to one": {
+    "ms": 0.11,
+    "best_ms": 0.07,
+    "first_ms": 1.93,
+    "planning_ms": 0.08,
+    "buffers": 23,
+    "rows": 40,
+    "plan": "Index Scan big_tenant_id_holder_id_idx"
+   },
+   "count": {
+    "ms": 22.38,
+    "best_ms": 20.97,
+    "first_ms": 64.18,
+    "planning_ms": 0.08,
+    "buffers": 1179,
+    "rows": 1,
+    "plan": "Aggregate"
+   },
+   "report: totals per choice": {
+    "ms": 37.38,
+    "best_ms": 35.37,
+    "first_ms": 37.58,
+    "planning_ms": 0.11,
+    "buffers": 14302,
+    "rows": 6,
+    "plan": "Aggregate"
+   },
+   "report: field without a copy": {
+    "ms": 42.2,
+    "best_ms": 33.82,
+    "first_ms": 47.05,
+    "planning_ms": 0.12,
+    "buffers": 14302,
+    "rows": 2,
+    "plan": "Aggregate"
+   }
+  },
+  "small": {
+   "open one record": {
+    "ms": 0.21,
+    "best_ms": 0.11,
+    "first_ms": 5.06,
+    "planning_ms": 0.15,
+    "buffers": 4,
+    "rows": 1,
+    "plan": "Index Scan t_2748_tenant_id_id_idx"
+   },
+   "list, newest first": {
+    "ms": 0.19,
+    "best_ms": 0.11,
+    "first_ms": 0.52,
+    "planning_ms": 0.13,
+    "buffers": 8,
+    "rows": 51,
+    "plan": "Seq Scan"
+   },
+   "list, a page in the middle": {
+    "ms": 0.15,
+    "best_ms": 0.09,
+    "first_ms": 0.16,
+    "planning_ms": 0.07,
+    "buffers": 8,
+    "rows": 48,
+    "plan": "Seq Scan"
+   },
+   "filter by a choice": {
+    "ms": 0.12,
+    "best_ms": 0.1,
+    "first_ms": 0.12,
+    "planning_ms": 0.08,
+    "buffers": 8,
+    "rows": 34,
+    "plan": "Seq Scan"
+   },
+   "filter by a unique text": {
+    "ms": 0.15,
+    "best_ms": 0.08,
+    "first_ms": 0.2,
+    "planning_ms": 0.09,
+    "buffers": 2,
+    "rows": 1,
+    "plan": "Index Scan t_2748_tenant_id_plate_idx"
+   },
+   "filter by price and date": {
+    "ms": 0.12,
+    "best_ms": 0.07,
+    "first_ms": 0.16,
+    "planning_ms": 0.1,
+    "buffers": 1,
+    "rows": 0,
+    "plan": "Index Scan t_2748_tenant_id_bought_id_idx"
+   },
+   "sort by a text": {
+    "ms": 0.25,
+    "best_ms": 0.19,
+    "first_ms": 0.29,
+    "planning_ms": 0.07,
+    "buffers": 8,
+    "rows": 51,
+    "plan": "Seq Scan"
+   },
+   "sort by a number, highest first": {
+    "ms": 0.16,
+    "best_ms": 0.1,
+    "first_ms": 0.47,
+    "planning_ms": 0.08,
+    "buffers": 8,
+    "rows": 51,
+    "plan": "Seq Scan"
+   },
+   "sort by a date": {
+    "ms": 0.25,
+    "best_ms": 0.11,
+    "first_ms": 0.29,
+    "planning_ms": 0.1,
+    "buffers": 8,
+    "rows": 51,
+    "plan": "Seq Scan"
+   },
+   "search in two texts": {
+    "ms": 0.38,
+    "best_ms": 0.27,
+    "first_ms": 1.19,
+    "planning_ms": 0.21,
+    "buffers": 8,
+    "rows": 0,
+    "plan": "Seq Scan"
+   },
+   "records that link to one": {
+    "ms": 0.1,
+    "best_ms": 0.07,
+    "first_ms": 0.12,
+    "planning_ms": 0.09,
+    "buffers": 1,
+    "rows": 0,
+    "plan": "Index Scan t_2748_tenant_id_holder_id_idx"
+   },
+   "count": {
+    "ms": 0.12,
+    "best_ms": 0.07,
+    "first_ms": 0.14,
+    "planning_ms": 0.07,
+    "buffers": 8,
+    "rows": 1,
+    "plan": "Aggregate"
+   },
+   "report: totals per choice": {
+    "ms": 0.2,
+    "best_ms": 0.1,
+    "first_ms": 0.38,
+    "planning_ms": 0.11,
+    "buffers": 8,
+    "rows": 3,
+    "plan": "Aggregate"
+   },
+   "report: field without a copy": {
+    "ms": 0.17,
+    "best_ms": 0.1,
+    "first_ms": 0.17,
+    "planning_ms": 0.09,
+    "buffers": 8,
+    "rows": 1,
+    "plan": "Aggregate"
+   }
+  },
+  "_load": [
+   19.0,
+   18.2,
+   21.0
+  ]
+ },
+ "write:json": {
+  "insert": {
+   "ms": 33.5,
+   "buffers": 20611,
+   "wal_kb": 1313
+  },
+  "update": {
+   "ms": 16.9,
+   "buffers": 23078,
+   "wal_kb": 1423
+  },
+  "_load": [
+   20.3,
+   22.1,
+   22.3
+  ]
+ },
+ "write:slots": {
+  "insert": {
+   "ms": 77.0,
+   "buffers": 43109,
+   "wal_kb": 4629
+  },
+  "update": {
+   "ms": 53.9,
+   "buffers": 45211,
+   "wal_kb": 4759
+  },
+  "_load": [
+   20.3,
+   22.1,
+   22.3
+  ]
+ },
+ "write:partitioned": {
+  "insert": {
+   "ms": 65.8,
+   "buffers": 33067,
+   "wal_kb": 2103
+  },
+  "update": {
+   "ms": 96.6,
+   "buffers": 37271,
+   "wal_kb": 2229
+  },
+  "_load": [
+   20.3,
+   22.1,
+   22.3
+  ]
+ },
+ "write:values": {
+  "insert": {
+   "ms": 89.4,
+   "buffers": 73998,
+   "wal_kb": 3298
+  },
+  "update": {
+   "ms": 34.7,
+   "buffers": 38222,
+   "wal_kb": 1813
+  },
+  "_load": [
+   19.7,
+   21.9,
+   22.2
+  ]
+ },
+ "write:own": {
+  "insert": {
+   "ms": 46.4,
+   "buffers": 39234,
+   "wal_kb": 1612
+  },
+  "update": {
+   "ms": 65.6,
+   "buffers": 42357,
+   "wal_kb": 1675
+  },
+  "_load": [
+   19.7,
+   21.9,
+   22.2
+  ]
+ },
+ "generic:partitioned": {
+  "list, newest first": {
+   "ms": 0.18,
+   "best_ms": 0.1,
+   "first_ms": 23.51,
+   "planning_ms": 0.01,
+   "buffers": 108,
+   "rows": 51,
+   "plan": "Merge Append"
+  },
+  "sort by a text": {
+   "ms": 0.11,
+   "best_ms": 0.06,
+   "first_ms": 4.16,
+   "planning_ms": 0.01,
+   "buffers": 55,
+   "rows": 51,
+   "plan": "Merge Append"
+  },
+  "_load": [
+   18.7,
+   18.2,
+   21.0
+  ]
+ },
+ "generic:own": {
+  "list, newest first": {
+   "ms": 0.11,
+   "best_ms": 0.08,
+   "first_ms": 3.37,
+   "planning_ms": 0.01,
+   "buffers": 70,
+   "rows": 51,
+   "plan": "Index Scan big_tenant_id_modified_at_id_idx"
+  },
+  "sort by a text": {
+   "ms": 0.09,
+   "best_ms": 0.06,
+   "first_ms": 0.47,
+   "planning_ms": 0.01,
+   "buffers": 54,
+   "rows": 51,
+   "plan": "Index Scan big_tenant_id_title_id_idx"
+  },
+  "_load": [
+   18.7,
+   18.2,
+   21.0
+  ]
+ },
+ "mix:partitioned": {
+  "requests": 6055,
+  "p95_ms": {
+   "open one record": 8.3,
+   "list, newest first": 9.6,
+   "filter by a choice": 9.3,
+   "filter by price and date": 12.4,
+   "sort by a text": 9.8,
+   "sort by a number, highest first": 10.8,
+   "records that link to one": 8.4,
+   "search in two texts": 632.6,
+   "count": 59.4,
+   "report: totals per choice": 300.1
+  },
+  "_load": [
+   18.7,
+   18.2,
+   21.0
+  ]
+ },
+ "mix:own": {
+  "requests": 5302,
+  "p95_ms": {
+   "open one record": 27.9,
+   "list, newest first": 26.3,
+   "filter by a choice": 30.9,
+   "filter by price and date": 30.5,
+   "sort by a text": 27.8,
+   "sort by a number, highest first": 24.2,
+   "records that link to one": 25.8,
+   "search in two texts": 361.8,
+   "count": 83.7,
+   "report: totals per choice": 165.3
+  },
+  "_load": [
+   18.2,
+   18.1,
+   20.9
+  ]
+ },
+ "many-partial": {
+  "0": {
+   "open_ms": 0.06,
+   "planning_ms": 0.04,
+   "write": {
+    "insert": {
+     "ms": 32.9,
+     "buffers": 16358,
+     "wal_kb": 1310
+    },
+    "update": {
+     "ms": 16.9,
+     "buffers": 17547,
+     "wal_kb": 1419
+    }
+   }
+  },
+  "100": {
+   "open_ms": 0.48,
+   "planning_ms": 0.47,
+   "write": {
+    "insert": {
+     "ms": 34.3,
+     "buffers": 16457,
+     "wal_kb": 1310
+    },
+    "update": {
+     "ms": 18.6,
+     "buffers": 18090,
+     "wal_kb": 1419
+    }
+   }
+  },
+  "500": {
+   "open_ms": 2.59,
+   "planning_ms": 2.58,
+   "write": {
+    "insert": {
+     "ms": 53.8,
+     "buffers": 17455,
+     "wal_kb": 1307
+    },
+    "update": {
+     "ms": 37.9,
+     "buffers": 18992,
+     "wal_kb": 1419
+    }
+   }
+  },
+  "1000": {
+   "open_ms": 6.87,
+   "planning_ms": 6.86,
+   "write": {
+    "insert": {
+     "ms": 65.8,
+     "buffers": 17456,
+     "wal_kb": 1309
+    },
+    "update": {
+     "ms": 52.8,
+     "buffers": 18973,
+     "wal_kb": 1419
+    }
+   }
+  },
+  "2000": {
+   "open_ms": 20.54,
+   "planning_ms": 20.52,
+   "write": {
+    "insert": {
+     "ms": 142.3,
+     "buffers": 17423,
+     "wal_kb": 1309
+    },
+    "update": {
+     "ms": 128.6,
+     "buffers": 18992,
+     "wal_kb": 1422
+    }
+   }
+  },
+  "_load": [
+   24.0,
+   19.4,
+   21.3
+  ]
+ },
+ "partial": {
+  "seconds_per_index": {
+   "title": 0.61,
+   "plate": 0.33,
+   "status": 0.25,
+   "price": 0.23,
+   "bought": 0.33,
+   "holder": 0.22
+  },
+  "_load": [
+   32.7,
+   21.9,
+   22.1
+  ]
+ },
+ "read:partial": {
+  "big": {
+   "open one record": {
+    "ms": 0.11,
+    "best_ms": 0.1,
+    "first_ms": 0.86,
+    "planning_ms": 0.09,
+    "buffers": 6,
+    "rows": 1,
+    "plan": "Index Scan json_record_tenant_id_id_idx"
+   },
+   "list, newest first": {
+    "ms": 0.32,
+    "best_ms": 0.21,
+    "first_ms": 14.02,
+    "planning_ms": 0.08,
+    "buffers": 173,
+    "rows": 51,
+    "plan": "Index Scan json_record_tenant_id_entity_id_modified_at_id_idx"
+   },
+   "list, a page in the middle": {
+    "ms": 0.13,
+    "best_ms": 0.1,
+    "first_ms": 0.31,
+    "planning_ms": 0.08,
+    "buffers": 27,
+    "rows": 51,
+    "plan": "Index Scan json_record_tenant_id_entity_id_modified_at_id_idx"
+   },
+   "filter by a choice": {
+    "ms": 126.47,
+    "best_ms": 122.72,
+    "first_ms": 183.23,
+    "planning_ms": 0.14,
+    "buffers": 29334,
+    "rows": 51,
+    "plan": "Bitmap Heap Scan"
+   },
+   "filter by a unique text": {
+    "ms": 0.11,
+    "best_ms": 0.09,
+    "first_ms": 0.18,
+    "planning_ms": 0.09,
+    "buffers": 4,
+    "rows": 1,
+    "plan": "Index Scan big_plate"
+   },
+   "filter by price and date": {
+    "ms": 1.81,
+    "best_ms": 1.44,
+    "first_ms": 5.58,
+    "planning_ms": 0.15,
+    "buffers": 1079,
+    "rows": 51,
+    "plan": "Bitmap Heap Scan"
+   },
+   "sort by a text": {
+    "ms": 0.13,
+    "best_ms": 0.11,
+    "first_ms": 0.44,
+    "planning_ms": 0.08,
+    "buffers": 54,
+    "rows": 51,
+    "plan": "Index Scan big_title"
+   },
+   "sort by a number, highest first": {
+    "ms": 0.18,
+    "best_ms": 0.15,
+    "first_ms": 0.38,
+    "planning_ms": 0.09,
+    "buffers": 54,
+    "rows": 51,
+    "plan": "Index Scan big_price"
+   },
+   "sort by a date": {
+    "ms": 0.15,
+    "best_ms": 0.11,
+    "first_ms": 0.85,
+    "planning_ms": 0.09,
+    "buffers": 54,
+    "rows": 51,
+    "plan": "Index Scan big_bought"
+   },
+   "search in two texts": {
+    "ms": 543.4,
+    "best_ms": 524.09,
+    "first_ms": 549.54,
+    "planning_ms": 0.14,
+    "buffers": 89519,
+    "rows": 4,
+    "plan": "Index Scan json_record_tenant_id_entity_id_modified_at_id_idx"
+   },
+   "records that link to one": {
+    "ms": 0.12,
+    "best_ms": 0.1,
+    "first_ms": 0.34,
+    "planning_ms": 0.07,
+    "buffers": 23,
+    "rows": 40,
+    "plan": "Bitmap Heap Scan"
+   },
+   "count": {
+    "ms": 425.46,
+    "best_ms": 386.94,
+    "first_ms": 403.83,
+    "planning_ms": 0.1,
+    "buffers": 89385,
+    "rows": 1,
+    "plan": "Aggregate"
+   },
+   "report: totals per choice": {
+    "ms": 409.69,
+    "best_ms": 384.98,
+    "first_ms": 442.41,
+    "planning_ms": 0.11,
+    "buffers": 89401,
+    "rows": 6,
+    "plan": "Aggregate"
+   },
+   "report: field without a copy": {
+    "ms": 400.53,
+    "best_ms": 363.24,
+    "first_ms": 401.92,
+    "planning_ms": 0.13,
+    "buffers": 89399,
+    "rows": 2,
+    "plan": "Aggregate"
+   }
+  },
+  "small": {
+   "open one record": {
+    "ms": 0.17,
+    "best_ms": 0.11,
+    "first_ms": 0.4,
+    "planning_ms": 0.14,
+    "buffers": 9,
+    "rows": 1,
+    "plan": "Index Scan json_record_tenant_id_entity_id_modified_at_id_idx"
+   },
+   "list, newest first": {
+    "ms": 0.16,
+    "best_ms": 0.1,
+    "first_ms": 0.6,
+    "planning_ms": 0.09,
+    "buffers": 55,
+    "rows": 51,
+    "plan": "Index Scan json_record_tenant_id_entity_id_modified_at_id_idx"
+   },
+   "list, a page in the middle": {
+    "ms": 0.15,
+    "best_ms": 0.13,
+    "first_ms": 0.39,
+    "planning_ms": 0.1,
+    "buffers": 51,
+    "rows": 48,
+    "plan": "Index Scan json_record_tenant_id_entity_id_modified_at_id_idx"
+   },
+   "filter by a choice": {
+    "ms": 0.19,
+    "best_ms": 0.15,
+    "first_ms": 0.27,
+    "planning_ms": 0.07,
+    "buffers": 104,
+    "rows": 34,
+    "plan": "Index Scan json_record_tenant_id_entity_id_modified_at_id_idx"
+   },
+   "filter by a unique text": {
+    "ms": 0.17,
+    "best_ms": 0.13,
+    "first_ms": 0.16,
+    "planning_ms": 0.09,
+    "buffers": 104,
+    "rows": 1,
+    "plan": "Index Scan json_record_tenant_id_entity_id_modified_at_id_idx"
+   },
+   "filter by price and date": {
+    "ms": 0.23,
+    "best_ms": 0.11,
+    "first_ms": 0.24,
+    "planning_ms": 0.11,
+    "buffers": 104,
+    "rows": 0,
+    "plan": "Index Scan json_record_tenant_id_entity_id_modified_at_id_idx"
+   },
+   "sort by a text": {
+    "ms": 0.34,
+    "best_ms": 0.27,
+    "first_ms": 0.34,
+    "planning_ms": 0.09,
+    "buffers": 104,
+    "rows": 51,
+    "plan": "Index Scan json_record_tenant_id_entity_id_modified_at_id_idx"
+   },
+   "sort by a number, highest first": {
+    "ms": 0.6,
+    "best_ms": 0.34,
+    "first_ms": 0.37,
+    "planning_ms": 0.14,
+    "buffers": 104,
+    "rows": 51,
+    "plan": "Index Scan json_record_tenant_id_entity_id_modified_at_id_idx"
+   },
+   "sort by a date": {
+    "ms": 0.3,
+    "best_ms": 0.27,
+    "first_ms": 0.28,
+    "planning_ms": 0.11,
+    "buffers": 104,
+    "rows": 51,
+    "plan": "Index Scan json_record_tenant_id_entity_id_modified_at_id_idx"
+   },
+   "search in two texts": {
+    "ms": 0.33,
+    "best_ms": 0.26,
+    "first_ms": 0.39,
+    "planning_ms": 0.1,
+    "buffers": 104,
+    "rows": 0,
+    "plan": "Index Scan json_record_tenant_id_entity_id_modified_at_id_idx"
+   },
+   "records that link to one": {
+    "ms": 0.23,
+    "best_ms": 0.16,
+    "first_ms": 0.27,
+    "planning_ms": 0.09,
+    "buffers": 104,
+    "rows": 0,
+    "plan": "Index Scan json_record_tenant_id_entity_id_modified_at_id_idx"
+   },
+   "count": {
+    "ms": 0.21,
+    "best_ms": 0.12,
+    "first_ms": 0.18,
+    "planning_ms": 0.08,
+    "buffers": 104,
+    "rows": 1,
+    "plan": "Aggregate"
+   },
+   "report: totals per choice": {
+    "ms": 0.26,
+    "best_ms": 0.2,
+    "first_ms": 0.42,
+    "planning_ms": 0.1,
+    "buffers": 104,
+    "rows": 3,
+    "plan": "Aggregate"
+   },
+   "report: field without a copy": {
+    "ms": 0.32,
+    "best_ms": 0.27,
+    "first_ms": 0.34,
+    "planning_ms": 0.11,
+    "buffers": 104,
+    "rows": 1,
+    "plan": "Aggregate"
+   }
+  },
+  "_load": [
+   32.7,
+   21.9,
+   22.1
+  ]
+ },
+ "write:partial": {
+  "insert": {
+   "ms": 56.9,
+   "buffers": 38737,
+   "wal_kb": 1882
+  },
+  "update": {
+   "ms": 45.3,
+   "buffers": 41052,
+   "wal_kb": 1978
+  },
+  "_load": [
+   20.3,
+   22.1,
+   22.3
+  ]
+ },
+ "change": {
+  "shared: any change of the definition": {
+   "seconds": 0.0,
+   "writes_meanwhile": 20,
+   "slowest_write_ms": 9.0,
+   "median_write_ms": 4.1,
+   "slowest_write_before_ms": 29.4
+  },
+  "partial: index a field": {
+   "seconds": 0.34,
+   "writes_meanwhile": 22,
+   "slowest_write_ms": 337.9,
+   "median_write_ms": 3.7,
+   "slowest_write_before_ms": 12.6
+  },
+  "slots: copy a field (200,000 records)": {
+   "seconds": 44.49,
+   "writes_meanwhile": 3070,
+   "slowest_write_ms": 434.4,
+   "median_write_ms": 6.1,
+   "slowest_write_before_ms": 95.5
+  },
+  "own: new column": {
+   "seconds": 0.01,
+   "writes_meanwhile": 16,
+   "slowest_write_ms": 13.0,
+   "median_write_ms": 7.4,
+   "slowest_write_before_ms": 31.3
+  },
+  "own: new column while a 3 s report runs": {
+   "seconds": 3.09,
+   "writes_meanwhile": 22,
+   "slowest_write_ms": 3032.8,
+   "median_write_ms": 7.0,
+   "slowest_write_before_ms": 45.9
+  },
+  "own: index a field": {
+   "seconds": 0.72,
+   "writes_meanwhile": 16,
+   "slowest_write_ms": 726.0,
+   "median_write_ms": 7.2,
+   "slowest_write_before_ms": 26.5
+  },
+  "_load": [
+   36.1,
+   23.6,
+   22.7
+  ]
+ }
+}

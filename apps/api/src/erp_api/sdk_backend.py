@@ -184,6 +184,12 @@ class ApiEngineBackend(EngineBackend):
         )
 
     @override
+    async def delete_document(
+        self, engine: EngineHandle, entity_key: str, document_id: UUID, body: dict[str, Any]
+    ) -> dict[str, Any] | None:
+        return await lifecycle.delete_document(engine, entity_key, document_id, body)
+
+    @override
     async def ensure_document_right(
         self, engine: EngineHandle, entity_key: str, right: str, document: Mapping[str, Any]
     ) -> None:
@@ -290,7 +296,9 @@ class ApiEngineBackend(EngineBackend):
 
     @override
     def qualified(self, spec: ReadSpec) -> str:
-        return _qualified(_request(spec))
+        source = _request(spec).entity.source
+        # Modules put the alias behind it, which a derived table takes only once.
+        return _qualified(_request(spec)) if source is None else f"({source.select})"
 
     @override
     def offset_placeholders(self, sql: str, offset: int) -> str:

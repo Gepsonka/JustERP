@@ -27,6 +27,8 @@ from uuid import UUID
 
 import asyncpg
 from erp_core import errors
+from erp_core.custom_entities.applied import applied_entities
+from erp_core.custom_entities.names import is_custom
 from erp_core.data.connection import TenantConnection
 from erp_core.db import CheckedConnection, EngineConnection
 from erp_core.sdk import EngineHandle
@@ -50,6 +52,7 @@ __all__ = [
     "column_types",
     "delete_key",
     "deleted_field_values",
+    "entities_left_out",
     "export_storage_key",
     "fetch_child_rows",
     "link_targets",
@@ -57,6 +60,7 @@ __all__ = [
     "parse_custom",
     "platform_version",
     "qi",
+    "refuse_made_entity",
     "row_to_json",
     "sanitize_segment",
     "side_connection",
@@ -74,6 +78,24 @@ REDACTED_TEXT: Final = "[redacted]"
 #: (`erp_core.kernel.document_guards`). Neutral on purpose: the kernel
 #: never names the module.
 ANONYMIZE_SETTING: Final = "app.anonymize_entity"
+
+
+def refuse_made_entity(entity_key: str) -> None:
+    """Say plainly that records of entities made in the app are not covered yet (#564)."""
+    if is_custom(entity_key):
+        message = f"{entity_key} was made in the app: exports and anonymization do not cover it yet"
+        raise errors.ValidationError(
+            message, field_errors=[{"field": "entity", "message": message}]
+        )
+
+
+async def entities_left_out(engine: EngineHandle) -> list[str]:
+    """The entities made in the app, whose records an export or a run does not reach yet.
+
+    Every one of them, linked to the person or not: a text can name somebody too.
+    Rows are part of their documents, but a document of any entity can have them.
+    """
+    return sorted(await applied_entities(engine.tx.connection, tenant_id=engine.tenant_id))
 
 
 #: JSON values the export and the placeholders traffic in.

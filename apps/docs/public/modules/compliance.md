@@ -24,6 +24,7 @@ users. Deliberately NOT exported (listed in the manifest under
   of records that are in the export),
 - `webhooks.webhook_subscription` (may carry signing secrets),
 - `events.outbox` / `events.schedule_state` (transient queue state),
+- `core.record`, `core.record_row` (records of entities made in the app: not covered yet).
 - `core.platform_job`, `meta.installed_module` (platform-global, not tenant data).
 
 ## What it provides

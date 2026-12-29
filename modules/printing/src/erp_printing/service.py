@@ -27,6 +27,7 @@ from uuid import UUID
 
 from erp_core import errors
 from erp_core.child_process import ChildCaller
+from erp_core.custom_entities.applied import entity_facts
 from erp_core.sdk import Table, audit_table, register_document_rules
 from erp_core.time_zones import current_zone
 
@@ -50,6 +51,7 @@ __all__ = [
     "theme_for_snapshot",
     "too_large_together",
     "watermark_for_snapshot",
+    "with_entity_facts",
     "wrap_document_html",
     "wrap_list_html",
 ]
@@ -430,16 +432,28 @@ async def load_format_for_render(
         " margin_left_mm, margin_right_mm, custom_width_mm, custom_height_mm,"
         " show_page_numbers, show_watermark,"
         " is_default, disabled, is_system,"
-        " template_version, version,"
-        " (SELECT e.is_submittable FROM meta.entity AS e WHERE e.key = entity_key)"
-        " IS NOT FALSE AS is_submittable"
+        " template_version, version"
         " FROM printing.print_format WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL",
         format_id,
         tenant_id,
     )
     if row is None:
         raise LookupError(f"unknown print format {format_id}")
-    return dict(row)
+    return await with_entity_facts(connection, row, tenant_id=tenant_id)
+
+
+async def with_entity_facts(
+    connection: Any, format_row: Mapping[str, Any], *, tenant_id: UUID
+) -> dict[str, Any]:
+    """A format with ``is_submittable`` and ``entity_label`` of what it prints."""
+    key = str(format_row["entity_key"])
+    facts = (await entity_facts(connection, tenant_id=tenant_id, keys=[key])).get(key)
+    return {
+        **format_row,
+        # An entity that is gone counts as one with drafts, so its print says so.
+        "is_submittable": facts is None or facts.is_submittable,
+        "entity_label": None if facts is None else facts.label,
+    }
 
 
 def _margin(format_row: Mapping[str, Any], name: str) -> int:

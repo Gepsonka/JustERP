@@ -150,7 +150,8 @@ buttons work this way. Exact entity keys still win and render first.
 Render one `Card` that fits half the page, or `null` when it has nothing to
 offer this person: everybody has the start page. `useMayRead("reporting.Report")`
 says whether the person may read a record type, for a link to its page;
-`useMayCreate` is the same for a button that creates one.
+`useMayCreate` and `useMayDelete` are the same for a button that creates or
+deletes one.
 
 ## Actions for the selected rows (`{entity}.list.row_actions`)
 
