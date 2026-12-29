@@ -70,6 +70,42 @@ describe("WebhookDeliveriesPanel", () => {
     expect(container).toBeEmptyDOMElement();
   });
 
+  it("has a Hungarian text for every delivery status", async () => {
+    const [failed] = DELIVERIES.deliveries;
+    mockFetch(() => ({
+      ...DELIVERIES,
+      deliveries: ["pending", "failed", "succeeded", "dead"].map((status) => ({
+        ...failed,
+        delivery_id: status,
+        status,
+      })),
+    }));
+    render(
+      <I18nProvider initialLanguage="hu">
+        <WebhookDeliveriesPanel entity="webhooks.WebhookSubscription" documentId="s1" />
+      </I18nProvider>,
+    );
+    for (const text of ["függőben", "sikertelen", "sikeres", "végleg sikertelen"]) {
+      expect(await screen.findByText(text)).toBeInTheDocument();
+    }
+  });
+
+  it("says it all in Hungarian", async () => {
+    mockFetch(() => DELIVERIES);
+    render(
+      <I18nProvider initialLanguage="hu">
+        <WebhookDeliveriesPanel entity="webhooks.WebhookSubscription" documentId="s1" />
+      </I18nProvider>,
+    );
+    expect(await screen.findByText("sikertelen")).toBeInTheDocument();
+    expect(screen.getByText("sikeres")).toBeInTheDocument();
+    expect(screen.getByText("Webhook-kézbesítések")).toBeInTheDocument();
+    expect(screen.getByText(/2 próbálkozás/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Tesztesemény küldése" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Titok cseréje" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Újraküldés" })).toBeInTheDocument();
+  });
+
   it("lists deliveries with status, attempts and response code", async () => {
     mockFetch(() => DELIVERIES);
     renderPanel(<WebhookDeliveriesPanel entity="webhooks.WebhookSubscription" documentId="s1" />);

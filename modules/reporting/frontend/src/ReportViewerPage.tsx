@@ -27,18 +27,24 @@ import {
 } from "./reportingApi.js";
 import { ReportResultTable } from "./ReportResultTable.js";
 
-function coerceParam(parameter: QueryParameter, raw: string): unknown {
+function coerceParam(
+  parameter: QueryParameter,
+  raw: string,
+  t: (key: string, args: Record<string, unknown>) => string,
+): unknown {
   if (raw === "") return null;
   if (parameter.type === "int") {
     const parsed = Number.parseInt(raw, 10);
     if (!Number.isSafeInteger(parsed) || String(parsed) !== raw.trim()) {
-      throw new Error(`Parameter ${parameter.name} must be an integer`);
+      throw new Error(t("reporting.viewer.param_integer", { name: parameter.name }));
     }
     return parsed;
   }
   if (parameter.type === "decimal") {
     const parsed = Number(raw);
-    if (!Number.isFinite(parsed)) throw new Error(`Parameter ${parameter.name} must be a number`);
+    if (!Number.isFinite(parsed)) {
+      throw new Error(t("reporting.viewer.param_number", { name: parameter.name }));
+    }
     return raw;
   }
   if (parameter.type === "boolean") return raw === "true";
@@ -176,7 +182,7 @@ export function ReportViewerPage(): JSX.Element {
     try {
       const parsed: Record<string, unknown> = {};
       for (const parameter of catalog?.parameters ?? []) {
-        parsed[parameter.name] = coerceParam(parameter, paramValues[parameter.name] ?? "");
+        parsed[parameter.name] = coerceParam(parameter, paramValues[parameter.name] ?? "", t);
       }
       const result =
         reportId !== undefined
@@ -212,7 +218,7 @@ export function ReportViewerPage(): JSX.Element {
     try {
       const parsed: Record<string, unknown> = {};
       for (const parameter of catalog?.parameters ?? []) {
-        parsed[parameter.name] = coerceParam(parameter, paramValues[parameter.name] ?? "");
+        parsed[parameter.name] = coerceParam(parameter, paramValues[parameter.name] ?? "", t);
       }
       const started = await startRun({
         kind: "export",

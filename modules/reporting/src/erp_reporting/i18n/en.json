@@ -136,5 +136,12 @@
   "reporting.files.failed": "The report could not be made. Try again, or ask an administrator if it happens again.",
   "reporting.error.no_fields": "This report has no fields. Open it and choose at least one.",
   "reporting.roles.Sales Manager": "Sales Manager",
-  "reporting.roles.Sales User": "Sales User"
+  "reporting.roles.Sales User": "Sales User",
+  "reporting.common.load_failed": "Load failed",
+  "reporting.dashboards.create_failed": "Create failed",
+  "reporting.dashboards.save_failed": "Save failed",
+  "reporting.dashboards.changed": "Dashboard changed elsewhere — reloading.",
+  "reporting.dashboards.one": "Dashboard",
+  "reporting.viewer.param_integer": "Parameter {name} must be an integer",
+  "reporting.viewer.param_number": "Parameter {name} must be a number"
 }

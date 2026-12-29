@@ -1,4 +1,4 @@
-import { defineFrontendModule } from "@justerp/engine";
+import { defineFrontendModule, registerModuleCatalogs, type CatalogLoader } from "@justerp/engine";
 import {
   NOTIFICATION_PAGE_SIZE,
   notificationTarget,
@@ -24,6 +24,11 @@ import {
 import { NotificationsBell } from "./NotificationsBell.js";
 import { NotificationsMobileTab } from "./NotificationsMobileTab.js";
 import { NotificationsPage } from "./NotificationsPage.js";
+
+registerModuleCatalogs(
+  "notifications",
+  import.meta.glob("../../src/erp_notifications/i18n/*.json") as Record<string, CatalogLoader>,
+);
 
 export {
   deleteNotification,

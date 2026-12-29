@@ -325,6 +325,22 @@ async def test_own_page_replaces_the_automatic_row_of_its_entity(
     assert await paths("visitor", "Visitor", entity=WIDGET) == []
 
 
+def test_every_page_of_a_module_menu_has_a_hungarian_label() -> None:
+    from pathlib import Path
+
+    from erp_api.navigation import _nav_label
+    from erp_core.modules.discovery import load_repo_manifests
+
+    root = Path(__file__).resolve().parents[3]
+    english = [
+        (name, entry.path)
+        for name, manifest in load_repo_manifests(root / "modules").items()
+        for entry in manifest.navigation
+        if entry.path and _nav_label("hu", name, entry.label, path=entry.path) == entry.label
+    ]
+    assert english == []
+
+
 def test_every_emitted_navigation_section_has_a_hungarian_label() -> None:
     from pathlib import Path
 

@@ -136,5 +136,12 @@
   "reporting.files.failed": "A jelentés nem készült el. Próbálja újra, vagy ha ismét előfordul, forduljon egy adminisztrátorhoz.",
   "reporting.error.no_fields": "Ebben a jelentésben nincsenek mezők. Nyissa meg, és válasszon legalább egyet.",
   "reporting.roles.Sales Manager": "Értékesítési vezető",
-  "reporting.roles.Sales User": "Értékesítő"
+  "reporting.roles.Sales User": "Értékesítő",
+  "reporting.common.load_failed": "A betöltés nem sikerült",
+  "reporting.dashboards.create_failed": "A létrehozás nem sikerült",
+  "reporting.dashboards.save_failed": "A mentés nem sikerült",
+  "reporting.dashboards.changed": "Az irányítópult máshol megváltozott — újratöltés.",
+  "reporting.dashboards.one": "Irányítópult",
+  "reporting.viewer.param_integer": "A(z) {name} paraméternek egész számnak kell lennie",
+  "reporting.viewer.param_number": "A(z) {name} paraméternek számnak kell lennie"
 }

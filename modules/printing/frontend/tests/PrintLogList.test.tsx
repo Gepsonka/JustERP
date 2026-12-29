@@ -2,6 +2,8 @@ import { I18nProvider, setTimeZone } from "@justerp/engine";
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PrintLogList } from "../src/PrintLogList.js";
+// Registers the module's texts, as the app does.
+import "../src/index.js";
 
 function renderLog(): void {
   render(

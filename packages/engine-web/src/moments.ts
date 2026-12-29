@@ -146,15 +146,18 @@ const wallOf = (text: string): number =>
  *
  * An hour that comes twice is the first one, unless a value from before was on
  * the same day after the change: editing the minutes must not move it by an hour.
- * `previous` are those values, the latest first.
+ * `previous` are those values, the latest first. One of them that stood in the
+ * doubled hour itself says which of the two is meant, whatever stood in the box
+ * in between: typing the hour again passes through other times.
  */
 export function fromLocalInput(text: string, ...previous: unknown[]): string | null {
   const wall = wallOf(text);
   if (Number.isNaN(wall)) return null;
   const { times } = timesOf(wall);
-  const before = previous
+  const sameDay = previous
     .map(parseMoment)
-    .find((moment) => moment !== null && dayOf(moment) === text.slice(0, 10));
+    .filter((moment): moment is Date => moment !== null && dayOf(moment) === text.slice(0, 10));
+  const before = sameDay.find((moment) => offsetNote(moment) !== null) ?? sameDay[0];
   const kept = before && times.find((at) => offsetAt(at) === offsetAt(before.getTime()));
   const at = kept ?? times[0] ?? wall;
   return new Date(at).toISOString().replace(/\.\d+Z$/, "+00:00");

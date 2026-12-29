@@ -5,6 +5,7 @@
  * (the aggregate endpoint shape), so cards never fetch and stay usable in
  * tests. Number formatting uses `Intl` with the runtime locale.
  */
+import { englishCatalog, formatMessage } from "@justerp/engine";
 
 /** One aggregate group: raw key, display label and reduced value. */
 export interface ChartDatum {
@@ -60,6 +61,11 @@ export function formatChartValue(
   return new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(value);
 }
 
+/** The kernel's texts in English, for a caller that has no translator. */
+function inEnglish(key: string, args: Record<string, unknown>): string {
+  return formatMessage(englishCatalog[key] ?? key, "en", args);
+}
+
 /**
  * One-sentence accessible summary wired to `aria-describedby`: group count,
  * whole-query total and the largest group, so screen readers get the point
@@ -70,16 +76,19 @@ export function summarizeChartData(
   data: ChartDatum[],
   format: ChartValueFormat = "number",
   options: FormatValueOptions = {},
+  t: (key: string, args: Record<string, unknown>) => string = inEnglish,
 ): string {
   const valued = drawnData(data.map((item) => ({ ...item, drawn: true })));
   const largest = valued.sort((a, b) => b.value - a.value)[0];
-  if (largest === undefined) return `${title}. No data.`;
+  if (largest === undefined) return t("ui.chart.summary_empty", { title });
   const total = valued.reduce((sum, item) => sum + item.value, 0);
-  const groups = `${data.length} ${data.length === 1 ? "group" : "groups"}`;
-  return (
-    `${title}. ${groups}, total ${formatChartValue(total, format, options)}. ` +
-    `Largest: ${largest.label}, ${formatChartValue(largest.value, format, options)}.`
-  );
+  return t("ui.chart.summary", {
+    title,
+    count: data.length,
+    total: formatChartValue(total, format, options),
+    label: largest.label,
+    value: formatChartValue(largest.value, format, options),
+  });
 }
 
 /** Shared card props: title, states, formatting and text alternative. */

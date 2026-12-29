@@ -1,4 +1,4 @@
-import { fieldLabel, type WidgetProps } from "@justerp/engine";
+import { fieldLabel, useI18n, type WidgetProps } from "@justerp/engine";
 import { Checkbox, Label } from "@justerp/ui";
 import { CircleAlert } from "lucide-react";
 import { useEffect, useId, useState, type JSX } from "react";
@@ -19,6 +19,7 @@ function asStringList(value: unknown): string[] {
  */
 export function EventTypesWidget(props: WidgetProps): JSX.Element {
   const { def, value, onChange, error } = props;
+  const { t } = useI18n();
   const locked = props.readOnly === true || props.disabled === true || def.read_only === true;
   const selected = asStringList(value);
   const controlId = useId();
@@ -37,7 +38,8 @@ export function EventTypesWidget(props: WidgetProps): JSX.Element {
       })
       .catch((caught: unknown) => {
         if (caught instanceof Error && caught.name === "AbortError") return;
-        setLoadError(caught instanceof Error ? caught.message : "Load failed.");
+        // Empty: no reason of its own, and the text is chosen where it is shown.
+        setLoadError(caught instanceof Error ? caught.message : "");
       });
     return () => controller.abort();
   }, []);
@@ -48,7 +50,9 @@ export function EventTypesWidget(props: WidgetProps): JSX.Element {
 
   const visible =
     options === null ? selected : [...options, ...selected.filter((s) => !options.includes(s))];
-  const shownError = error ?? loadError ?? undefined;
+  const loadFailure =
+    loadError === null ? undefined : loadError || t("webhooks.event_types.load_failed");
+  const shownError = error ?? loadFailure;
 
   return (
     <div className="flex w-full flex-col gap-1">
@@ -73,10 +77,7 @@ export function EventTypesWidget(props: WidgetProps): JSX.Element {
           {fieldLabel(def)}
         </span>
         {loadError !== null && options === null && selected.length === 0 ? (
-          <p className="text-sm text-muted-foreground">
-            Event types could not be loaded. Save the subscription with a JSON list instead, e.g.
-            [&quot;*&quot;].
-          </p>
+          <p className="text-sm text-muted-foreground">{t("webhooks.event_types.unavailable")}</p>
         ) : (
           visible.map((option) => (
             <label key={option} className="flex items-center gap-2 text-sm text-foreground">

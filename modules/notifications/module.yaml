@@ -11,6 +11,8 @@ icon: Bell
 # paths the web client and the public API reference use never change
 # (issue #225; paths kept from #54: /api/v1/notifications...).
 api_prefix: /api/v1/notifications
+i18n:
+  languages: [hu]
 provides:
   features: [notifications.send, notifications.inbox, notifications.email]
 settings:

@@ -84,6 +84,17 @@ describe("a typed time", () => {
     }
   });
 
+  it("stays in its half when the hour is typed again, through other times", () => {
+    inZone("Europe/Budapest");
+    // Typing "02" over the hour passes through "00" on the way.
+    for (const before of ["2026-10-25T00:30:00+00:00", "2026-10-25T01:30:00+00:00"]) {
+      for (const hour of ["00", "04"]) {
+        const between = fromLocalInput(`2026-10-25T${hour}:30`, before, before);
+        expect(fromLocalInput("2026-10-25T02:30", between, before)).toBe(before);
+      }
+    }
+  });
+
   it("is the first of the two when the value before was on another day", () => {
     inZone("Europe/Budapest");
     const winter = "2026-01-15T01:30:00+00:00";
