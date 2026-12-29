@@ -113,6 +113,20 @@ migrate` holds a session-level advisory lock on `database.url`, so connect
 directly or, behind PgBouncer, in session mode; the engine already disables
 prepared-statement caching.
 
+## Settings of modules
+
+`extraEnv` adds environment variables to the api, worker and migrate pods, as
+entries of a container's `env`. Use it for the settings of modules, such as
+`JUSTERP_WEBHOOK_ALLOW_HOSTS`. A Secret named in `valueFrom` must exist before
+the install, because the `migrate` Job runs first. Don't repeat a name the chart
+sets itself: the cluster then takes the last one or refuses the change.
+
+```yaml
+extraEnv:
+  - name: JUSTERP_WEBHOOK_ALLOW_HOSTS
+    value: receiver.internal,10.20.0.0/16
+```
+
 ## Secrets
 
 Secrets never live in values. Every secret env var references an

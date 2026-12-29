@@ -79,6 +79,9 @@ spec:
                   name: {{ .Values.webhooks.secretKey.existingSecret.name }}
                   key: {{ .Values.webhooks.secretKey.existingSecret.key }}
                   optional: true
+            {{- with .Values.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
           envFrom:
             - configMapRef:
                 name: {{ include "justerp.fullname" . }}-config

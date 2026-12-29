@@ -112,6 +112,27 @@ address. More in [Files](self-hosting.md#files).
 
 The mail relay is `auth.smtp`; the sign-in service and the workers use the same one.
 
+## Settings of modules
+
+The chart has no value of its own for a setting of a module. Add it under
+`extraEnv`, in the form of a container's `env` (`value`, or `valueFrom` for a
+Secret). The api, worker and migrate pods get it, the sign-in service doesn't:
+
+```yaml
+extraEnv:
+  - name: JUSTERP_WEBHOOK_ALLOW_HOSTS
+    value: receiver.internal,10.20.0.0/16
+  - name: TRANSFER_MAX_IMPORT_ROWS
+    value: "20000" # quoted: a value is always a text
+```
+
+A Secret named in `valueFrom` must exist before you install, because the
+`migrate` Job runs first and needs it.
+
+Don't repeat a name the chart sets itself, such as `DATABASE_URL`: the cluster
+then takes the last one, which is yours, or refuses the change. The settings
+are listed under [Configuration](self-hosting.md#configuration).
+
 ## Worker health
 
 Each worker pod answers `/health` and `/ready` on port 8004, for the kubelet

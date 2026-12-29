@@ -11,13 +11,18 @@ never follows redirects, and has one deadline for the whole attempt.
 A setting lists receivers in the operator's own network
 (``JUSTERP_WEBHOOK_ALLOW_HOSTS``). An IP or CIDR opens those addresses. A
 hostname opens the private and loopback addresses that this name resolves to,
-for this name only, and never an address where a cloud hands out credentials.
-The URL still needs ``http(s)`` with no credentials.
+for this name only. An address where a cloud hands out credentials is opened
+only when it is listed by itself: no range and no hostname opens it. The URL
+still needs ``http(s)`` with no credentials.
+
+Some IPv6 addresses stand for an IPv4 address (IPv4-mapped and -translated,
+6to4, Teredo, NAT64). Such an address is refused when the one inside is.
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import functools
 import http.client
 import io
@@ -25,7 +30,7 @@ import ipaddress
 import socket
 import ssl
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Any, Final
@@ -58,19 +63,38 @@ _THREAD_SECONDS: Final[float] = DEFAULT_TIMEOUT_SECONDS + 2.0
 #: Bytes of response body kept in the delivery log; no more than that is read.
 MAX_RESPONSE_LOG_BYTES: Final[int] = 4000
 
-#: Where clouds hand out credentials to whoever asks, outside the link-local
-#: range that is refused as a whole (AWS and Google over IPv6, Alibaba, Oracle, Azure).
-#: AWS has several services in its range; ``::23`` hands out those of a pod.
+#: Where clouds hand out credentials, or what a server was set up with, to
+#: whoever asks.
 _METADATA: Final = tuple(
     ipaddress.ip_network(text)
     for text in (
-        "fd00:ec2::/32",
-        "fd20:ce::254",
-        "100.100.100.200",
-        "192.0.0.192",
-        "168.63.129.16",
+        "169.254.169.254",  # most clouds: AWS, Google, Azure, Oracle, OpenStack, ...
+        "169.254.169.252",  # Google Kubernetes Engine
+        "169.254.170.2",  # AWS, a task's
+        "169.254.170.23",  # AWS, a pod's
+        "169.254.42.42",  # Scaleway
+        "169.254.0.23",  # Tencent
+        "100.100.100.200",  # Alibaba
+        "100.96.0.96",  # Volcengine
+        "100.80.80.80",  # UCloud
+        "192.0.0.192",  # Oracle
+        "168.63.129.16",  # Azure
+        "fd00:ec2::/32",  # AWS, which has several services there
+        "fd00:100::100:200",  # Alibaba
+        "fd20:ce::254",  # Google
+        "fd00:c1::a9fe:a9fe",  # Oracle
+        "fd00:42::42",  # Scaleway
+        "fd00:a9fe:a9fe::1",  # Linode
+        "fe80::a9fe:a9fe",  # OpenStack
     )
 )
+#: IPv6 ranges whose last 32 bits are an IPv4 address: IPv4-translated, and the
+#: well-known and the local-use prefix of NAT64.
+_IPV4_AT_THE_END: Final = tuple(
+    ipaddress.ip_network(text) for text in ("::ffff:0:0:0/96", "64:ff9b::/96", "64:ff9b:1::/48")
+)
+#: A network's own prefix for NAT64, under which it chooses where the address sits.
+_LOCAL_NAT64: Final = ipaddress.ip_network("64:ff9b:1::/48")
 #: What :func:`check_ip_allowed` refuses but an allowed name may resolve to.
 _OPENED_BY_NAME: Final = frozenset({"loopback", "private"})
 
@@ -79,6 +103,9 @@ _OPENED_BY_NAME: Final = frozenset({"loopback", "private"})
 #: once. The others are spare, because a name lookup can outlast its delivery:
 #: nobody can end it, and with a silent name server it takes half a minute.
 _THREADS: Final = ThreadPoolExecutor(max_workers=8, thread_name_prefix="webhook")
+
+
+type _Address = ipaddress.IPv4Address | ipaddress.IPv6Address
 
 
 class SSRFError(ValueError):
@@ -151,13 +178,11 @@ def validate_target_url(
     port = parts.port  # raises ValueError on out-of-range ports
     if port is None:
         port = 443 if parts.scheme == "https" else 80
-    if _host_allowed(host, allowed):
-        pass
-    elif _is_ip_literal(host):
+    if _is_ip_literal(host):
         reason = check_ip_allowed(host, allowed)
         if reason is not None:
             raise SSRFError(f"target_url resolves to a blocked address ({reason})")
-    elif host == "localhost" or host.endswith(".localhost"):
+    elif host not in allowed and (host == "localhost" or host.endswith(".localhost")):
         raise SSRFError("localhost targets require the development allowance")
     path = parts.path or "/"
     if parts.query:
@@ -168,20 +193,63 @@ def validate_target_url(
 def check_ip_allowed(ip_text: str, allowed: frozenset[str]) -> str | None:
     """Classify one IP; ``None`` means the address may be called.
 
-    ``allowed`` entries bypass the block as exact IPs or CIDRs. Every
+    ``allowed`` entries bypass the block as exact IPs or CIDRs, except for
+    metadata addresses, which only an entry of that one address opens. Every
     other non-globally-routable address is refused with a short reason.
     IPv4-mapped IPv6 addresses unwrap to their inner IPv4 first.
     """
     try:
-        address: ipaddress.IPv4Address | ipaddress.IPv6Address = ipaddress.ip_address(ip_text)
+        address: _Address = ipaddress.ip_address(ip_text)
     except ValueError:
         return "unparsable"
     if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
         address = address.ipv4_mapped
-    if _matches_allowed_ip(address, allowed):
+    listed = [network for network in _networks(allowed) if address in network]
+    if any(network.num_addresses == 1 for network in listed):
         return None
-    if any(address in network for network in _METADATA):
+    every = (*_addresses_inside(address), address)
+    if any(each in network for each in every for network in _METADATA):
         return "metadata"
+    if listed:
+        return None
+    # An allowed name may open some reasons: one it may not open counts first.
+    reasons = [reason for each in every if (reason := _refusal(each)) is not None]
+    return min(reasons, key=lambda reason: reason in _OPENED_BY_NAME, default=None)
+
+
+def _networks(allowed: frozenset[str]) -> Iterator[ipaddress.IPv4Network | ipaddress.IPv6Network]:
+    """The allowed entries that are addresses or ranges (the others are names)."""
+    for entry in allowed:
+        with contextlib.suppress(ValueError):
+            yield ipaddress.ip_network(entry, strict=False)
+
+
+def _addresses_inside(address: _Address) -> tuple[ipaddress.IPv4Address, ...]:
+    """The IPv4 addresses that an IPv6 address leads to."""
+    if isinstance(address, ipaddress.IPv4Address):
+        return ()
+    if address.sixtofour is not None:
+        return (address.sixtofour,)
+    if address.teredo is not None:  # (server, client): packets go to both
+        return address.teredo
+    if not any(address in network for network in _IPV4_AT_THE_END):
+        return ()
+    number = int(address)
+    at_the_end = ipaddress.IPv4Address(number & 0xFFFFFFFF)
+    if address not in _LOCAL_NAT64:
+        return (at_the_end,)
+    # The other layouts of RFC 6052, for a /48, /56 and /64 prefix. Which one
+    # the network uses is unknown, so each is read.
+    others = (
+        (number >> 64 & 0xFFFF) << 16 | (number >> 40 & 0xFFFF),
+        (number >> 64 & 0xFF) << 24 | (number >> 32 & 0xFFFFFF),
+        number >> 24 & 0xFFFFFFFF,
+    )
+    return (at_the_end, *(ipaddress.IPv4Address(other) for other in others))
+
+
+def _refusal(address: _Address) -> str | None:
+    """Why this address is not for everybody; ``None`` for a public one."""
     if address.is_unspecified:
         return "unspecified"
     if address.is_loopback:
@@ -192,7 +260,8 @@ def check_ip_allowed(ip_text: str, allowed: frozenset[str]) -> str | None:
         return "multicast"
     if address.is_reserved or _is_documentation_or_special(address):
         return "reserved"
-    if address.is_private:
+    # ``fec0::/10``, the old range for internal addresses, counts as public to Python.
+    if address.is_private or (isinstance(address, ipaddress.IPv6Address) and address.is_site_local):
         return "private"
     if address.is_global:
         return None
@@ -291,35 +360,6 @@ def deliver_checked(
         connection.close()
 
 
-def _host_allowed(host: str, allowed: frozenset[str]) -> bool:
-    """Whether ``host`` is explicitly allowed (name or literal IP)."""
-    if host in allowed:
-        return True
-    if _is_ip_literal(host):
-        try:
-            address = ipaddress.ip_address(host)
-        except ValueError:
-            return False
-        return _matches_allowed_ip(address, allowed)
-    return False
-
-
-def _matches_allowed_ip(
-    address: ipaddress.IPv4Address | ipaddress.IPv6Address,
-    allowed: frozenset[str],
-) -> bool:
-    for entry in allowed:
-        if "/" in entry:
-            try:
-                if address in ipaddress.ip_network(entry, strict=False):
-                    return True
-            except ValueError:
-                continue
-        elif entry == str(address).lower():
-            return True
-    return False
-
-
 def _is_ip_literal(host: str) -> bool:
     try:
         ipaddress.ip_address(host)
@@ -328,9 +368,7 @@ def _is_ip_literal(host: str) -> bool:
     return True
 
 
-def _is_documentation_or_special(
-    address: ipaddress.IPv4Address | ipaddress.IPv6Address,
-) -> bool:
+def _is_documentation_or_special(address: _Address) -> bool:
     """Ranges ``ipaddress`` flags miss on some versions (CGNAT, TEST-NET…)."""
     try:
         blocked = (

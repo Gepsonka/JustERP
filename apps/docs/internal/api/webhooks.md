@@ -56,12 +56,15 @@ delivery time (resolve every answer, fail closed on any blocked IP, open
 the socket to the validated IP with the original Host/SNI). HTTPS is
 required unless `JUSTERP_WEBHOOK_ALLOW_HTTP` is set; credentials in the
 URL are always refused; loopback, link-local (including cloud metadata),
-private, reserved, multicast and IPv4-mapped addresses are blocked, and so are
-the metadata addresses of clouds outside those ranges. Redirects are never
-followed.
+private (`fec0::/10` included), reserved and multicast addresses are blocked, and
+so are the metadata addresses of clouds (`_METADATA` in `ssrf.py`). An
+IPv4-mapped address counts as the IPv4 one; an IPv4-translated, 6to4, Teredo or
+NAT64 address is refused when the IPv4 address inside is. A NAT64 prefix that a
+network chose itself can't be recognised. Redirects are never followed.
 
 `JUSTERP_WEBHOOK_ALLOW_HOSTS` makes exceptions. An IP or CIDR opens those
-addresses, whatever name leads there. A host name opens the private and loopback
+addresses, whatever name leads there, except metadata addresses: only an entry of
+that one address opens those. A host name opens the private and loopback
 addresses it resolves to, for deliveries to exactly this name. It never opens
 link-local, metadata, reserved or multicast addresses: whoever controls the name's
 DNS entry could otherwise fetch the server's cloud credentials.
